@@ -400,7 +400,7 @@ async fn lock_lease(conn: &mut PgConnection, lease: &CheckLease) -> Result<(), C
     let s = lease.intent.source();
     let found:Option<Uuid>=sqlx::query_scalar("SELECT j.id FROM jobs j JOIN review_check_intents i ON i.job_id=j.id AND i.operation_id=j.operation_id AND i.organization_id=j.organization_id JOIN git_operations o ON o.id=i.operation_id AND o.organization_id=i.organization_id
         WHERE j.id=$1 AND i.operation_id=$2 AND i.organization_id=$3 AND j.kind='PUBLISH_REVIEW_CHECK' AND j.state='RUNNING' AND j.lease_owner=$4 AND j.attempts=$5 AND j.leased_until>clock_timestamp()
-        AND j.payload=jsonb_build_object('operation_id',i.operation_id) AND i.request_hash=$6 AND o.kind='REVIEW_CHECK' AND o.state IN ('PENDING','RUNNING','UNKNOWN') AND o.request_hash=i.request_hash AND o.expected_sha=i.head_sha AND o.actor_id=i.actor_id AND o.proposal_id=i.proposal_id FOR UPDATE OF j,o")
+        AND j.payload=jsonb_build_object('operation_id',i.operation_id) AND i.request_hash=$6 AND o.kind='REVIEW_CHECK' AND o.state IN ('PENDING','RUNNING','UNKNOWN') AND o.request_hash=i.request_hash AND o.expected_sha=i.head_sha AND o.actor_id IS NOT DISTINCT FROM i.actor_id AND o.proposal_id=i.proposal_id FOR UPDATE OF j,o")
         .bind(lease.job).bind(s.operation).bind(s.organization).bind(lease.worker).bind(lease.attempt).bind(lease.intent.request_hash()).fetch_optional(conn).await?;
     if found.is_none() {
         return Err(CheckStoreError::LeaseLost);

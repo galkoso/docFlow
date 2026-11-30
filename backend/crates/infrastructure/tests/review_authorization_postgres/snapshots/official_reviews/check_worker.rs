@@ -14,6 +14,8 @@ mod dispatch;
 mod invalidation;
 #[path = "check_worker/recovery.rs"]
 mod recovery;
+#[path = "check_worker/revocations.rs"]
+mod revocations;
 
 struct Provider {
     run_id: u64,

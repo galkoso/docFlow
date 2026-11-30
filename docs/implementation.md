@@ -3032,3 +3032,32 @@ Checkboxes represent verified work only.
   still requires authentication, and startup reports no warnings/errors. The
   durable proof journal, automatic invalidation and the full remaining
   specification stay open.
+
+- Durable actor-free check revocation journal: migration 036 permits a system
+  publisher only through a matching immutable negative proof and atomic
+  operation/job/intent/audit/outbox admission. The server-only `revoke_stale`
+  method accepts a target evaluation and derives current local reasons itself:
+  policy, recorded refs, proposal version/snapshot/state, lost publisher or
+  reviewer eligibility, change requests and unresolved blockers. It freezes the
+  original known run and entire source while storing bounded metadata/counts;
+  private bodies/answers remain excluded. Concurrent calls share one permanent
+  proof per target. Human restoration does not revive that old check, human
+  callers cannot alias its system operation, and other Git operation kinds keep
+  their non-null actor requirement. Registered binding, shared organization quota,
+  cooldown, active lane and owner/attempt fencing still apply; UNKNOWN work is
+  not discarded. Existing worker execution, administrator history and both
+  recovery modes support system operations without transferring authority to
+  the human operator. Ten new PostgreSQL scenarios exercise current-fact
+  derivation, actor-free exact-run failure, SQL forgery/immutability, concurrent
+  replay, incomplete-audit rollback, lost PATCH recovery and shared cooldown.
+  All 89 focused check integration tests pass, followed by all 903 backend tests
+  with the same two performance tests ignored. Workspace Clippy with warnings
+  denied, formatting, runtime binary builds and exact OpenAPI comparison pass.
+  Migration 036 is applied locally; the ledger entry, proof/verifier functions
+  and validated actor constraints are verified, and migration reruns cleanly.
+  The API was gracefully reloaded with its existing development environment,
+  reports ready with the expected workers, and still requires authentication for
+  check history; startup reports no warnings/errors. Automatic change delivery,
+  historical authority invalidation through revoke/restore, provider-only ref
+  observation, stale-operation resolution, native enforcement, final merge,
+  real GitHub/OIDC acceptance and the remaining full specification stay open.

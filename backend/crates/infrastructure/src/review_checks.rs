@@ -18,6 +18,7 @@ mod journal;
 mod read;
 mod recovery;
 mod reservation;
+mod revocations;
 mod status;
 pub use journal::{CheckLease, CheckObservation};
 pub use recovery::{CheckRecovery, CheckRecoveryMode};
@@ -153,7 +154,7 @@ impl PgReviewChecks {
             return Ok(replay);
         }
         available(&initial)?;
-        admission_limits(&mut conn, org, actor, proposal, operation).await?;
+        admission_limits(&mut conn, org, Some(actor), proposal, operation).await?;
         journal::connection_cooldown(
             &mut conn,
             org,
@@ -223,7 +224,7 @@ impl PgReviewChecks {
         if !same_scope(&fresh, &locked) || fresh.authority_digest != locked.authority_digest {
             return Err(CheckStoreError::Stale);
         }
-        admission_limits(&mut tx, org, actor, proposal, operation).await?;
+        admission_limits(&mut tx, org, Some(actor), proposal, operation).await?;
         journal::connection_cooldown(&mut tx, org, &intent.source().repository).await?;
         if let Some(lease) = delivery {
             dispatch::fence(&mut tx, lease).await?;
@@ -306,7 +307,7 @@ fn intent(
 async fn admission_limits(
     conn: &mut PgConnection,
     org: Uuid,
-    actor: Uuid,
+    actor: Option<Uuid>,
     proposal: Uuid,
     operation: Uuid,
 ) -> Result<(), CheckStoreError> {

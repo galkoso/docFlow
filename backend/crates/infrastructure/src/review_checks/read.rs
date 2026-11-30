@@ -17,7 +17,8 @@ struct Frozen {
     organization_id: Uuid,
     proposal_id: Uuid,
     repository_id: Uuid,
-    actor_id: Uuid,
+    actor_id: Option<Uuid>,
+    revocation_id: Option<Uuid>,
     snapshot_id: Uuid,
     remote_id: i64,
     installation_id: i64,
@@ -88,7 +89,11 @@ pub(super) async fn load(
     let invalid = || CheckStoreError::InvalidRecord;
     let source = CheckPublicationSource {
         organization: row.organization_id,
-        publisher: CheckPublisher::User(row.actor_id),
+        publisher: match (row.actor_id, row.revocation_id) {
+            (Some(actor), None) => CheckPublisher::User(actor),
+            (None, Some(proof)) => CheckPublisher::SystemRevocation(proof),
+            _ => return Err(invalid()),
+        },
         proposal: row.proposal_id,
         operation: row.operation_id,
         snapshot: row.snapshot_id,
@@ -126,16 +131,7 @@ pub(super) async fn load(
             }
         }
         "INVALIDATION" if row.report_digest.is_none() => {
-            let reason = match row.invalidation_reason.as_deref() {
-                Some("HEAD_CHANGED") => CheckInvalidation::HeadChanged,
-                Some("TARGET_CHANGED") => CheckInvalidation::TargetChanged,
-                Some("POLICY_CHANGED") => CheckInvalidation::PolicyChanged,
-                Some("AUTHORITY_CHANGED") => CheckInvalidation::AuthorityChanged,
-                Some("SNAPSHOT_CHANGED") => CheckInvalidation::SnapshotChanged,
-                Some("BLOCKERS_CHANGED") => CheckInvalidation::BlockersChanged,
-                Some("SUPERSEDED") => CheckInvalidation::Superseded,
-                _ => return Err(invalid()),
-            };
+            let reason = invalidation_reason(row.invalidation_reason.as_deref())?;
             CheckPurpose::Invalidation {
                 reason,
                 run: CheckRunId::new(
@@ -155,4 +151,19 @@ pub(super) async fn load(
         replayed: true,
         intent,
     }))
+}
+
+pub(super) fn invalidation_reason(
+    value: Option<&str>,
+) -> Result<CheckInvalidation, CheckStoreError> {
+    Ok(match value {
+        Some("HEAD_CHANGED") => CheckInvalidation::HeadChanged,
+        Some("TARGET_CHANGED") => CheckInvalidation::TargetChanged,
+        Some("POLICY_CHANGED") => CheckInvalidation::PolicyChanged,
+        Some("AUTHORITY_CHANGED") => CheckInvalidation::AuthorityChanged,
+        Some("SNAPSHOT_CHANGED") => CheckInvalidation::SnapshotChanged,
+        Some("BLOCKERS_CHANGED") => CheckInvalidation::BlockersChanged,
+        Some("SUPERSEDED") => CheckInvalidation::Superseded,
+        _ => return Err(CheckStoreError::InvalidRecord),
+    })
 }

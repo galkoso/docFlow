@@ -70,10 +70,9 @@ System publishers can construct or restore only failure-only invalidation intent
 for an exact existing run/operation. They cannot evaluate readiness, create runs,
 or publish pending/success. Their canonical identity has a separate namespace;
 human identity encoding and existing evaluation/invalidation hashes are unchanged.
-The current database reservation path still requires a human publisher and
-rejects system admission before writing any rows. Automatic system execution
-requires the upcoming durable revocation-proof journal and its authorization
-checks; constructing a typed system intent grants no publication permission.
+Migration 036 permits system admission only with its matching immutable
+revocation proof and atomic negative journal. Constructing a typed system intent
+alone grants no publication permission.
 
 Recovery decisions require complete bounded discovery and exact phase evidence.
 An unknown create is never repeated on apparent absence; discovered pending runs
@@ -354,3 +353,36 @@ verification and the remaining merge workflow remain open. App configuration
 and native rule verification still need an administrator workflow. Real
 GitHub/OIDC integration acceptance and the full specification's other requirements
 remain pending.
+
+Migration 036 adds the server-only `revoke_stale(target_operation)` admission
+method. Callers identify an evaluation; they cannot supply an actor, conclusion,
+reason, run or replacement scope. The method resolves its recorded run, locks the
+proposal/organization/authority in the shared writer order, and derives a bounded
+proof from current database facts: policy changes, recorded head/target changes,
+proposal version/snapshot/state changes, lost publisher or reviewer eligibility,
+effective requests for changes and unresolved discussion/question blockers.
+The proof stores eligibility/count evidence and current metadata without private
+bodies or answers. Unchanged evaluations return no admission.
+
+A proof, its exact audit/outbox event, actor-free operation/job and failure-only
+intent commit together. Their immutable association binds the original run,
+source hash, organization/proposal, entire frozen source and proof digest.
+Concurrent calls share one proof per target, and later restoration of permissions
+does not resurrect that old check. Other Git operation kinds still require a
+human actor. Database checks reject fabricated negative flags, mismatched scope,
+positive system intents, human impersonation and incomplete proof journals.
+
+The existing check worker can execute these system revocations without old
+human permission or old live refs. Each provider mutation retains its live
+owner/attempt fence, exact registered connection/App and run/operation identity;
+lost update replies reconcile without another PATCH. Administrator history and
+both existing recovery modes preserve system authority while recording the human
+recovery operator separately. Admission shares the organization quota, persistent
+connection cooldown and active lane. A started UNKNOWN operation is still not
+discarded or displaced.
+
+No HTTP revocation intent or automatic revocation dispatcher is exposed in this
+stage. This method proves local facts at admission; durable authority/policy
+change delivery (including a rapid revoke/restore transition), provider-only ref
+observation, stale-operation resolution, native enforcement and final merge remain
+open, together with the rest of the full specification.

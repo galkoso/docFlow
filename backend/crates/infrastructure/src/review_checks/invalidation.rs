@@ -106,7 +106,7 @@ impl PgReviewChecks {
         {
             return Err(CheckStoreError::Stale);
         }
-        admission_limits(&mut tx, org, actor, proposal, operation).await?;
+        admission_limits(&mut tx, org, Some(actor), proposal, operation).await?;
         journal::connection_cooldown(&mut tx, org, &source.repository).await?;
         source.publisher = CheckPublisher::User(actor);
         source.operation = operation;

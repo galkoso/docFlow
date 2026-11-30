@@ -3,6 +3,8 @@ use serde_json::json;
 use specspace_infrastructure::review_checks::{
     CheckDispatchWork as D, CheckStoreError as E, ReviewCheckDispatcher,
 };
+#[path = "dispatch/blockers.rs"]
+mod blockers;
 #[path = "dispatch/evidence.rs"]
 mod evidence;
 struct Frame {

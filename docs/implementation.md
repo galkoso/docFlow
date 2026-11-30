@@ -2967,3 +2967,32 @@ Checkboxes represent verified work only.
   product-question events, automatic policy/authority/ref invalidation, started
   stale-operation resolution, native enforcement, final APPROVED/merge, real
   GitHub/OIDC acceptance and the remaining full specification stay open.
+
+- Automatic check refresh after discussion and product-question changes:
+  migration 035 verifies immutable revision/event/audit provenance for both
+  proposal-level event types. Each attempt resolves the active snapshot, retains
+  its observed snapshot during provider IO and freezes that exact source at
+  admission with the existing lease and current-context fences. SQL admission
+  checks the same active snapshot; event-owned actor/snapshot/result overrides
+  grant no authority. Old anchored discussions still block the current snapshot.
+  Open/reopened blockers and proposed answers keep checks pending; tombstoning a
+  message does not resolve its thread. Explicit resolution, Product decisions or
+  permitted nonblocking changes restore success only with all other gates met.
+  Backed events without an active snapshot skip without provider IO, and later
+  snapshot publication evaluates all proposal blockers. Loss of the active
+  snapshot during reads cannot admit stale proof. A returned provider throttle
+  keeps cooldown on the observed connection if binding changes before delivery
+  acknowledgement. Private bodies/answers remain outside dispatch payloads,
+  logs and fixed check output. Eight new PostgreSQL scenarios cover these
+  boundaries, including a full configuration change/new snapshot with an old
+  anchored blocker, forged and foreign envelopes, actor loss, read races and the
+  cooldown acknowledgement race. All 888 backend tests pass with the same two
+  performance tests ignored. Workspace Clippy with warnings denied, formatting,
+  runtime binary builds and exact OpenAPI comparison pass. Migration 035 is
+  applied locally; its ledger entry, actor/snapshot verifiers and event index are
+  verified, and migration reruns cleanly. The existing API remains ready but has
+  not been restarted to load this dispatcher. Browser discovery still returns no
+  connected browser, so physical accessibility/RTL/narrow-screen acceptance stays
+  unverified. Automatic policy/authority/ref invalidation,
+  started stale-operation resolution, native enforcement, final APPROVED/merge,
+  real GitHub/OIDC acceptance and the remaining full specification stay open.

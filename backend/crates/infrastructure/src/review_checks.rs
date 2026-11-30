@@ -131,7 +131,10 @@ impl PgReviewChecks {
             .ok_or(CheckStoreError::InvalidRecord)?
             .organization;
         if delivery.is_some_and(|v| {
-            v.organization != org || v.proposal != proposal || v.event != operation
+            v.organization != org
+                || v.proposal != proposal
+                || v.event != operation
+                || v.snapshot != Some(snapshot)
         }) {
             return Err(CheckStoreError::InvalidRecord);
         }

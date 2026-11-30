@@ -38,14 +38,14 @@ async fn prior_runs(pool: &PgPool, f: &Frame) -> Arc<Provider> {
         .collect();
     port
 }
-async fn fingerprint(pool: &PgPool, f: &Frame) -> String {
+pub(super) async fn fingerprint(pool: &PgPool, f: &Frame) -> String {
     sqlx::query_scalar("SELECT fingerprint FROM review_snapshots WHERE id=$1")
         .bind(f.snapshot)
         .fetch_one(pool)
         .await
         .unwrap()
 }
-async fn decision(
+pub(super) async fn decision(
     pool: &PgPool,
     f: &Frame,
     actor: Uuid,
@@ -69,7 +69,7 @@ async fn decision(
         .await
         .unwrap();
 }
-async fn publish(
+pub(super) async fn publish(
     pool: &PgPool,
     f: &Frame,
     dispatcher: &ReviewCheckDispatcher,

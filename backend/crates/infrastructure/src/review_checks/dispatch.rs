@@ -24,6 +24,7 @@ pub(super) struct DispatchLease {
     pub proposal: Uuid,
     pub worker: Uuid,
     pub attempt: i32,
+    pub snapshot: Option<Uuid>,
 }
 pub struct ReviewCheckDispatcher {
     journal: Arc<PgReviewChecks>,
@@ -61,10 +62,10 @@ impl ReviewCheckDispatcher {
         }
     }
     pub async fn run_once(&self) -> Result<CheckDispatchWork, CheckStoreError> {
-        let Some(lease) = claim(&self.journal, self.worker).await? else {
+        let Some(mut lease) = claim(&self.journal, self.worker).await? else {
             return Ok(CheckDispatchWork::Idle);
         };
-        let work = tokio::time::timeout(Duration::from_secs(90), self.process(&lease)).await;
+        let work = tokio::time::timeout(Duration::from_secs(90), self.process(&mut lease)).await;
         let outcome = match work {
             Ok(Ok(Some(job))) => return Ok(CheckDispatchWork::Enqueued(lease.event, job)),
             Ok(Ok(None)) => Outcome::terminal("REJECTED", "PUBLICATION_INVALID"),
@@ -76,11 +77,15 @@ impl ReviewCheckDispatcher {
         };
         finish(&self.journal, &lease, outcome).await
     }
-    async fn process(&self, lease: &DispatchLease) -> Result<Option<Uuid>, CheckStoreError> {
+    async fn process(&self, lease: &mut DispatchLease) -> Result<Option<Uuid>, CheckStoreError> {
         let mut conn = self.journal.pool.acquire().await?;
         let Some((actor, snapshot)) = publication(&mut conn, lease).await? else {
             return Ok(None);
         };
+        let Some(snapshot) = snapshot else {
+            return Err(CheckStoreError::Stale);
+        };
+        lease.snapshot = Some(snapshot);
         let current: bool = sqlx::query_scalar("SELECT pr_sync_snapshot_current($1,$2,$3)")
             .bind(lease.organization)
             .bind(lease.proposal)
@@ -117,7 +122,7 @@ async fn claim(
     worker: Uuid,
 ) -> Result<Option<DispatchLease>, CheckStoreError> {
     let mut tx = journal.transaction().await?;
-    let candidate:Option<(Uuid,Uuid,Uuid)>=sqlx::query_as("SELECT e.id,e.organization_id,e.entity_id FROM outbox e LEFT JOIN review_check_dispatch d ON d.event_id=e.id WHERE e.event_type IN ('REVIEW_SNAPSHOT_PUBLISHED','REVIEW_DECISION_RECORDED','REVIEW_UNIT_APPROVED','REVIEW_SOURCE_ACKNOWLEDGED') AND (d.event_id IS NULL OR (d.state='WAITING' AND d.next_at<=clock_timestamp()) OR (d.state='RUNNING' AND d.leased_until<=clock_timestamp())) ORDER BY coalesce(d.next_at,d.leased_until,e.created_at),e.created_at,e.id LIMIT 1")
+    let candidate:Option<(Uuid,Uuid,Uuid)>=sqlx::query_as("SELECT e.id,e.organization_id,e.entity_id FROM outbox e LEFT JOIN review_check_dispatch d ON d.event_id=e.id WHERE e.event_type IN ('REVIEW_SNAPSHOT_PUBLISHED','REVIEW_DECISION_RECORDED','REVIEW_UNIT_APPROVED','REVIEW_SOURCE_ACKNOWLEDGED','DISCUSSION_CHANGED','PRODUCT_QUESTION_CHANGED') AND (d.event_id IS NULL OR (d.state='WAITING' AND d.next_at<=clock_timestamp()) OR (d.state='RUNNING' AND d.leased_until<=clock_timestamp())) ORDER BY coalesce(d.next_at,d.leased_until,e.created_at),e.created_at,e.id LIMIT 1")
         .fetch_optional(&mut *tx).await?;
     let Some((event, organization, proposal)) = candidate else {
         tx.commit().await?;
@@ -152,6 +157,7 @@ async fn claim(
         proposal,
         worker,
         attempt,
+        snapshot: None,
     };
     let audit = Uuid::new_v4();
     if existed {
@@ -168,11 +174,11 @@ async fn claim(
 async fn publication(
     conn: &mut PgConnection,
     lease: &DispatchLease,
-) -> Result<Option<(Uuid, Uuid)>, CheckStoreError> {
-    let row:Option<(Option<Uuid>,Option<Uuid>)>=sqlx::query_as("SELECT CASE WHEN octet_length(payload::text)<=8192 THEN review_check_event_actor(id) END,CASE WHEN payload->>'snapshot_id'~'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' THEN (payload->>'snapshot_id')::uuid END FROM outbox WHERE id=$1 AND organization_id=$2 AND entity_id=$3 AND event_type IN ('REVIEW_SNAPSHOT_PUBLISHED','REVIEW_DECISION_RECORDED','REVIEW_UNIT_APPROVED','REVIEW_SOURCE_ACKNOWLEDGED')")
+) -> Result<Option<(Uuid, Option<Uuid>)>, CheckStoreError> {
+    let row:Option<(Option<Uuid>,Option<Uuid>)>=sqlx::query_as("SELECT CASE WHEN octet_length(payload::text)<=8192 THEN review_check_event_actor(id) END,review_check_event_snapshot(id) FROM outbox WHERE id=$1 AND organization_id=$2 AND entity_id=$3 AND event_type IN ('REVIEW_SNAPSHOT_PUBLISHED','REVIEW_DECISION_RECORDED','REVIEW_UNIT_APPROVED','REVIEW_SOURCE_ACKNOWLEDGED','DISCUSSION_CHANGED','PRODUCT_QUESTION_CHANGED')")
         .bind(lease.event).bind(lease.organization).bind(lease.proposal).fetch_optional(conn).await?;
     Ok(match row {
-        Some((Some(actor), Some(snapshot))) => Some((actor, snapshot)),
+        Some((Some(actor), snapshot)) => Some((actor, snapshot)),
         _ => None,
     })
 }
@@ -224,10 +230,15 @@ async fn finish(
         tx.commit().await?;
         return Ok(CheckDispatchWork::LeaseLost(lease.event));
     }
-    // A read may have gone stale while the event was being processed. Only
-    // superseded backed publications may receive a terminal skip receipt.
-    if outcome.state == "SKIPPED" {
-        if let Some((_, snapshot)) = publication(&mut tx, lease).await? {
+    // Re-resolve proposal-level blockers after IO. A later snapshot publication
+    // evaluates pre-review blockers; no active snapshot needs no provider work.
+    // Keep any cooldown bound to this attempt's original observed connection.
+    if let Some((_, snapshot)) = publication(&mut tx, lease).await? {
+        if snapshot.is_none() {
+            outcome.state = "SKIPPED";
+            outcome.reason = "NO_REVIEW_SNAPSHOT";
+            outcome.delay = None;
+        } else if outcome.state == "SKIPPED" {
             let current: bool = sqlx::query_scalar("SELECT pr_sync_snapshot_current($1,$2,$3)")
                 .bind(lease.organization)
                 .bind(lease.proposal)
@@ -237,12 +248,12 @@ async fn finish(
             if current {
                 outcome = Outcome::wait("CONTEXT_CHANGED", 30);
             }
-        } else {
-            outcome = Outcome::terminal("REJECTED", "PUBLICATION_INVALID");
         }
+    } else if outcome.state == "SKIPPED" {
+        outcome = Outcome::terminal("REJECTED", "PUBLICATION_INVALID");
     }
     if let Some(seconds) = outcome.cooldown
-        && let Some((_, snapshot)) = publication(&mut tx, lease).await?
+        && let Some(snapshot) = lease.snapshot
     {
         let(repository,remote,install):(Uuid,String,String)=sqlx::query_as("SELECT repository_id,remote_id,installation_id FROM review_snapshots WHERE organization_id=$1 AND proposal_id=$2 AND id=$3")
             .bind(lease.organization).bind(lease.proposal).bind(snapshot).fetch_one(&mut *tx).await?;

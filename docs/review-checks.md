@@ -317,11 +317,29 @@ operation. Events wait while the proposal's check lane is occupied. Unstarted
 stale work stops without provider writes so a due event can retry; a started
 uncertain operation still requires the existing reconciliation/recovery path.
 
+Migration 035 adds `DISCUSSION_CHANGED` and `PRODUCT_QUESTION_CHANGED`. The source
+revision's immutable event ID, exact envelope and audit establish its actor;
+private discussion bodies, question text and answers do not enter dispatch
+payloads, logs or check output. A blocker event resolves the proposal's active
+snapshot for each attempt. Admission freezes that exact snapshot after the usual
+fresh-read and locked-context checks, and its database source guard verifies the
+same active snapshot. An old discussion anchor never limits blocker scope: the
+readiness evaluator includes every proposal thread and question.
+
+Open/reopened blockers make the check pending. Tombstoning a message does not
+resolve its thread. Suggested answers remain pending until an authorized Product
+decision; resolving a thread or explicitly making it nonblocking can restore
+success only if all other gates pass. Backed events with no active review snapshot
+skip with `NO_REVIEW_SNAPSHOT`, including when the snapshot disappears during IO.
+A later snapshot-publication event evaluates those proposal-level blockers again.
+Provider cooldown recorded after an observed throttle stays on the attempt's
+original snapshot connection even if the binding changes before acknowledgement.
+
 ENQUEUED means delivery to the journal. The existing check worker separately
 journals its single-use provider writes, reconciles uncertainty and rechecks
 current authority/policy before publication. No proposal is approved or merged by
-this dispatcher. Discussion/question blocker events, automatic invalidation
-on policy/authority/ref changes, stale-operation resolution, native rule
+this dispatcher. Automatic invalidation on policy/authority/ref changes,
+stale-operation resolution, native rule
 verification and the remaining merge workflow remain open. App configuration
 and native rule verification still need an administrator workflow. Real
 GitHub/OIDC integration acceptance and the full specification's other requirements

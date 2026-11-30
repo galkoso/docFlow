@@ -2996,3 +2996,17 @@ Checkboxes represent verified work only.
   unverified. Automatic policy/authority/ref invalidation,
   started stale-operation resolution, native enforcement, final APPROVED/merge,
   real GitHub/OIDC acceptance and the remaining full specification stay open.
+
+- Local runtime refresh (2026-11-30): gracefully replaced the API process started
+  on November 25 with the current compiled binary after verifying its owned
+  loopback listener, working directory, development mode, local database and
+  public origin. The existing environment was preserved in memory; no secret
+  values were printed or written to a restart file. Migration 035 was already
+  applied, and there were no pending/uncertain Git operations or supported review
+  events in the local database. The new process reports ready at
+  `127.0.0.1:3000`, with exactly one review-check worker, one check dispatcher and
+  one PR dispatcher. The check-history route returns JSON with HTTP 401 without
+  a session, and startup/idle observation reports no warnings or errors. This
+  loads the committed check dispatchers into the local preview; real GitHub/OIDC
+  integration, physical browser acceptance and the remaining specification still
+  need verification and implementation.

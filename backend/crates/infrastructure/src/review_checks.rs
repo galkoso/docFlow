@@ -5,7 +5,7 @@ use crate::review_readiness::{
 };
 use specspace_application::{
     comparison_reader::BoundProviderFactory,
-    review_check_publication::{CheckPublicationIntent, CheckPublicationSource},
+    review_check_publication::{CheckPublicationIntent, CheckPublicationSource, CheckPublisher},
 };
 use specspace_git_adapter::CommitSha;
 use sqlx::{PgConnection, PgPool};
@@ -283,7 +283,7 @@ fn intent(
     let r = &c.report;
     let source = CheckPublicationSource {
         organization: ctx.organization,
-        actor: ctx.actor,
+        publisher: CheckPublisher::User(ctx.actor),
         proposal: ctx.proposal,
         operation,
         snapshot: r.snapshot_id,

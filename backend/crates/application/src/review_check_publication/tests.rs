@@ -1,10 +1,165 @@
 use super::*;
 use crate::review_readiness::{ReadinessEvaluation, ReadinessIssue};
 
+#[test]
+fn publication_authority_compatibility_hashes() {
+    let evaluation = intent();
+    let invalidation = CheckPublicationIntent::invalidate(
+        source(),
+        CheckInvalidation::PolicyChanged,
+        CheckRunId::new(81).unwrap(),
+        Uuid::from_u128(77),
+    )
+    .unwrap();
+    // Captured from the human-only implementation before adding publishers.
+    assert_eq!(
+        evaluation.request_hash(),
+        "e640d5636337ab45d07a6bb42ddcf37ad4d95c6be49b6ed3a83ec4719a88f66f"
+    );
+    assert_eq!(
+        invalidation.request_hash(),
+        "5b2cb31a8e618ecdbbc9d86d7ec2de4353bc2ca95338352c1fe475ace8b7c0ad"
+    );
+}
+
+fn system_revocation() -> CheckPublicationIntent {
+    let mut s = source();
+    s.publisher = CheckPublisher::SystemRevocation(Uuid::from_u128(99));
+    CheckPublicationIntent::invalidate(
+        s,
+        CheckInvalidation::AuthorityChanged,
+        CheckRunId::new(81).unwrap(),
+        Uuid::from_u128(77),
+    )
+    .unwrap()
+}
+
+#[test]
+fn system_publishers_can_only_revoke_the_exact_existing_run_with_failure() {
+    let i = system_revocation();
+    let id = CheckRunId::new(81).unwrap();
+    assert_eq!(i.source().publisher.user_id(), None);
+    assert_eq!(
+        i.source().publisher.revocation_id(),
+        Some(Uuid::from_u128(99))
+    );
+    assert_eq!(i.result(), CheckResult::Failure);
+    assert!(matches!(
+        CheckPublicationIntent::from_readiness(i.source().clone(), &report()),
+        Err(CheckPublicationError::InvalidReport)
+    ));
+    assert_eq!(
+        i.decide(&[], true, CheckPublicationPhase::NotStarted),
+        CheckPublicationDecision::ObserveAgain
+    );
+    let success = run(81, Uuid::from_u128(77), CheckState::Success);
+    assert_eq!(
+        i.decide(&[success], true, CheckPublicationPhase::NotStarted),
+        CheckPublicationDecision::Update(id, CheckResult::Failure)
+    );
+    let wrong = run(82, Uuid::from_u128(77), CheckState::Success);
+    assert_eq!(
+        i.decide(&[wrong], true, CheckPublicationPhase::NotStarted),
+        CheckPublicationDecision::Conflict
+    );
+    let failed = run(81, Uuid::from_u128(77), CheckState::Failure);
+    assert_eq!(
+        i.decide(&[failed], true, CheckPublicationPhase::UpdateStarted(id)),
+        CheckPublicationDecision::Published(id)
+    );
+}
+
+#[test]
+fn restoration_cannot_turn_system_revocation_into_evaluation_or_positive_publication() {
+    let i = system_revocation();
+    let restored = CheckPublicationIntent::restore(
+        i.source().clone(),
+        i.purpose().clone(),
+        i.result(),
+        i.request_hash(),
+    )
+    .unwrap();
+    assert_eq!(restored.source().publisher, i.source().publisher);
+    for result in [
+        CheckResult::Pending,
+        CheckResult::Success,
+        CheckResult::Failure,
+    ] {
+        assert!(matches!(
+            CheckPublicationIntent::restore(
+                i.source().clone(),
+                intent().purpose().clone(),
+                result,
+                i.request_hash()
+            ),
+            Err(CheckPublicationError::InvalidIntent)
+        ));
+        if result != CheckResult::Failure {
+            assert!(matches!(
+                CheckPublicationIntent::restore(
+                    i.source().clone(),
+                    i.purpose().clone(),
+                    result,
+                    i.request_hash()
+                ),
+                Err(CheckPublicationError::InvalidIntent)
+            ));
+        }
+    }
+}
+
+#[test]
+fn revocation_proofs_have_a_distinct_identity_from_users_and_other_proofs() {
+    let i = system_revocation();
+    for publisher in [
+        CheckPublisher::User(Uuid::from_u128(99)),
+        CheckPublisher::SystemRevocation(Uuid::from_u128(100)),
+    ] {
+        let mut s = i.source().clone();
+        s.publisher = publisher;
+        let changed = CheckPublicationIntent::invalidate(
+            s.clone(),
+            CheckInvalidation::AuthorityChanged,
+            CheckRunId::new(81).unwrap(),
+            Uuid::from_u128(77),
+        )
+        .unwrap();
+        assert_ne!(changed.request_hash(), i.request_hash());
+        assert!(
+            CheckPublicationIntent::restore(s, i.purpose().clone(), i.result(), i.request_hash())
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn neither_a_user_nor_a_system_revocation_can_use_a_nil_identity() {
+    for publisher in [
+        CheckPublisher::User(Uuid::nil()),
+        CheckPublisher::SystemRevocation(Uuid::nil()),
+    ] {
+        let mut s = source();
+        s.publisher = publisher;
+        assert!(matches!(
+            CheckPublicationIntent::invalidate(
+                s.clone(),
+                CheckInvalidation::AuthorityChanged,
+                CheckRunId::new(81).unwrap(),
+                Uuid::from_u128(77)
+            ),
+            Err(CheckPublicationError::InvalidSource)
+        ));
+        assert!(matches!(
+            CheckPublicationIntent::from_readiness(s, &report()),
+            Err(CheckPublicationError::InvalidSource)
+        ));
+    }
+}
+
 fn source() -> CheckPublicationSource {
     CheckPublicationSource {
         organization: Uuid::from_u128(1),
-        actor: Uuid::from_u128(2),
+        publisher: CheckPublisher::User(Uuid::from_u128(2)),
         proposal: Uuid::from_u128(3),
         operation: Uuid::from_u128(4),
         snapshot: Uuid::from_u128(5),
@@ -29,7 +184,7 @@ fn source() -> CheckPublicationSource {
 fn report() -> ReviewReadiness {
     let s = source();
     ReviewReadiness {
-        actor_id: s.actor,
+        actor_id: s.publisher.user_id().unwrap(),
         proposal_id: s.proposal,
         snapshot_id: s.snapshot,
         fingerprint: s.fingerprint,
@@ -192,7 +347,7 @@ fn intent_hash_binds_every_scope_version_proof_and_operation_field() {
         let mut s = source();
         match mode {
             0 => s.organization = Uuid::new_v4(),
-            1 => s.actor = Uuid::new_v4(),
+            1 => s.publisher = CheckPublisher::User(Uuid::new_v4()),
             2 => s.proposal = Uuid::new_v4(),
             3 => s.operation = Uuid::new_v4(),
             4 => s.snapshot = Uuid::new_v4(),
@@ -210,7 +365,7 @@ fn intent_hash_binds_every_scope_version_proof_and_operation_field() {
             16 => s.fingerprint = "f".repeat(64),
             17 => s.evidence_digest = "f".repeat(64),
             18 => s.authority_digest = "f".repeat(64),
-            _ => s.actor = Uuid::nil(),
+            _ => s.publisher = CheckPublisher::User(Uuid::nil()),
         }
         assert!(
             CheckPublicationIntent::restore(

@@ -56,7 +56,7 @@ enter check output.
 The REST contract was checked against the
 [GitHub Checks API documentation](https://docs.github.com/en/rest/checks/runs?apiVersion=2026-03-10).
 
-`CheckPublicationIntent` now freezes the actor/organization/proposal/snapshot,
+`CheckPublicationIntent` freezes the publisher/organization/proposal/snapshot,
 numeric repository/installation/App identity, branch and exact refs, versions,
 snapshot/evidence/authority digests, desired result and whole readiness-report
 digest into a canonical request hash. Evaluation intents require consistent
@@ -64,6 +64,16 @@ provider-verified report identities and conclusions; the stored HTTP report
 cannot produce one. Restore checks the complete hash rather than silently
 rebuilding a changed request. These constructors do not grant publication
 authority or prove that the evidence remains current.
+
+`CheckPublisher` distinguishes a human user from a system revocation proof UUID.
+System publishers can construct or restore only failure-only invalidation intents
+for an exact existing run/operation. They cannot evaluate readiness, create runs,
+or publish pending/success. Their canonical identity has a separate namespace;
+human identity encoding and existing evaluation/invalidation hashes are unchanged.
+The current database reservation path still requires a human publisher and
+rejects system admission before writing any rows. Automatic system execution
+requires the upcoming durable revocation-proof journal and its authorization
+checks; constructing a typed system intent grants no publication permission.
 
 Recovery decisions require complete bounded discovery and exact phase evidence.
 An unknown create is never repeated on apparent absence; discovered pending runs

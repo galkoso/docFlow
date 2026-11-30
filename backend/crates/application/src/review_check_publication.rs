@@ -36,7 +36,7 @@ pub trait CheckProviderFactory: Send + Sync {
 #[derive(Clone, PartialEq, Eq)]
 pub struct CheckPublicationSource {
     pub organization: Uuid,
-    pub actor: Uuid,
+    pub publisher: CheckPublisher,
     pub proposal: Uuid,
     pub operation: Uuid,
     pub snapshot: Uuid,
@@ -52,6 +52,40 @@ pub struct CheckPublicationSource {
     pub fingerprint: String,
     pub evidence_digest: String,
     pub authority_digest: String,
+}
+/// Publication authority is distinct from the human whose approval is revoked.
+/// A system identity names a durable revocation proof, never a substitute user.
+/// Construction alone grants no authority: the journal must validate that proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckPublisher {
+    User(Uuid),
+    SystemRevocation(Uuid),
+}
+impl CheckPublisher {
+    pub fn user_id(self) -> Option<Uuid> {
+        match self {
+            Self::User(id) => Some(id),
+            Self::SystemRevocation(_) => None,
+        }
+    }
+    pub fn revocation_id(self) -> Option<Uuid> {
+        match self {
+            Self::User(_) => None,
+            Self::SystemRevocation(id) => Some(id),
+        }
+    }
+    fn valid(self) -> bool {
+        match self {
+            Self::User(id) | Self::SystemRevocation(id) => !id.is_nil(),
+        }
+    }
+    fn request_identity(self) -> serde_json::Value {
+        match self {
+            // Preserve the canonical hashes of existing human journals.
+            Self::User(id) => json!(id),
+            Self::SystemRevocation(id) => json!(["SYSTEM_REVOCATION", id]),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckInvalidation {
@@ -131,7 +165,6 @@ fn hash(value: serde_json::Value) -> String {
 fn valid_source(s: &CheckPublicationSource) -> Result<(), CheckPublicationError> {
     if [
         s.organization,
-        s.actor,
         s.proposal,
         s.operation,
         s.snapshot,
@@ -139,6 +172,7 @@ fn valid_source(s: &CheckPublicationSource) -> Result<(), CheckPublicationError>
     ]
     .iter()
     .any(Uuid::is_nil)
+        || !s.publisher.valid()
         || s.repository.installation_id == 0
         || s.repository.installation_id > i64::MAX as u64
         || CheckScope::new(s.repository.remote_id, s.app_id, s.head.clone()).is_err()
@@ -163,7 +197,7 @@ impl CheckPublicationIntent {
         report: &ReviewReadiness,
     ) -> Result<Self, CheckPublicationError> {
         valid_source(&source)?;
-        if report.actor_id != source.actor
+        if Some(report.actor_id) != source.publisher.user_id()
             || report.proposal_id != source.proposal
             || report.snapshot_id != source.snapshot
             || report.fingerprint != source.fingerprint
@@ -266,7 +300,8 @@ impl CheckPublicationIntent {
     ) -> Result<Self, CheckPublicationError> {
         valid_source(&source)?;
         match &purpose {
-            CheckPurpose::Evaluation { report_digest } if digest(report_digest) => {}
+            CheckPurpose::Evaluation { report_digest }
+                if source.publisher.user_id().is_some() && digest(report_digest) => {}
             CheckPurpose::Invalidation {
                 check_operation, ..
             } if result == CheckResult::Failure
@@ -387,7 +422,13 @@ fn intent_hash(s: &CheckPublicationSource, purpose: &CheckPurpose, result: Check
     hash(json!([
         "specspace-review-check-intent-v1",
         CHECK_NAME,
-        [s.organization, s.actor, s.proposal, s.operation, s.snapshot],
+        [
+            s.organization,
+            s.publisher.request_identity(),
+            s.proposal,
+            s.operation,
+            s.snapshot
+        ],
         [
             s.repository.repository.to_string(),
             s.repository.remote_id.to_string(),

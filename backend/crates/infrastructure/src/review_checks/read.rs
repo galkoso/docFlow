@@ -61,7 +61,7 @@ pub(super) async fn evaluation(
     };
     let source = receipt.intent.source();
     if receipt.source_event != source_event
-        || source.actor != actor
+        || source.publisher.user_id() != Some(actor)
         || source.proposal != proposal
         || source.snapshot != snapshot
         || !matches!(receipt.intent.purpose(), CheckPurpose::Evaluation { .. })
@@ -88,7 +88,7 @@ pub(super) async fn load(
     let invalid = || CheckStoreError::InvalidRecord;
     let source = CheckPublicationSource {
         organization: row.organization_id,
-        actor: row.actor_id,
+        publisher: CheckPublisher::User(row.actor_id),
         proposal: row.proposal_id,
         operation: row.operation_id,
         snapshot: row.snapshot_id,

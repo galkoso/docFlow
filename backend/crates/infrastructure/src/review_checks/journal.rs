@@ -153,7 +153,14 @@ impl PgReviewChecks {
             let s = lease.intent.source();
             let fresh = self
                 .readiness
-                .fresh_capture(s.actor, s.proposal, s.snapshot, self.source.as_ref())
+                .fresh_capture(
+                    s.publisher
+                        .user_id()
+                        .ok_or(CheckStoreError::InvalidRecord)?,
+                    s.proposal,
+                    s.snapshot,
+                    self.source.as_ref(),
+                )
                 .await?;
             matches_capture(&fresh, s)?;
         }
@@ -316,7 +323,7 @@ impl PgReviewChecks {
         sqlx::query("INSERT INTO review_check_results(operation_id,run_id,check_operation,result,request_hash,fence_worker,fence_attempt,audit_id,event_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
             .bind(s.operation).bind(run.id.get() as i64).bind(run.operation).bind(result).bind(lease.intent.request_hash()).bind(lease.worker).bind(lease.attempt).bind(audit_id).bind(event_id).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,after_ref,operation_id,result) VALUES($1,$2,$3,'REVIEW_CHECK_PUBLISHED',$4,$5,$6,'PUBLISHED')")
-            .bind(audit_id).bind(s.organization).bind(s.actor).bind(s.proposal).bind(run.id.get().to_string()).bind(s.operation).execute(&mut *tx).await?;
+            .bind(audit_id).bind(s.organization).bind(s.publisher.user_id()).bind(s.proposal).bind(run.id.get().to_string()).bind(s.operation).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'REVIEW_CHECK_PUBLISHED',$3,$4)")
             .bind(event_id).bind(s.organization).bind(s.proposal).bind(json!({"operation_id":s.operation,"snapshot_id":s.snapshot,"run_id":run.id.get(),"result":result})).execute(&mut *tx).await?;
         lock_lease(&mut tx, lease).await?;
@@ -432,8 +439,17 @@ pub(super) async fn authorize(
     }
     if matches!(intent.purpose(), CheckPurpose::Evaluation { .. }) {
         let s = intent.source();
-        let c = PgReviewReadiness::capture_in(conn, s.actor, s.proposal, s.snapshot, true, true)
-            .await?;
+        let c = PgReviewReadiness::capture_in(
+            conn,
+            s.publisher
+                .user_id()
+                .ok_or(CheckStoreError::InvalidRecord)?,
+            s.proposal,
+            s.snapshot,
+            true,
+            true,
+        )
+        .await?;
         matches_capture(&c, s)?;
     }
     Ok(())
@@ -445,7 +461,7 @@ fn matches_capture(
     authorized(c)?;
     available(c)?;
     let ctx = c.context.as_ref().ok_or(CheckStoreError::InvalidRecord)?;
-    if ctx.actor != s.actor
+    if Some(ctx.actor) != s.publisher.user_id()
         || ctx.organization != s.organization
         || ctx.proposal != s.proposal
         || ctx.connection != s.repository
@@ -550,7 +566,7 @@ async fn audit(
     result: &str,
 ) -> Result<(), CheckStoreError> {
     sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,after_ref,operation_id,result) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
-        .bind(Uuid::new_v4()).bind(s.organization).bind(s.actor).bind(action).bind(s.proposal).bind(s.snapshot.to_string()).bind(s.operation).bind(result).execute(conn).await?;
+        .bind(Uuid::new_v4()).bind(s.organization).bind(s.publisher.user_id()).bind(action).bind(s.proposal).bind(s.snapshot.to_string()).bind(s.operation).bind(result).execute(conn).await?;
     Ok(())
 }
 async fn cooldown(

@@ -635,7 +635,7 @@ async fn a_current_admin_can_invalidate_after_the_original_publisher_is_disabled
         )
         .await
         .unwrap();
-    assert_eq!(ticket.intent().source().actor, admin);
+    assert_eq!(ticket.intent().source().publisher.user_id(), Some(admin));
     assert_eq!(
         worker.run_once().await.unwrap(),
         CheckWork::Completed(ticket.job_id)

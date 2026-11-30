@@ -70,7 +70,7 @@ impl PgReviewChecks {
         // Observation of an exact retry precedes mutable setup/cooldown/quota;
         // it restores the original intent without granting a new provider write.
         if let Some(replay) = read::load(&mut tx, org, operation).await? {
-            if replay.intent.source().actor != actor
+            if replay.intent.source().publisher.user_id() != Some(actor)
                 || replay.intent.source().proposal != proposal
                 || !matches!(replay.intent.purpose(),CheckPurpose::Invalidation{reason:r,check_operation,..} if *r==reason && *check_operation==target)
             {
@@ -108,7 +108,7 @@ impl PgReviewChecks {
         }
         admission_limits(&mut tx, org, actor, proposal, operation).await?;
         journal::connection_cooldown(&mut tx, org, &source.repository).await?;
-        source.actor = actor;
+        source.publisher = CheckPublisher::User(actor);
         source.operation = operation;
         source.authority_digest=format!("{:x}",Sha256::digest(serde_json::to_vec(&json!({
             "kind":"REVIEW_CHECK_INVALIDATION_AUTHORITY_V1","organization":org,"actor":actor,"role":context.role,

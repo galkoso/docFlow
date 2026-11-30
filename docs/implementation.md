@@ -3010,3 +3010,25 @@ Checkboxes represent verified work only.
   loads the committed check dispatchers into the local preview; real GitHub/OIDC
   integration, physical browser acceptance and the remaining specification still
   need verification and implementation.
+
+- Failure-only system publisher contract: replaced the check source's implicit
+  human actor with an explicit `CheckPublisher` identity. Existing admission,
+  invalidation, journal reads, fresh checks and audit writes use its human-user
+  projection. A system identity names a revocation proof UUID, has its own hash
+  namespace and can only construct/restore an invalidation of an exact known
+  run/provider operation with failure. It cannot evaluate readiness, create a run
+  or publish pending/success, and neither publisher kind accepts a nil identity.
+  Golden hashes captured before this change verify that existing human
+  evaluation/invalidation records retain their canonical identity. Five new
+  application scenarios cover those compatibility and capability constraints.
+  The current reservation path explicitly rejects system publishers before any
+  database write. Automatic invalidation still requires a durable proof journal,
+  database authorization, dispatch and recovery integration; it is not enabled by
+  this type change. All 893 backend tests pass with the same two performance
+  tests ignored; workspace Clippy with warnings denied, formatting, runtime
+  binary builds and exact OpenAPI comparison pass. No migration or HTTP contract
+  changed. The local API was gracefully reloaded with its existing development
+  environment and is ready with the expected workers/dispatchers; check history
+  still requires authentication, and startup reports no warnings/errors. The
+  durable proof journal, automatic invalidation and the full remaining
+  specification stay open.

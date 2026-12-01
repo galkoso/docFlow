@@ -77,6 +77,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let public_url = std::env::var("APP_PUBLIC_URL").ok();
+    if let Ok(reference) = std::env::var("GITHUB_WEBHOOK_SECRET_REF") {
+        let secret = secrets::resolve(&reference)
+            .map_err(|_| "Unable to resolve the GitHub webhook secret")?;
+        state
+            .configure_github_webhooks(secret.as_bytes())
+            .map_err(|_| "Invalid GitHub webhook secret configuration")?;
+    }
+    let github_webhooks_configured = state.github_webhooks_configured();
     if let Some(public_url) = &public_url {
         state.cookies = CookiePolicy::new(public_url, development)?;
     }
@@ -196,7 +204,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         async move { proposal_worker.run(stopped).await },
     ));
     let shutdown_stop = stop.clone();
-    tracing::info!(%address, index_workers = 2, proposal_workers = 1, save_workers=1, comparison_workers=1, review_workers=1, pr_sync_workers=1,review_check_workers=1,review_check_dispatchers=1,review_check_revocation_dispatchers=1,ref_synchronizers=1,pr_dispatchers, "API listening");
+    tracing::info!(%address, index_workers = 2, proposal_workers = 1, save_workers=1, comparison_workers=1, review_workers=1, pr_sync_workers=1,review_check_workers=1,review_check_dispatchers=1,review_check_revocation_dispatchers=1,ref_synchronizers=1,pr_dispatchers,github_webhooks_configured, "API listening");
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async move {
             shutdown_signal().await;

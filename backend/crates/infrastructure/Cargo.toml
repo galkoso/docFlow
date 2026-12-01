@@ -26,6 +26,7 @@ specspace-domain = { path = "../domain" }
 zeroize = "1"
 
 [dev-dependencies]
+hmac = "=0.12.1"
 tracing-subscriber.workspace = true
 axum.workspace = true
 base64 = "0.22"

@@ -7,6 +7,8 @@ use specspace_infrastructure::{
     review_checks::{CheckRevocationWork, ReviewCheckRevocationDispatcher},
 };
 use std::collections::VecDeque;
+#[path = "ref_sync/webhooks.rs"]
+mod webhooks;
 
 struct Refs {
     head: Mutex<VecDeque<Result<CommitSha, GitError>>>,

@@ -5,6 +5,7 @@ pub mod checks;
 pub mod github;
 pub mod pull_requests;
 pub mod receipt;
+pub mod webhooks;
 pub use receipt::CommitReceipt;
 
 use async_trait::async_trait;

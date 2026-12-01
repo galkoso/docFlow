@@ -7,6 +7,7 @@ pub mod creation_context;
 pub mod discussions;
 pub mod drafts;
 pub mod github_source;
+pub mod github_webhooks;
 pub mod index_worker;
 pub mod login_flows;
 pub mod official_reviews;

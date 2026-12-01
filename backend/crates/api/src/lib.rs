@@ -6,6 +6,7 @@ pub mod creation_context;
 pub mod discussions;
 pub mod drafts;
 pub mod editor;
+mod github_webhooks;
 pub mod official_reviews;
 mod product_questions;
 pub mod proposal_content;
@@ -106,6 +107,7 @@ pub struct AppState {
     book_source: Arc<dyn BookProviderFactory>,
     provisioning: Arc<PgProvisioning>,
     pub render_slots: Arc<tokio::sync::Semaphore>,
+    github_webhooks: Option<Arc<github_webhooks::Receiver>>,
 }
 
 impl AppState {
@@ -192,6 +194,7 @@ impl AppState {
             book_source: source,
             provisioning,
             render_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            github_webhooks: None,
         }
     }
 
@@ -400,6 +403,7 @@ pub struct ApiError {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(auth::routes())
+        .merge(github_webhooks::routes())
         .merge(specification::routes())
         .merge(proposals::routes())
         .merge(proposal_content::routes())

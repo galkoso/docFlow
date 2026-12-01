@@ -52,7 +52,9 @@ impl PgReviewChecks {
         if !matches!(original.intent.purpose(), CheckPurpose::Evaluation { .. }) {
             return Err(CheckStoreError::NotFound);
         }
-        if original.intent.result() == CheckResult::Failure {
+        let failed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM review_check_results WHERE check_operation=$1 AND result='FAILURE')")
+            .bind(target).fetch_one(&mut *tx).await?;
+        if original.intent.result() == CheckResult::Failure || failed {
             tx.commit().await?;
             return Ok(None);
         }

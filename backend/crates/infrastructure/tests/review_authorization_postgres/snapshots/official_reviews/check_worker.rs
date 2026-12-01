@@ -16,6 +16,8 @@ mod dispatch;
 mod invalidation;
 #[path = "check_worker/recovery.rs"]
 mod recovery;
+#[path = "check_worker/revocation_dispatch.rs"]
+mod revocation_dispatch;
 #[path = "check_worker/revocations.rs"]
 mod revocations;
 

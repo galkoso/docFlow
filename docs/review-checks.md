@@ -347,9 +347,10 @@ original snapshot connection even if the binding changes before acknowledgement.
 ENQUEUED means delivery to the journal. The existing check worker separately
 journals its single-use provider writes, reconciles uncertainty and rechecks
 current authority/policy before publication. No proposal is approved or merged by
-this dispatcher. Automatic invalidation on policy/authority/ref changes,
-stale-operation resolution, native rule
-verification and the remaining merge workflow remain open. App configuration
+this dispatcher. Local policy/authority/recorded-ref invalidation is delivered by
+the separate revocation dispatcher described below. Provider-only ref observation,
+stale-operation resolution, native rule verification and the remaining merge
+workflow remain open. App configuration
 and native rule verification still need an administrator workflow. Real
 GitHub/OIDC integration acceptance and the full specification's other requirements
 remain pending.
@@ -402,7 +403,28 @@ a queued old evaluation cannot publish after access is restored. Version mismatc
 also supplies durable negative evidence for system revocation, without storing
 private bodies or the entire authority vector in its proof basis.
 
-No HTTP revocation intent or automatic revocation dispatcher is exposed yet.
-Automatic local change delivery, provider-only ref observation, stale-operation
+Migration 038 adds automatic local revocation dispatch. The API starts one
+dispatcher alongside its check worker. Every two seconds it looks for a completed
+pending/success evaluation with a known run and a current negative database fact.
+It calls the same proof admission method; selection supplies no actor, conclusion,
+reason or substitute source. All provider writes remain in the existing check
+worker. This poll requires no human event and cannot miss a rapid authority
+revoke/restore because membership/account versions retain that transition.
+
+Selection skips active/UNKNOWN check lanes, exhausted organization quotas,
+persistent connection cooldowns, changed repository/App bindings, already proven
+targets and runs with a recorded failure. Admission rechecks under its existing
+locks, including recorded failures that arrive after selection. Concurrent polls
+share the target's one permanent proof/job. A crash after commit can therefore be
+repeated safely. A proof-audit failure rolls back all authority-bearing writes;
+operational per-target backoff persists separately so another proposal or
+organization can proceed. Backoff grants no publication capability. Poll queries
+and transactions have bounded statement/lock timeouts, and shutdown cancels an
+in-progress admission without detached work.
+
+This dispatcher observes local facts, including recorded head/target changes;
+it does not read provider refs or infer an unobserved provider change. UNKNOWN
+operations retain their lane until reconciliation/recovery resolves them. There is
+no new HTTP revocation route. Provider-only ref observation, stale-operation
 resolution, native enforcement and final merge remain open, together with the
 rest of the full specification.

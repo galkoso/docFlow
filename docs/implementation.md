@@ -3087,3 +3087,29 @@ Checkboxes represent verified work only.
   still requires authentication for check history. Automatic revocation dispatch,
   provider-only ref observation, stale-operation resolution, native enforcement,
   final merge and the remaining full specification stay open.
+
+- Automatic local check revocation: migration 038 adds operational per-target
+  retry backoff and candidate/failure indexes. A separate API background
+  dispatcher polls completed pending/success evaluations with a known run and
+  current negative database facts, then calls the existing server-derived proof
+  admission. It performs no provider reads/writes and accepts no human actor or
+  client-supplied reason. The existing check worker publishes the exact-run
+  failure. Candidate selection skips active/UNKNOWN lanes, full organizations,
+  shared connection cooldowns, changed bindings, existing proofs and recorded
+  failures; admission rechecks recorded failures under the proposal lock too.
+  Concurrent polling/restarts share the one permanent proof/job. An audit failure
+  rolls back the entire authority journal, while durable retry backoff lets other
+  work proceed. Shutdown cancels blocked admission without detached work. Nine
+  PostgreSQL scenarios cover these cases, rapid revoke/restore, recorded policy
+  and target changes, pending/success runs and human failure observation.
+  All 923 backend tests pass with the same two performance tests ignored.
+  Workspace Clippy with warnings denied, formatting, runtime binary builds and
+  exact OpenAPI comparison pass. Migration 038 is applied locally, its retry table
+  and indexes are verified, and migration reruns cleanly.
+  The API was gracefully reloaded with its existing development environment and
+  reports ready with one revocation dispatcher alongside the existing check
+  worker/dispatcher and PR dispatcher. Unsigned check history still returns 401;
+  startup and idle observation report no warnings/errors.
+  Provider-only ref observation, stale-operation resolution, native enforcement,
+  final merge, real GitHub/OIDC acceptance and the remaining full specification
+  stay open.

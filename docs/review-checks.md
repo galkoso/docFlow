@@ -428,6 +428,7 @@ it does not read provider refs or infer an unobserved provider change. Migration
 provider and records changes under a frozen lease, invalidating review context
 before this dispatcher derives an exact-run failure. UNKNOWN
 operations retain their lane until reconciliation/recovery resolves them. There is
-no new HTTP revocation route. Signed webhooks, explicit refresh, stale-operation
+no new HTTP revocation route. [Signed webhooks](github-webhooks.md) now wake the
+ref synchronizer; explicit refresh, stale-operation
 resolution, native enforcement and final merge remain open, together with the
 rest of the full specification.

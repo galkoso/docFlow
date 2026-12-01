@@ -56,8 +56,11 @@ which reserves an exact-run failure through its permanent proof journal. The che
 worker retains its provider-write fences and recovery behavior. This observer
 never writes Git, approves content, updates the merge base or merges a proposal.
 
-This stage covers periodic ref observation for editable proposals. Signed webhook
-ingestion, an explicit refresh command, provider PR/comment synchronization,
+This stage covers ref observation for editable proposals. Migration 040 adds
+[signed webhook intake](github-webhooks.md), which advances a repository wake
+counter without trusting payload refs. Claim admission captures the counter;
+events arriving during IO remain due after completion, while cooldowns and live
+leases retain their fences. An explicit refresh command, provider PR/comment synchronization,
 repository-wide external-main scanning when no editable proposal exists, native
 GitHub enforcement verification, stale UNKNOWN resolution, serialized merge and
 real GitHub/OIDC acceptance remain open. Provider content still passes the existing

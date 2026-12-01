@@ -3145,3 +3145,34 @@ Checkboxes represent verified work only.
   repository-wide external-main scanning without editable proposals, stale UNKNOWN
   resolution, native enforcement, final merge, real GitHub/OIDC acceptance and the
   remaining full specification stay open.
+
+- Signed GitHub webhook intake: migration 040 adds immutable delivery receipts,
+  current registered targets, an atomic repository wake counter and deferred
+  audit/outbox completeness checks. HMAC-SHA256 verification authenticates original
+  bytes before minimal JSON parsing; a reused delivery ID with a different body
+  conflicts, while exact/concurrent retries share one receipt and wake without
+  consuming new quota. Unsupported events, ping probes and unregistered bindings
+  create no work. Payload SHAs, actors and PR state never modify site state.
+  Wake generations survive in-flight ref reads and coalesce into follow-up work;
+  existing live leases, UNKNOWN content mutations and provider cooldowns remain
+  fenced. The HTTP route has a 25MiB actual-byte limit, two shared validation
+  slots, blocking-pool hashing/parsing, an eight-second deadline and persistent
+  per-repository admission quota. Missing secret configuration fails closed with
+  503; secret values/references, signatures and raw bodies are not logged/stored.
+  OpenAPI and the generated TypeScript contract include the signature-authenticated
+  provider route. Four verifier, three HTTP-boundary, seven PostgreSQL-intake and
+  three poller-wake scenarios cover authentication, size, capacity, scope, duplicate
+  races, quota, audit rollback and lost-wake/cooldown behavior. All 955 backend
+  tests pass with the same two performance tests ignored. The four verifier tests
+  pass again after the equivalent hexadecimal-parser lint cleanup. All 811 frontend
+  tests and the production build pass. Workspace Clippy with warnings denied,
+  formatting, runtime binary builds and exact OpenAPI comparison pass. Migration
+  040 is applied locally; both wake columns and the publication triggers are
+  verified, and a repeat migration run is clean. The development API was gracefully
+  reloaded with its existing environment and reports ready with the expected
+  workers. Unsigned check history returns 401; webhook intake returns structured
+  503 while the real secret remains unconfigured. Startup and idle observation
+  report no warnings/errors. Real GitHub webhook
+  registration/secret setup, explicit refresh, delivery operations/retention, full
+  PR/comment and installation lifecycle synchronization, native enforcement, merge
+  recovery and the remaining full specification stay open.

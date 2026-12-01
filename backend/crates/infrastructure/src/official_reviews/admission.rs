@@ -27,6 +27,11 @@ pub(super) async fn admit(
     if mismatch {
         return Err(OfficialReviewError::IdempotencyMismatch);
     }
+    let changed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM official_review_reads WHERE organization_id=$1 AND request_id=$2 AND (member_version<>$3 OR user_version<>$4))")
+        .bind(s.organization_id).bind(request.request_id).bind(s.member_version).bind(s.user_version).fetch_one(&mut *conn).await?;
+    if changed {
+        return Err(OfficialReviewError::Stale);
+    }
     let key = crate::provider_backoff::ConnectionKey {
         organization: s.organization_id,
         repository: s.repository_id,

@@ -462,6 +462,7 @@ fn matches_capture(
     available(c)?;
     let ctx = c.context.as_ref().ok_or(CheckStoreError::InvalidRecord)?;
     if Some(ctx.actor) != s.publisher.user_id()
+        || c.authority_versions != s.authority_versions
         || ctx.organization != s.organization
         || ctx.proposal != s.proposal
         || ctx.connection != s.repository

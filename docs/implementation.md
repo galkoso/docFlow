@@ -3061,3 +3061,29 @@ Checkboxes represent verified work only.
   historical authority invalidation through revoke/restore, provider-only ref
   observation, stale-operation resolution, native enforcement, final merge,
   real GitHub/OIDC acceptance and the remaining full specification stay open.
+
+- Durable per-subject review authority: migration 037 records membership versions
+  per organization/user and account-status versions. Membership history survives
+  deletion/rejoining, and guarded transitions prevent manual resets. Equivalent
+  domain sets and cosmetic updates preserve versions; rolled-back changes and
+  unrelated organizations/members do not affect this proposal. Positive formal
+  votes and individual approvals carry server-stamped versions, so restored access
+  cannot revive earlier approvals. Negative change requests remain effective.
+  Historical nonce replay only observes its receipt; an interrupted formal vote
+  cannot reuse its old nonce after a version change. Fresh explicit individual
+  approval can reuse source views for identical content. Check sources capture
+  sorted relevant publisher/reviewer versions, with an empty baseline preserving
+  legacy canonical hashes. Admission, fresh verification, worker publication and
+  recovery reject old positive scope; system revocation derives durable negative
+  evidence even after permissions are restored. Nine PostgreSQL scenarios and two
+  application scenarios cover these behaviors. All 914 backend tests pass with
+  the same two performance tests ignored. Updated HTTP recovery and SQL migration
+  fixtures retain their original scope checks under the new authority contract.
+  Workspace Clippy with warnings
+  denied, formatting, runtime binary builds and exact OpenAPI comparison pass.
+  Migration 037 is applied locally and reruns cleanly; its ledger/functions and
+  membership backfill are verified. The development API was gracefully reloaded
+  with its existing environment, reports ready with the expected workers, and
+  still requires authentication for check history. Automatic revocation dispatch,
+  provider-only ref observation, stale-operation resolution, native enforcement,
+  final merge and the remaining full specification stay open.

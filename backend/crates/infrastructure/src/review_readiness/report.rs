@@ -36,6 +36,7 @@ pub(crate) struct CapturedReadiness {
     pub merge_base: String,
     pub evidence_digest: String,
     pub authority_digest: String,
+    pub authority_versions: Vec<(Uuid, i64, i64)>,
     pub app_id: Option<i64>,
     pub publication_authorized: bool,
 }
@@ -477,11 +478,22 @@ impl PgReviewReadiness {
             String::new()
         };
 
+        let versions: Value =
+            sqlx::query_scalar("SELECT review_check_authority_versions($1,$2,$3,$4)")
+                .bind(org)
+                .bind(proposal)
+                .bind(snapshot)
+                .bind(actor)
+                .fetch_one(&mut *conn)
+                .await?;
+        let authority_versions =
+            serde_json::from_value(versions).map_err(|_| ReadinessError::Unavailable)?;
         Ok(CapturedReadiness {
             context,
             merge_base: h.merge_base_sha,
             evidence_digest: h.evidence_digest,
             authority_digest,
+            authority_versions,
             app_id: h.app_id,
             publication_authorized,
             report: ReviewReadiness {

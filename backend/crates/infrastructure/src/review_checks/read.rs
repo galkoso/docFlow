@@ -33,6 +33,7 @@ struct Frozen {
     fingerprint: String,
     evidence_digest: String,
     authority_digest: String,
+    authority_versions: serde_json::Value,
     request_hash: String,
     purpose: String,
     result: String,
@@ -113,6 +114,8 @@ pub(super) async fn load(
         fingerprint: row.fingerprint,
         evidence_digest: row.evidence_digest,
         authority_digest: row.authority_digest,
+        authority_versions: serde_json::from_value(row.authority_versions)
+            .map_err(|_| invalid())?,
     };
     let result = match row.result.as_str() {
         "PENDING" => CheckResult::Pending,

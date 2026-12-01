@@ -22,6 +22,62 @@ fn publication_authority_compatibility_hashes() {
     );
 }
 
+#[test]
+fn nonzero_authority_versions_bind_intents_without_aliasing_the_legacy_baseline() {
+    let old = intent();
+    let mut s = source();
+    s.authority_versions = vec![(Uuid::from_u128(2), 2, 0)];
+    let current = CheckPublicationIntent::from_readiness(s.clone(), &report()).unwrap();
+    assert_ne!(old.request_hash(), current.request_hash());
+    assert!(
+        CheckPublicationIntent::restore(
+            s.clone(),
+            old.purpose().clone(),
+            old.result(),
+            old.request_hash()
+        )
+        .is_err()
+    );
+    assert!(
+        CheckPublicationIntent::restore(
+            s.clone(),
+            current.purpose().clone(),
+            current.result(),
+            current.request_hash()
+        )
+        .is_ok()
+    );
+    s.authority_versions[0].2 = 1;
+    assert!(
+        CheckPublicationIntent::restore(
+            s,
+            current.purpose().clone(),
+            current.result(),
+            current.request_hash()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn authority_versions_require_bounded_sorted_unique_nonzero_valid_subjects() {
+    for versions in [
+        vec![(Uuid::nil(), 1, 0)],
+        vec![(Uuid::from_u128(2), -1, 0)],
+        vec![(Uuid::from_u128(2), 0, 0)],
+        vec![(Uuid::from_u128(2), 1, 0), (Uuid::from_u128(2), 2, 0)],
+        vec![(Uuid::from_u128(3), 1, 0), (Uuid::from_u128(2), 1, 0)],
+        (1..=202).map(|n| (Uuid::from_u128(n), 1, 0)).collect(),
+    ] {
+        let mut s = source();
+        s.authority_versions = versions;
+        assert!(matches!(
+            CheckPublicationIntent::from_readiness(s, &report()),
+            Err(CheckPublicationError::InvalidSource)
+        ));
+    }
+}
+
 fn system_revocation() -> CheckPublicationIntent {
     let mut s = source();
     s.publisher = CheckPublisher::SystemRevocation(Uuid::from_u128(99));
@@ -179,6 +235,7 @@ fn source() -> CheckPublicationSource {
         fingerprint: "c".repeat(64),
         evidence_digest: "d".repeat(64),
         authority_digest: "e".repeat(64),
+        authority_versions: vec![],
     }
 }
 fn report() -> ReviewReadiness {

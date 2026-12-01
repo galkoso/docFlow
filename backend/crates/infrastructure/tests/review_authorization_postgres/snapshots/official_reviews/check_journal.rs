@@ -70,11 +70,13 @@ async fn reserve_parts(conn: &mut PgConnection, w: &Work) -> Result<(), sqlx::Er
         .bind(w.job).bind(w.org).bind(w.op).execute(&mut *conn).await?;
     sqlx::query("INSERT INTO review_check_intents(operation_id,job_id,organization_id,proposal_id,repository_id,actor_id,snapshot_id,
         remote_id,installation_id,app_id,branch,head_sha,target_sha,merge_base_sha,proposal_version,configuration_version,policy_version,
-        fingerprint,evidence_digest,authority_digest,request_hash,purpose,result,report_digest,invalidation_reason,target_run_id,target_operation,audit_id,event_id)
+        fingerprint,evidence_digest,authority_digest,request_hash,purpose,result,report_digest,invalidation_reason,target_run_id,target_operation,audit_id,event_id,authority_versions)
         SELECT $1,$2,p.organization_id,p.id,p.repository_id,$3,h.id,42,7,7,p.branch,h.head_sha,h.target_sha,h.merge_base_sha,
         p.version,h.configuration_version,h.policy_version,h.fingerprint,h.evidence_digest,$4,$4,$5,$6,
         CASE WHEN $5='EVALUATION' THEN $4 END,CASE WHEN $5='INVALIDATION' THEN 'TARGET_CHANGED' END,
-        CASE WHEN $8::uuid IS NOT NULL THEN 81 END,$8,$9,$10
+        CASE WHEN $8::uuid IS NOT NULL THEN 81 END,$8,$9,$10,
+        CASE WHEN $8::uuid IS NOT NULL THEN (SELECT authority_versions FROM review_check_intents WHERE operation_id=$8)
+          ELSE review_check_authority_versions(p.organization_id,p.id,h.id,$3) END
         FROM review_snapshots h JOIN proposals p ON p.id=h.proposal_id AND p.organization_id=h.organization_id WHERE h.id=$7 AND p.id=$11")
         .bind(w.op).bind(w.job).bind(w.actor).bind("a".repeat(64)).bind(w.purpose()).bind(w.result()).bind(w.snapshot).bind(w.target).bind(w.audit).bind(w.event).bind(w.proposal)
         .execute(&mut *conn).await?;

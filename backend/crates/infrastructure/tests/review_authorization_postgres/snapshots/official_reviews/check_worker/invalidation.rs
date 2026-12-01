@@ -251,9 +251,11 @@ async fn invalidation_rejects_unprivileged_foreign_missing_unadopted_and_wrong_p
             Err(E::Invalid)
         ));
     }
-    // Role changes invalidate evaluation proof; restore it for publication.
+    // Restoring the role cannot revive the old evaluation's authority proof.
     role(&pool, provider.actor, "CONTRIBUTOR").await;
-    assert_eq!(worker.run_once().await.unwrap(), CheckWork::Completed(job));
+    assert_eq!(worker.run_once().await.unwrap(), CheckWork::Stopped(job));
+    // Use a fresh published evaluation to exercise invalidation target scope.
+    let (store, provider, _, proposal) = published(&pool).await;
     role(&pool, provider.actor, "MAINTAINER").await;
     let second = store
         .invalidate(

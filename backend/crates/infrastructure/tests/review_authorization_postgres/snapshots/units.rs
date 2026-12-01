@@ -123,6 +123,22 @@ async fn unit_migration_preserves_legacy_evidence_and_requires_new_complete_publ
     let store = PgReviewSnapshots::new(pool.clone());
     let old = store.publish(&lease, &verified, &preparer).await.unwrap();
     let before:Value=sqlx::query_scalar("SELECT to_jsonb(h)-ARRAY['review_units_version','unit_count','unit_ids'] FROM review_snapshots h WHERE id=$1").bind(old.snapshot_id).fetch_one(&pool).await.unwrap();
+    // Rewind the later authority schema too: rebuilding the approval table must
+    // replay the migration that adds its server-stamped authority columns.
+    sqlx::raw_sql("DROP TRIGGER review_membership_version ON memberships;
+        DROP TRIGGER review_user_version ON users;
+        DROP TRIGGER official_review_authority_stamp ON official_reviews;
+        DROP TRIGGER official_review_read_authority_stamp ON official_review_reads;
+        DROP TRIGGER review_unit_approval_authority_stamp ON review_unit_approvals;
+        DROP TABLE review_member_authority;
+        DROP FUNCTION review_membership_version(),review_member_authority_guard(),review_user_version(),review_approval_authority_stamp();
+        DROP FUNCTION review_approval_authority_current(uuid,uuid,bigint,bigint),review_check_authority_versions(uuid,uuid,uuid,uuid);
+        ALTER TABLE users DROP COLUMN review_authority_version;
+        ALTER TABLE official_reviews DROP COLUMN member_version,DROP COLUMN user_version;
+        ALTER TABLE official_review_reads DROP COLUMN member_version,DROP COLUMN user_version;
+        ALTER TABLE review_check_intents DROP COLUMN authority_versions;
+        DELETE FROM _sqlx_migrations WHERE version=202611300037;")
+        .execute(&pool).await.unwrap();
     sqlx::raw_sql("DROP FUNCTION review_unit_approval_coverage(uuid,uuid,uuid,uuid,text,text); DELETE FROM _sqlx_migrations WHERE version=202611230029;").execute(&pool).await.unwrap();
     sqlx::raw_sql("DROP TRIGGER review_unit_approval_event_guard ON outbox; DROP TABLE review_unit_approvals; DROP FUNCTION review_unit_approval_guard(),review_unit_approval_complete(),review_unit_approval_event_guard(),review_unit_coverage(uuid,uuid,uuid,uuid,text,text,text); DELETE FROM _sqlx_migrations WHERE version=202611230028;").execute(&pool).await.unwrap();
     sqlx::raw_sql("DROP TRIGGER review_visit_event_guard ON outbox; DROP TABLE review_source_visits,review_source_deliveries,review_source_attempts; DROP FUNCTION review_visit_event_guard(),review_source_visit_complete(),review_source_visit_guard(),review_source_delivery_guard(),review_source_attempt_guard(),review_visit_scope_current(uuid,uuid,uuid,uuid,text,text); DELETE FROM _sqlx_migrations WHERE version IN (202611190026,202611230027);").execute(&pool).await.unwrap();

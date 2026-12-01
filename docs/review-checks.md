@@ -381,8 +381,28 @@ recovery operator separately. Admission shares the organization quota, persisten
 connection cooldown and active lane. A started UNKNOWN operation is still not
 discarded or displaced.
 
-No HTTP revocation intent or automatic revocation dispatcher is exposed in this
-stage. This method proves local facts at admission; durable authority/policy
-change delivery (including a rapid revoke/restore transition), provider-only ref
-observation, stale-operation resolution, native enforcement and final merge remain
-open, together with the rest of the full specification.
+Migration 037 makes authority changes durable through a rapid revoke/restore
+transition. Each organization/member has a monotonically increasing version that
+survives membership deletion and rejoining; user status has its own version.
+Actual role/domain changes and status changes advance the relevant version.
+Cosmetic edits, equivalent domain sets, unrelated members and other organizations
+do not invalidate a proposal's approvals. Rolled-back changes advance nothing.
+
+Formal positive votes and individual approvals capture these versions. Restoring
+access restores current eligibility but cannot revive an old approval. An accepted
+nonce replays its historical receipt without renewing approval; an interrupted
+formal submission must use a fresh nonce after an authority change. Requests for
+changes remain blocking until explicitly superseded. Existing source-view evidence
+can support a new explicit approval of unchanged content after access is restored.
+
+Check sources freeze a sorted vector for the publisher and assigned reviewers.
+Only nonzero versions are included, preserving legacy request hashes at the empty
+baseline. Admission, fresh verification and worker publication compare that vector;
+a queued old evaluation cannot publish after access is restored. Version mismatch
+also supplies durable negative evidence for system revocation, without storing
+private bodies or the entire authority vector in its proof basis.
+
+No HTTP revocation intent or automatic revocation dispatcher is exposed yet.
+Automatic local change delivery, provider-only ref observation, stale-operation
+resolution, native enforcement and final merge remain open, together with the
+rest of the full specification.

@@ -267,6 +267,7 @@ fn available(c: &CapturedReadiness) -> Result<(), CheckStoreError> {
 }
 fn same_scope(a: &CapturedReadiness, b: &CapturedReadiness) -> bool {
     a.context == b.context
+        && a.authority_versions == b.authority_versions
         && a.app_id == b.app_id
         && a.merge_base == b.merge_base
         && a.evidence_digest == b.evidence_digest
@@ -301,6 +302,7 @@ fn intent(
         fingerprint: r.fingerprint.clone(),
         evidence_digest: c.evidence_digest.clone(),
         authority_digest: c.authority_digest.clone(),
+        authority_versions: c.authority_versions.clone(),
     };
     CheckPublicationIntent::from_readiness(source, r).map_err(|_| CheckStoreError::InvalidRecord)
 }

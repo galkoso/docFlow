@@ -51,6 +51,10 @@ pub(crate) struct Scope {
     configuration_version: i64,
     pub(crate) current: bool,
     role: String,
+    #[sqlx(default)]
+    pub(crate) member_version: i64,
+    #[sqlx(default)]
+    pub(crate) user_version: i64,
     review_domains: Vec<String>,
     author_id: Uuid,
     metadata: Value,
@@ -174,6 +178,10 @@ async fn qualified_scope(
     {
         return Err(OfficialReviewError::Forbidden);
     }
+    // Read versions in a new statement after obtaining membership/user locks.
+    // A revoke/restore committed while waiting cannot reuse a stale subplan.
+    (row.member_version,row.user_version)=sqlx::query_as("SELECT l.version,u.review_authority_version FROM review_member_authority l JOIN users u ON u.id=l.user_id WHERE l.organization_id=$1 AND l.user_id=$2")
+        .bind(row.organization_id).bind(actor).fetch_optional(&mut *conn).await?.ok_or(OfficialReviewError::Unavailable)?;
     row.current = sqlx::query_scalar("SELECT pr_sync_snapshot_current($1,$2,$3)")
         .bind(row.organization_id)
         .bind(proposal)
@@ -413,7 +421,9 @@ impl PgOfficialReviews {
         }
         current(&after, &request)?;
         individual_approvals(&mut tx, &after, actor, proposal, snapshot, &request).await?;
-        if before.organization_id != after.organization_id
+        if before.member_version != after.member_version
+            || before.user_version != after.user_version
+            || before.organization_id != after.organization_id
             || before.repository_id != after.repository_id
             || before.remote_id != after.remote_id
             || before.installation_id != after.installation_id

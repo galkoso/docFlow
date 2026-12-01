@@ -52,6 +52,10 @@ pub struct CheckPublicationSource {
     pub fingerprint: String,
     pub evidence_digest: String,
     pub authority_digest: String,
+    /// Canonically sorted nonzero (user, membership version, user-status version)
+    /// entries for the publisher and frozen reviewer assignments. Empty is the
+    /// legacy authority baseline and preserves its canonical request hashes.
+    pub authority_versions: Vec<(Uuid, i64, i64)>,
 }
 /// Publication authority is distinct from the human whose approval is revoked.
 /// A system identity names a durable revocation proof, never a substitute user.
@@ -173,6 +177,11 @@ fn valid_source(s: &CheckPublicationSource) -> Result<(), CheckPublicationError>
     .iter()
     .any(Uuid::is_nil)
         || !s.publisher.valid()
+        || s.authority_versions.len() > 201
+        || s.authority_versions
+            .iter()
+            .any(|(id, m, u)| id.is_nil() || *m < 0 || *u < 0 || (*m == 0 && *u == 0))
+        || s.authority_versions.windows(2).any(|v| v[0].0 >= v[1].0)
         || s.repository.installation_id == 0
         || s.repository.installation_id > i64::MAX as u64
         || CheckScope::new(s.repository.remote_id, s.app_id, s.head.clone()).is_err()
@@ -419,7 +428,7 @@ fn intent_hash(s: &CheckPublicationSource, purpose: &CheckPurpose, result: Check
             check_operation
         ]),
     };
-    hash(json!([
+    let legacy = json!([
         "specspace-review-check-intent-v1",
         CHECK_NAME,
         [
@@ -445,7 +454,16 @@ fn intent_hash(s: &CheckPublicationSource, purpose: &CheckPurpose, result: Check
         [&s.fingerprint, &s.evidence_digest, &s.authority_digest],
         purpose,
         format!("{result:?}")
-    ]))
+    ]);
+    if s.authority_versions.is_empty() {
+        hash(legacy)
+    } else {
+        hash(json!([
+            "specspace-check-versioned-authority-v1",
+            legacy,
+            s.authority_versions
+        ]))
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 use super::*;
 #[path = "visits/approvals.rs"]
 mod approvals;
+#[path = "visits/authority_versions.rs"]
+mod authority_versions;
 #[path = "visits/coverage.rs"]
 mod coverage;
 #[path = "visits/regular.rs"]

@@ -286,6 +286,32 @@ async fn recovery_http_rechecks_original_authority_and_admin_replay_privilege(po
         .execute(&pool)
         .await
         .unwrap();
+    let restored = post_raw(
+        &f.app,
+        Some(&admin),
+        &uri,
+        request.to_string(),
+        PostOptions::new(&admin, "unused"),
+    )
+    .await;
+    assert_eq!(restored.0, StatusCode::CONFLICT);
+    assert_eq!(
+        restored.1["error"]["code"],
+        "CHECK_RECOVERY_CONTEXT_CHANGED"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM review_check_recoveries")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+
+    // A fresh operation still supports recovery and requires current administrator
+    // authority even when an operator replays an already accepted recovery nonce.
+    let (f, admin, _, lease, path) = stopped(&pool, false).await;
+    let uri = format!("{path}/recover");
+    let request = body(&lease);
     assert_eq!(
         post_raw(
             &f.app,

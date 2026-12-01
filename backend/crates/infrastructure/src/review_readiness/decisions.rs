@@ -129,7 +129,7 @@ pub(crate) async fn read(
         "SELECT x.review_id AS id,x.reviewer_id AS reviewer,x.domain,r.decision,
            coalesce(ROW(r.fingerprint,r.head_sha,r.target_sha,r.policy_version,r.configuration_version)
              = ROW(h.fingerprint,h.head_sha,h.target_sha,h.policy_version,h.configuration_version),false) AS context_matches,
-           coalesce(u.status='ACTIVE' AND m.role IN ('REVIEWER','MAINTAINER','ADMIN')
+           coalesce((r.decision='REQUEST_CHANGES' OR review_approval_authority_current(r.organization_id,r.reviewer_id,r.member_version,r.user_version)) AND u.status='ACTIVE' AND m.role IN ('REVIEWER','MAINTAINER','ADMIN')
              AND x.domain=ANY(m.review_domains) AND p.author_id<>x.reviewer_id
              AND h.metadata#>>'{context,author_id}'<>x.reviewer_id::text
              AND EXISTS(SELECT 1 FROM jsonb_array_elements(h.metadata->'assignments') a

@@ -287,8 +287,8 @@ impl PgUnitApprovals {
 }
 const PAGE: &str = r#"
 WITH latest AS (
- SELECT DISTINCT ON (unit_id) unit_id,id,created_at FROM review_unit_approvals
- WHERE organization_id=$1 AND proposal_id=$2 AND snapshot_id=$3 AND reviewer_id=$4 AND domain=$5 AND fingerprint=$6
+ SELECT DISTINCT ON (unit_id) unit_id,id,created_at FROM review_unit_approvals a
+ WHERE organization_id=$1 AND proposal_id=$2 AND snapshot_id=$3 AND reviewer_id=$4 AND domain=$5 AND fingerprint=$6 AND review_approval_authority_current(a.organization_id,a.reviewer_id,a.member_version,a.user_version)
  ORDER BY unit_id,created_at DESC,id DESC
 ), items AS (
  SELECT u.ordinal,u.unit_id,a.id,a.created_at FROM review_snapshot_units u LEFT JOIN latest a USING(unit_id)

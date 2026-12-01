@@ -170,6 +170,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         check_dispatcher.run(dispatch_stopped).await
     }));
     let check_stopped = stopped.clone();
+    let ref_sync = state.ref_synchronizer();
+    let ref_stopped = stopped.clone();
+    handles.push(tokio::spawn(async move { ref_sync.run(ref_stopped).await }));
     let revocations = ReviewCheckRevocationDispatcher::new(state.review_checks.clone());
     let revocation_stopped = stopped.clone();
     handles.push(tokio::spawn(async move {
@@ -193,7 +196,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         async move { proposal_worker.run(stopped).await },
     ));
     let shutdown_stop = stop.clone();
-    tracing::info!(%address, index_workers = 2, proposal_workers = 1, save_workers=1, comparison_workers=1, review_workers=1, pr_sync_workers=1,review_check_workers=1,review_check_dispatchers=1,review_check_revocation_dispatchers=1,pr_dispatchers, "API listening");
+    tracing::info!(%address, index_workers = 2, proposal_workers = 1, save_workers=1, comparison_workers=1, review_workers=1, pr_sync_workers=1,review_check_workers=1,review_check_dispatchers=1,review_check_revocation_dispatchers=1,ref_synchronizers=1,pr_dispatchers, "API listening");
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async move {
             shutdown_signal().await;

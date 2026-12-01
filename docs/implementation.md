@@ -3113,3 +3113,35 @@ Checkboxes represent verified work only.
   Provider-only ref observation, stale-operation resolution, native enforcement,
   final merge, real GitHub/OIDC acceptance and the remaining full specification
   stay open.
+
+- Periodic provider ref synchronization: migration 039 adds server-owned
+  repository connection versions, a frozen owner/attempt poll journal and
+  immutable changed-ref observations. The background observer reads through the
+  bound provider outside transactions, compares two head/main samples, and applies
+  only under the same live lease, proposal version and repository configuration.
+  Stable refs update recorded head/target without changing the merge base.
+  Missing, moving and verified-but-unconfirmed changes clear review context while
+  preserving last known SHAs; restoration cannot revive old approval. A timeout or
+  throttle cannot erase a verified negative sample, while failures without drift
+  only defer. Shared cooldown, content-operation UNKNOWN lanes, concurrent edits,
+  connection edit/restore, expired workers and shutdown remain fenced. Ref updates,
+  version/snapshot invalidation, system audit and an exact event commit together;
+  SQL guards reject borrowed audit/event evidence and incomplete publication.
+  The existing revocation dispatcher turns recorded drift into an exact-run check
+  failure. The proposal-detail base-outdated flag now compares actual main with
+  the recorded merge base even after target synchronization. Fifteen PostgreSQL
+  scenarios and the HTTP proposal-detail regression cover these behaviors.
+  The full workspace passes all 938 backend tests with the same two performance
+  tests ignored. Workspace Clippy with warnings denied, formatting, runtime binary
+  builds and exact OpenAPI comparison pass. Migration 039 is applied locally;
+  its tables, connection-version column and deferred publication guard are
+  verified, and a repeat migration run is clean.
+  After extending long Retry-After coverage, all 15 ref-sync integration tests
+  pass again with all features enabled. The development API was gracefully
+  reloaded with its existing environment and is ready with one ref synchronizer
+  alongside the existing check/PR tasks. Unsigned check history still returns
+  401, and startup/idle observation reports no warnings/errors.
+  Signed webhook ingestion, explicit refresh, full provider PR/comment sync,
+  repository-wide external-main scanning without editable proposals, stale UNKNOWN
+  resolution, native enforcement, final merge, real GitHub/OIDC acceptance and the
+  remaining full specification stay open.

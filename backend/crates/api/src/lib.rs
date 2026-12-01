@@ -297,6 +297,12 @@ impl AppState {
             timeout,
         )
     }
+    pub fn ref_synchronizer(&self) -> specspace_infrastructure::ref_sync::ProposalRefSynchronizer {
+        specspace_infrastructure::ref_sync::ProposalRefSynchronizer::new(
+            self.database.clone(),
+            self.bound_source.clone(),
+        )
+    }
     pub fn configure_pr_source(&mut self, source: Arc<dyn PrProviderFactory>) {
         self.pr_source = source;
     }

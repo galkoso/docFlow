@@ -728,6 +728,20 @@ async fn proposal_detail_keeps_recorded_versions_while_reporting_provider_change
     assert_eq!(outdated["synchronization"]["base_outdated"], true);
     assert_eq!(outdated["synchronization"]["current_main_sha"], NEW);
     assert_eq!(outdated["target_sha"], OLD);
+    // Recording the observed target does not update the proposal's merge base.
+    sqlx::query("UPDATE proposals SET target_sha=$2,version=version+1 WHERE id=$1")
+        .bind(Uuid::parse_str(id).unwrap())
+        .bind(NEW)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, synchronized_target) = get(&app, &actor, &uri).await;
+    assert_eq!(synchronized_target["target_sha"], NEW);
+    assert_eq!(synchronized_target["base_sha"], OLD);
+    assert_eq!(
+        synchronized_target["synchronization"]["base_outdated"],
+        true
+    );
     provider.refs.lock().unwrap().insert(
         "change/25-new-proposal".into(),
         CommitSha::parse(NEW).unwrap(),

@@ -340,8 +340,8 @@ pub(crate) async fn detail(
     synchronization.base_outdated = synchronization
         .current_main_sha
         .as_ref()
-        .zip(row.summary.target_sha.as_ref())
-        .map(|(main, target)| main != target);
+        .zip(row.summary.base_sha.as_ref())
+        .map(|(main, base)| main != base);
     if let Some(actual) = &synchronization.actual_head_sha
         && matches!(
             synchronization.state,

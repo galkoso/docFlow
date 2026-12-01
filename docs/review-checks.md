@@ -423,8 +423,11 @@ and transactions have bounded statement/lock timeouts, and shutdown cancels an
 in-progress admission without detached work.
 
 This dispatcher observes local facts, including recorded head/target changes;
-it does not read provider refs or infer an unobserved provider change. UNKNOWN
+it does not read provider refs or infer an unobserved provider change. Migration
+039's separate [proposal ref synchronizer](ref-synchronization.md) observes the
+provider and records changes under a frozen lease, invalidating review context
+before this dispatcher derives an exact-run failure. UNKNOWN
 operations retain their lane until reconciliation/recovery resolves them. There is
-no new HTTP revocation route. Provider-only ref observation, stale-operation
+no new HTTP revocation route. Signed webhooks, explicit refresh, stale-operation
 resolution, native enforcement and final merge remain open, together with the
 rest of the full specification.

@@ -3176,3 +3176,44 @@ Checkboxes represent verified work only.
   registration/secret setup, explicit refresh, delivery operations/retention, full
   PR/comment and installation lifecycle synchronization, native enforcement, merge
   recovery and the remaining full specification stay open.
+
+- Explicit proposal ref refresh: migration 041 journals immutable actor/key
+  receipts bound to the proposal, organization and repository connection version.
+  Admission rechecks current read access, permits organization readers, and commits
+  the receipt with its human audit and exact outbox event. Replay remains free
+  after quotas or a terminal transition and cannot move to another proposal.
+  New requests are limited per actor across organizations, per proposal across
+  actors, and per organization. The existing system observer consumes captured
+  request generations without replacing live leases, bypassing provider cooldowns
+  or resolving UNKNOWN content mutations. Requests during provider IO survive
+  completion; an observation watermark preserves completed receipt status during
+  later attempts. Expired leases report queued until reclaimed. Status rechecks
+  the initiating actor's current access and exposes no provider diagnostics or
+  raw source. Authenticated POST/status routes require the captured actor; writes
+  also require CSRF and reject payload refs/query parameters. The proposal page
+  offers explicit Git refresh, distinguishes acceptance from observation, retains
+  one key through uncertain responses, polls accepted receipts without reposting,
+  and reloads metadata after observation. Account/proposal changes cancel the old
+  work; denied status reads purge proposal metadata. Outbox guards also preserve
+  exact ref-observation, webhook and refresh event evidence while allowing one-way
+  delivery bookkeeping. Ten PostgreSQL observer/
+  admission cases, three HTTP integration cases and nine frontend state/page cases
+  cover these behaviors. All 820 frontend tests and the production build pass.
+  The focused frontend cases pass again after the disabled-button visual and
+  completion-copy cleanup. An earlier backend run spanned host clamshell sleep,
+  expiring existing lease and quota windows; all twelve affected cases pass
+  unchanged in the awake rerun. Production fences and test deadlines are retained.
+  The clean full workspace run passes all 968 backend tests, with the same two
+  performance tests ignored.
+  Workspace Clippy with warnings denied, formatting, final runtime binary builds
+  and exact OpenAPI comparison pass. Migration 041 is applied locally; its recorded
+  checksum matches the source, all five publication/evidence guards and both poll
+  watermarks are verified, and a repeat run is clean. The development API was
+  gracefully reloaded with its existing environment and reports ready with the
+  expected workers. Both unsigned refresh routes and check history return 401;
+  webhook intake remains unconfigured and returns structured 503. Startup and
+  idle observation report no warnings/errors.
+  Provider PR/comment and installation lifecycle synchronization, external-main
+  scanning without editable proposals, stale UNKNOWN recovery, native enforcement,
+  final merge, real GitHub/OIDC acceptance, physical UI acceptance and the remaining
+  full specification stay open.

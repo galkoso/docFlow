@@ -62,6 +62,10 @@ review state has been applied. GitHub's
 [webhook practices](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)
 describe prompt acknowledgement, delivery identity and redelivery. Periodic
 observation remains the fallback for unavailable or missed callbacks. Real GitHub
-delivery/secret setup, explicit user refresh, operational receipt visibility and
+delivery/secret setup, operational webhook receipt visibility and
 retention, provider PR/comment synchronization, native enforcement and merge
 recovery remain open alongside the full specification's other requirements.
+
+The proposal page's [explicit refresh](ref-synchronization.md#explicit-refresh)
+uses the same fenced observer when a user requests reconciliation without waiting
+for a callback or the periodic schedule.

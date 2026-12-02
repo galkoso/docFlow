@@ -10,6 +10,7 @@ export type JobStatus = components['schemas']['JobStatus'];
 export type PreparedCreation = components['schemas']['PreparedCreation'];
 export type CreateProposal = components['schemas']['CreateProposal'];
 export type CreationAccepted = components['schemas']['CreationAccepted'];
+export type RefRefreshResult = components['schemas']['RefRefreshResult'];
 export interface ProposalFilters { repository_id?: string; state?: string; owner_id?: string; team_id?: string; q?: string; cursor?: string; }
 
 @Injectable({ providedIn: 'root' })
@@ -28,5 +29,13 @@ export class ProposalApi {
     return this.http.post<CreationAccepted>('/api/v1/proposals', body, { headers: { 'Idempotency-Key': key } });
   }
   detail(id: string) { return this.http.get<ProposalDetail>(`/api/v1/proposals/${encodeURIComponent(id)}`); }
+  requestRefRefresh(id: string, actor: string, key: string) {
+    return this.http.post<RefRefreshResult>(`/api/v1/proposals/${encodeURIComponent(id)}/ref-refresh`, {},
+      { headers: { 'X-Expected-Actor': actor, 'Idempotency-Key': key } });
+  }
+  refRefreshStatus(id: string, actor: string, request: string) {
+    return this.http.get<RefRefreshResult>(`/api/v1/proposals/${encodeURIComponent(id)}/ref-refresh/${encodeURIComponent(request)}`,
+      { headers: { 'X-Expected-Actor': actor } });
+  }
   job(id: string) { return this.http.get<JobStatus>(`/api/v1/jobs/${encodeURIComponent(id)}`); }
 }

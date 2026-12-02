@@ -10,6 +10,19 @@
 @else if (state.detail(); as proposal) {
   <header><p class="eyebrow">הצעה #{{ proposal.number }}</p><h1>{{ proposal.title }}</h1><p>{{ stateLabel(proposal.state) }} · {{ proposal.owner_name }} · {{ proposal.team_name }}</p></header>
   <div class="branch-bar"><span>ענף: <bdi>{{ proposal.branch }}</bdi></span><span>יעד: <bdi>{{ proposal.target_branch }}</bdi></span><span>עדכון: {{ proposal.updated_at | date:'dd/MM/yyyy HH:mm' }}</span><button (click)="refresh()">בדיקת מצב</button></div>
+  @if (['DRAFT', 'IN_REVIEW', 'CHANGES_REQUESTED', 'APPROVED'].includes(proposal.state)) {
+    <button type="button" (click)="refRefresh.refresh()" [disabled]="refRefresh.busy()">{{ refRefresh.phase() && refRefresh.phase() !== 'OBSERVED' && refRefresh.phase() !== 'SUPERSEDED' ? 'בדיקת בקשת הרענון' : 'רענון מ־Git' }}</button>
+  }
+  @switch (refRefresh.phase()) {
+    @case ('SENDING') {<p role="status">שולחים בקשת רענון…</p>}
+    @case ('UNCERTAIN') {<p role="status">תוצאת שליחת הבקשה עדיין אינה ידועה. ניסיון נוסף ישתמש באותו מזהה פעולה.</p>}
+    @case ('QUEUED') {<p role="status">בקשת הרענון נשמרה וממתינה לבדיקת Git. המצב המוצג עדיין לא אומת באמצעותה.</p>}
+    @case ('RUNNING') {<p role="status">בודקים את הענף ואת גרסת האפיון המאושר ב־Git…</p>}
+    @case ('DEFERRED') {<p role="status">בדיקת Git נדחתה ותנוסה שוב. מצב ההצעה נשמר.</p>}
+    @case ('OBSERVED') {<p role="status">בדיקת Git הושלמה. מצב ההצעה מוצג לפי תוצאתה.</p>}
+    @case ('SUPERSEDED') {<p role="status">מצב ההצעה או חיבור המאגר השתנה. אפשר לבקש רענון חדש אם ההצעה עדיין פתוחה.</p>}
+  }
+  @if (refRefresh.error(); as error) {<p role="alert">{{ error }}</p>}
   @if (proposal.head_sha) {<p><a class="button" [routerLink]="['/changes', proposal.proposal_id, 'book']" [queryParams]="{ commit: proposal.head_sha }">קריאת תוכן ההצעה</a></p>}
   @if (proposal.head_sha) {<p><a [routerLink]="['/changes', proposal.proposal_id, 'diff']">השוואת לפני ואחרי</a></p>}
   <p><a [routerLink]="['/changes', proposal.proposal_id, 'review']">הגדרת סוקרים והשפעת ממשק</a></p>

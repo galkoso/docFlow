@@ -1,0 +1,51 @@
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { SessionState } from '../../core/auth/session-state';
+import { ProposalDetailPage } from './proposal-detail';
+import { ProposalDetail } from '../../core/api/proposal-api';
+const id = '11111111-1111-4111-8111-111111111111';
+const root = '/api/v1/proposals/proposal';
+const detail: ProposalDetail = {
+  proposal_id: 'proposal', repository_id: 'repo', number: 1, title: 'הצעה לבדיקת רענון', branch: 'change/refresh', state: 'DRAFT',
+  owner_id: 'actor', owner_name: 'בעלים', team_id: 'team', team_name: 'צוות', version: 1, target_branch: 'main', updated_at: '2026-12-01T00:00:00Z',
+  base_sha: 'a'.repeat(40), head_sha: 'a'.repeat(40), target_sha: 'a'.repeat(40), description: 'תיאור פרטי של הצעת השינוי', author_id: 'actor',
+  initial_mode: 'manual', ui_impact: 'undecided', links: [], capabilities: { can_edit: true, can_close: false, can_reopen: false },
+  synchronization: { state: 'in_sync' },
+};
+describe('Proposal detail Git refresh', () => {
+  afterEach(() => vi.useRealTimers());
+  async function create() {
+    const profile = signal<{ user_id: string } | null>({ user_id: 'actor' });
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(),
+      provideRouter([{ path: 'changes/:id', component: ProposalDetailPage }]),
+      { provide: SessionState, useValue: { profile, status: () => 'authenticated', refresh: vi.fn() } }],
+    });
+    const harness = await RouterTestingHarness.create();
+    const page = await harness.navigateByUrl('/changes/proposal', ProposalDetailPage);
+    const http = TestBed.inject(HttpTestingController); http.expectOne(root).flush(detail); harness.detectChanges();
+    const button = () => [...harness.routeNativeElement!.querySelectorAll('button')].find(b => b.textContent?.trim() === 'רענון מ־Git')!;
+    return { profile, harness, page, http, button };
+  }
+  it('offers explicit reconciliation and reloads metadata only after the observation receipt', async () => {
+    const { harness, page, http, button } = await create(); vi.useFakeTimers(); const refresh = button(); refresh.click(); harness.detectChanges();
+    expect(refresh.disabled).toBe(true);
+    http.expectOne(`${root}/ref-refresh`).flush({ proposal_id: 'proposal', request_id: id, state: 'ACCEPTED' });
+    http.expectOne(`${root}/ref-refresh/${id}`).flush({ proposal_id: 'proposal', request_id: id, state: 'QUEUED' });
+    harness.detectChanges(); expect(harness.routeNativeElement!.textContent).toContain('ממתינה לבדיקת Git');
+    http.expectNone(root); vi.advanceTimersByTime(10000);
+    http.expectOne(`${root}/ref-refresh/${id}`).flush({ proposal_id: 'proposal', request_id: id, state: 'OBSERVED' });
+    harness.detectChanges(); http.expectOne(root).flush({ ...detail, target_sha: 'b'.repeat(40) }); harness.detectChanges();
+    expect(page.state.detail()?.target_sha).toBe('b'.repeat(40)); page.ngOnDestroy(); http.verify();
+  });
+  it('purges proposal metadata if refresh status reports revoked access', async () => {
+    const { harness, page, http, button } = await create(); button().click();
+    http.expectOne(`${root}/ref-refresh`).flush({ proposal_id: 'proposal', request_id: id, state: 'ACCEPTED' });
+    http.expectOne(`${root}/ref-refresh/${id}`).flush({}, { status: 404, statusText: 'Not Found' }); harness.detectChanges();
+    expect(page.state.detail()).toBeNull(); expect(harness.routeNativeElement!.textContent).not.toContain(detail.title);
+    page.ngOnDestroy(); http.verify();
+  });
+});

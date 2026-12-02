@@ -4,6 +4,7 @@ h1 { overflow-wrap: anywhere; }
 .branch-bar { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; align-items: center; padding-block: 1rem; border-block: 1px solid #dce2eb; font-size: .9rem; }
 .branch-bar bdi { overflow-wrap: anywhere; }
 button { border: 1px solid #cdd7df; background: white; border-radius: 5px; padding: .4rem .7rem; color: #23324b; cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
 section { margin-block: 2rem; } h2 { font-size: 1.15rem; }
 .proposal-description p { white-space: pre-wrap; overflow-wrap: anywhere; }
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .75rem 1rem; }

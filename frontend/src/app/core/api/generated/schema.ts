@@ -2042,6 +2042,7 @@ export interface components {
             description: string;
             initial_mode: components["schemas"]["InitialMode"];
             links: components["schemas"]["ProposalLink"][];
+            provider_workflow?: components["schemas"]["ProviderWorkflowStatus"] | null;
             synchronization: components["schemas"]["ProposalSync"];
             ui_impact: components["schemas"]["UiImpact"];
             ui_impact_reason?: string | null;
@@ -2096,6 +2097,26 @@ export interface components {
             /** Format: int64 */
             retry_after_seconds?: number | null;
             state: components["schemas"]["SyncState"];
+        };
+        /** @enum {string} */
+        ProviderTransitionKind: "CLOSED" | "MERGED" | "INVALIDATED" | "RECOVERED";
+        ProviderTransitionView: {
+            applied_state: string;
+            head_sha: string;
+            kind: components["schemas"]["ProviderTransitionKind"];
+            main_sha?: string | null;
+            merge_commit_sha?: string | null;
+            /** Format: uuid */
+            observation_id: string;
+            pr_number: string;
+            recorded_at: string;
+            /** Format: uuid */
+            transition_id: string;
+            url: string;
+        };
+        ProviderWorkflowStatus: {
+            blocked: boolean;
+            last_transition: components["schemas"]["ProviderTransitionView"];
         };
         RawCursor: {
             chunk: number;

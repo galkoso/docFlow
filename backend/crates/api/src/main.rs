@@ -186,6 +186,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     handles.push(tokio::spawn(async move {
         pr_lifecycle.run(lifecycle_stopped).await
     }));
+    let provider_workflow = state.provider_workflow_dispatcher();
+    let workflow_stopped = stopped.clone();
+    handles.push(tokio::spawn(async move {
+        provider_workflow.run(workflow_stopped).await
+    }));
     let revocations = ReviewCheckRevocationDispatcher::new(state.review_checks.clone());
     let revocation_stopped = stopped.clone();
     handles.push(tokio::spawn(async move {
@@ -209,7 +214,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         async move { proposal_worker.run(stopped).await },
     ));
     let shutdown_stop = stop.clone();
-    tracing::info!(%address, index_workers = 2, proposal_workers = 1, save_workers=1, comparison_workers=1, review_workers=1, pr_sync_workers=1,review_check_workers=1,review_check_dispatchers=1,review_check_revocation_dispatchers=1,ref_synchronizers=1,pr_lifecycle_observers=1,pr_dispatchers,github_webhooks_configured, "API listening");
+    tracing::info!(%address, index_workers = 2, proposal_workers = 1, save_workers=1, comparison_workers=1, review_workers=1, pr_sync_workers=1,review_check_workers=1,review_check_dispatchers=1,review_check_revocation_dispatchers=1,ref_synchronizers=1,pr_lifecycle_observers=1,provider_workflow_dispatchers=1,pr_dispatchers,github_webhooks_configured, "API listening");
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async move {
             shutdown_signal().await;

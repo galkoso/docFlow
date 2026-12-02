@@ -326,6 +326,13 @@ impl AppState {
             self.bound_source.clone(),
         )
     }
+    pub fn provider_workflow_dispatcher(
+        &self,
+    ) -> specspace_infrastructure::pr_lifecycle::ProviderWorkflowDispatcher {
+        specspace_infrastructure::pr_lifecycle::ProviderWorkflowDispatcher::new(
+            self.database.clone(),
+        )
+    }
     pub fn pr_sync_worker(
         &self,
         timeout: std::time::Duration,

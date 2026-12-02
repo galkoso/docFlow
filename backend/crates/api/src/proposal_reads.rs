@@ -273,6 +273,35 @@ pub struct ProposalDetail {
     pub links: Vec<ProposalLink>,
     pub capabilities: ProposalCapabilities,
     pub synchronization: ProposalSync,
+    /// Last historical provider transition; this does not establish site approval or release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_workflow: Option<ProviderWorkflowStatus>,
+}
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ProviderWorkflowStatus {
+    pub blocked: bool,
+    pub last_transition: ProviderTransitionView,
+}
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ProviderTransitionKind {
+    Closed,
+    Merged,
+    Invalidated,
+    Recovered,
+}
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ProviderTransitionView {
+    pub transition_id: Uuid,
+    pub observation_id: Uuid,
+    pub kind: ProviderTransitionKind,
+    pub applied_state: String,
+    pub pr_number: String,
+    pub url: String,
+    pub head_sha: String,
+    pub merge_commit_sha: Option<String>,
+    pub main_sha: Option<String>,
+    pub recorded_at: String,
 }
 #[derive(FromRow)]
 struct DetailRow {
@@ -287,6 +316,8 @@ struct DetailRow {
     organization_id: Uuid,
     role: String,
     assigned_editor: bool,
+    provider_review_blocked: bool,
+    provider_transition: Option<sqlx::types::Json<ProviderTransitionView>>,
 }
 async fn detail_row(
     state: &AppState,
@@ -294,7 +325,14 @@ async fn detail_row(
     proposal: Uuid,
 ) -> Result<DetailRow, ProposalError> {
     let sql = format!(
-        "{SUMMARY},p.description,p.author_id,p.initial_mode,p.ui_impact,p.ui_impact_reason,p.links,p.organization_id,viewer.role,(p.owner_id=$1 OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=p.organization_id AND c.proposal_id=p.id AND c.user_id=$1 AND c.access='EDIT')) AS assigned_editor{JOINS} WHERE viewer.user_id=$1 AND actor.status='ACTIVE' AND p.id=$2"
+        "{SUMMARY},p.description,p.author_id,p.initial_mode,p.ui_impact,p.ui_impact_reason,p.links,p.organization_id,viewer.role,(p.owner_id=$1 OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=p.organization_id AND c.proposal_id=p.id AND c.user_id=$1 AND c.access='EDIT')) AS assigned_editor,p.provider_review_blocked,
+        (SELECT jsonb_build_object('transition_id',t.id,'observation_id',v.id,'kind',t.kind,'applied_state',t.after_frame->>'state',
+          'pr_number',v.scope->>'pr_number','url',b.url,'head_sha',t.after_frame->>'head_sha','merge_commit_sha',v.evidence->>'merge_commit_sha',
+          'main_sha',v.evidence->>'main_sha','recorded_at',to_char(t.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))
+         FROM provider_workflow_transitions t JOIN proposal_pr_observations v ON v.id=t.observation_id
+         JOIN proposal_pull_requests b ON b.organization_id=t.organization_id AND b.proposal_id=t.proposal_id AND b.repository_id=t.repository_id
+         WHERE t.id=p.last_provider_transition_id AND t.organization_id=p.organization_id AND t.proposal_id=p.id AND t.repository_id=p.repository_id) AS provider_transition
+        {JOINS} WHERE viewer.user_id=$1 AND actor.status='ACTIVE' AND p.id=$2"
     );
     sqlx::query_as(&sql)
         .bind(actor)
@@ -383,6 +421,7 @@ pub(crate) async fn detail(
         can_edit: editable && policy::authorized(&member, &resource, Action::Edit),
         can_close: editable && matches!(role, Role::Maintainer | Role::Admin),
         can_reopen: row.summary.state == "CLOSED"
+            && !row.provider_review_blocked
             && matches!(role, Role::Maintainer | Role::Admin)
             && matches!(synchronization.state, SyncState::InSync),
     };
@@ -408,6 +447,10 @@ pub(crate) async fn detail(
         links: row.links.0,
         capabilities,
         synchronization,
+        provider_workflow: row.provider_transition.map(|t| ProviderWorkflowStatus {
+            blocked: row.provider_review_blocked,
+            last_transition: t.0,
+        }),
     })
     .into_response()
 }

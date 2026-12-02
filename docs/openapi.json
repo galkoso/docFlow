@@ -12777,6 +12777,17 @@
                   "$ref": "#/components/schemas/ProposalLink"
                 }
               },
+              "provider_workflow": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ProviderWorkflowStatus",
+                    "description": "Last historical provider transition; this does not establish site approval or release."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "synchronization": {
                 "$ref": "#/components/schemas/ProposalSync"
               },
@@ -12980,6 +12991,83 @@
           },
           "state": {
             "$ref": "#/components/schemas/SyncState"
+          }
+        }
+      },
+      "ProviderTransitionKind": {
+        "type": "string",
+        "enum": [
+          "CLOSED",
+          "MERGED",
+          "INVALIDATED",
+          "RECOVERED"
+        ]
+      },
+      "ProviderTransitionView": {
+        "type": "object",
+        "required": [
+          "transition_id",
+          "observation_id",
+          "kind",
+          "applied_state",
+          "pr_number",
+          "url",
+          "head_sha",
+          "recorded_at"
+        ],
+        "properties": {
+          "applied_state": {
+            "type": "string"
+          },
+          "head_sha": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProviderTransitionKind"
+          },
+          "main_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "merge_commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pr_number": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "type": "string"
+          },
+          "transition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ProviderWorkflowStatus": {
+        "type": "object",
+        "required": [
+          "blocked",
+          "last_transition"
+        ],
+        "properties": {
+          "blocked": {
+            "type": "boolean"
+          },
+          "last_transition": {
+            "$ref": "#/components/schemas/ProviderTransitionView"
           }
         }
       },

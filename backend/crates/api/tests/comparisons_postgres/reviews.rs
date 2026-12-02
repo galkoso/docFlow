@@ -7,6 +7,8 @@ mod discussions;
 mod official;
 #[path = "reviews/pr_recovery.rs"]
 mod pr_recovery;
+#[path = "reviews/provider_workflow.rs"]
+mod provider_workflow;
 #[path = "reviews/questions.rs"]
 mod questions;
 #[path = "reviews/visits.rs"]

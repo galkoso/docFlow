@@ -31,6 +31,7 @@ use axum::{
 };
 use serde::Serialize;
 use specspace_application::draft::DraftRetention;
+use specspace_application::pr_lifecycle::PrLifecycleProviderFactory;
 use specspace_application::pr_sync::PrProviderFactory;
 use specspace_application::proposal_reader::ProposalReader;
 use specspace_application::reader::{BookProviderFactory, BookReader};
@@ -98,6 +99,7 @@ pub struct AppState {
     pub unit_approvals: Arc<specspace_infrastructure::unit_approvals::PgUnitApprovals>,
     pub discussions: Arc<specspace_infrastructure::discussions::PgDiscussions>,
     pr_source: Arc<dyn PrProviderFactory>,
+    pr_lifecycle_source: Arc<dyn PrLifecycleProviderFactory>,
     check_source: Arc<dyn CheckProviderFactory>,
     bound_source: Arc<dyn BoundProviderFactory>,
     review_preparer: Arc<ReviewPreparer>,
@@ -182,6 +184,7 @@ impl AppState {
                 specspace_infrastructure::unit_approvals::PgUnitApprovals::new(database.clone()),
             ),
             pr_source: source.clone(),
+            pr_lifecycle_source: source.clone(),
             bound_source: source.clone(),
             saves: Arc::new(PgSaves::new(database.clone())),
             drafts: Arc::new(PgDrafts::new(database.clone(), None)),
@@ -205,6 +208,7 @@ impl AppState {
             Some(Arc::new(key)),
         ));
         self.configure_pr_source(source.clone());
+        self.configure_pr_lifecycle_source(source.clone());
         self.configure_check_source(source.clone());
         self.configure_comparison_source(source.clone());
         self.configure_book_source(source);
@@ -309,6 +313,18 @@ impl AppState {
     }
     pub fn configure_pr_source(&mut self, source: Arc<dyn PrProviderFactory>) {
         self.pr_source = source;
+    }
+    pub fn configure_pr_lifecycle_source(&mut self, source: Arc<dyn PrLifecycleProviderFactory>) {
+        self.pr_lifecycle_source = source;
+    }
+    pub fn pr_lifecycle_observer(
+        &self,
+    ) -> specspace_infrastructure::pr_lifecycle::PrLifecycleObserver {
+        specspace_infrastructure::pr_lifecycle::PrLifecycleObserver::new(
+            self.database.clone(),
+            self.pr_lifecycle_source.clone(),
+            self.bound_source.clone(),
+        )
     }
     pub fn pr_sync_worker(
         &self,

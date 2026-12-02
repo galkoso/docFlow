@@ -3236,3 +3236,31 @@ Checkboxes represent verified work only.
   webhook-driven lifecycle observation, durable publication, external close/merge
   proposal transitions and independent merge reachability verification remain
   unfinished, together with the remaining full specification.
+
+- Durable PR lifecycle observation: migration 042 adds per-proposal owner/attempt
+  leases and immutable scope-bound evidence. A runtime observer samples an exact
+  registered PR twice, checks reported merge-commit ancestry against stable main
+  samples, and records OPEN/CLOSED/MERGED/MERGE_UNCONFIRMED/MISSING plus draft state.
+  It never interprets provider facts as site approval or release. Context, binding
+  and connection versions are rechecked before atomic observation/audit/outbox
+  publication; stale/expired workers cannot publish. Fingerprints include the
+  captured scope, so unchanged facts coalesce while new context gets fresh proof.
+  Proposal changes, signed wakes and manual hints make idle polls due; events
+  during IO survive completion. Shared cooldowns, a forty-second observation
+  deadline, shutdown cancellation and reclaim preserve existing safety fences.
+  Thirteen PostgreSQL scenarios cover these cases, main reachability for squash
+  merges, malformed/borrowed publication evidence, metadata privacy, rollback,
+  identity mismatch and unchanged proposal workflow, including continued observation
+  after CLOSED/MERGED state changes. All 984 backend tests pass, with the same two
+  performance tests ignored. Workspace Clippy with warnings denied,
+  formatting, runtime binary builds and exact OpenAPI comparison pass. Migration
+  042 is applied locally; its recorded checksum matches source, observation guards,
+  wake watermarks and extended event guard are verified, and a repeat migration
+  run is clean. The development API was gracefully reloaded with its existing
+  environment and is ready with one lifecycle observer and the expected existing
+  workers. Unsigned refresh/check history remains 401; webhook intake remains
+  unconfigured with structured 503. Startup/idle observation has no warnings/errors.
+  No real PR binding or provider pilot is configured in the local database.
+  Proposal state transitions,
+  external-merge provenance display, current-policy integration, UNKNOWN recovery,
+  native enforcement, final merge and the remaining full specification stay open.

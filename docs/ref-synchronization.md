@@ -68,6 +68,12 @@ real GitHub/OIDC acceptance remain open. Provider content still passes the exist
 book/review validation paths before it can support a new review; an observation
 event is not evidence of human approval or publication through the site.
 
+Migration 042 adds a separate [PR lifecycle observer](pull-requests.md#durable-lifecycle-observation).
+It shares repository wakes, manual request generations and connection cooldowns,
+and records stable PR/draft/merge-reachability facts without changing proposal
+workflow state. Applying external close/merge transitions and synchronizing provider
+comments remain unfinished.
+
 ## Explicit refresh
 
 The proposal page offers `רענון מ־Git` for editable proposals. It sends an empty

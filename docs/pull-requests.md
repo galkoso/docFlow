@@ -309,16 +309,53 @@ matches the [Get a pull request field semantics](https://docs.github.com/en/rest
 The existing PR read/write paths share identity validation without gaining a
 lifecycle-state mutation capability.
 
-This supplies provider metadata for the next observer stage. It does not yet poll
-or persist external lifecycle observations or transition proposal state. A
-reported merged PR still needs independent Git reachability verification and
-server-owned journal publication; it does not establish site approval, native
-enforcement, a verified site merge or release.
+The provider metadata feeds the observer below. It does not establish site
+approval, native enforcement, a verified site merge or release.
+
+## Durable lifecycle observation
+
+Migration 042 adds a per-proposal poll journal and immutable lifecycle evidence.
+The API runs one `PrLifecycleObserver` alongside the existing ref/check/PR tasks.
+It observes already-bound, currently registered PR identities every five minutes;
+proposal-context changes, signed repository wakes and explicit ref-refresh hints
+make idle work due sooner. A live lease is retained, and shared connection
+cooldowns still block reads. Unbound proposals perform no provider IO.
+
+Claim admission freezes proposal state/version, repository connection version and
+the complete stored PR binding. The worker reads outside transactions. Two PR
+samples must agree on identity, refs, state, draft flag and closure/merge metadata.
+A reported merged PR also requires two matching main samples and an exact Git
+ancestry check for its reported merge commit. This supports squash merges without
+requiring the proposal head itself to be an ancestor of main. A stable reported
+merge whose commit is not reachable is recorded as `MERGE_UNCONFIRMED`; two missing
+reads are recorded as `MISSING`. Moving or unavailable samples publish no evidence.
+
+Publication rechecks the live owner/attempt, current proposal context, connection
+and immutable PR binding. Changed context supersedes the read; expired workers
+cannot publish after reclaim, even using the same worker ID. Scope plus bounded
+metadata form a canonical fingerprint: unchanged facts coalesce, while changed
+draft status or proposal context gets fresh evidence. Requests received during IO
+remain due after completion and coalesce into follow-up work. The existing refresh
+receipt still reports ref observation; it does not claim that proposal lifecycle
+transitions have been applied.
+
+Each changed observation commits with its exact system audit and outbox event.
+Deferred guards reject incomplete or borrowed publication evidence. Records and
+event identity/scope/payload are immutable; outbox delivery stamping remains
+one-way. Provider title/body, arbitrary payloads and human decision authority are
+not retained. A forty-second observation deadline and shutdown cancel provider IO
+without detached publication; the ninety-second lease remains reclaimable.
+
+This stage records provider facts and main reachability only. It does not change
+proposal state, grant approval, mark a release, resolve UNKNOWN content operations
+or infer that a merge happened through the site. External close/merge transitions,
+provenance display and their policy/readiness integration remain unfinished.
 
 ## Remaining full-spec work
 
-- Add definitive provider-rejection/negative-proof resolution, external closed/
-  merged PR synchronization and transport rejections after correction. Bounded
+- Add definitive provider-rejection/negative-proof resolution, apply recorded
+  external closed/merged lifecycle facts to proposals with explicit provenance,
+  and handle transport rejections after correction. Bounded
   observation recovery does not declare an uncertain write absent or replace a PR.
 - Connect the bounded metadata projection to persisted decisions and complete open
   product questions when those workflows exist; capture them under journal locks.

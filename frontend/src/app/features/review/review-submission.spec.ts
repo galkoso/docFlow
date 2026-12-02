@@ -18,6 +18,13 @@ describe('Review submission lifecycle', () => {
   const post = () => http.expectOne(`${root}/submit`);
   const poll = () => http.expectOne(`/api/v1/jobs/${ticket.job_id}`);
 
+  it('blocks preflight from recorded provider unavailability without sending a submission', () => {
+    state.prepare(actor, proposal); http.expectOne(`${root}/review/configuration`).flush(configuration());
+    http.expectOne(root).flush({ ...detail(), provider_workflow: { blocked: true } });
+    expect(state.phase()).toBe('error'); expect(state.context()).toBeNull(); expect(state.error()).toContain('GitHub');
+    state.start(); http.expectNone(`${root}/submit`);
+  });
+
   it('selects the checked saved version and polls only the accepted immutable request', () => {
     prepare(); expect(state.phase()).toBe('prepared'); state.start();
     const accepted = post(); expect(accepted.request.body).toEqual({ expected_head_sha: head, expected_target_sha: target,

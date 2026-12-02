@@ -1,6 +1,6 @@
 # Dedicated proposal PR synchronization
 
-## Current stage: fenced projection, recovery and lifecycle reads
+## Current stage: fenced projection, recovery and provider workflow
 
 The Git adapter exposes `PullRequestProvider` separately from content operations.
 It reads one PR, discovers PRs for a proposal branch across all states, creates a
@@ -346,16 +346,63 @@ one-way. Provider title/body, arbitrary payloads and human decision authority ar
 not retained. A forty-second observation deadline and shutdown cancel provider IO
 without detached publication; the ninety-second lease remains reclaimable.
 
-This stage records provider facts and main reachability only. It does not change
-proposal state, grant approval, mark a release, resolve UNKNOWN content operations
-or infer that a merge happened through the site. External close/merge transitions,
-provenance display and their policy/readiness integration remain unfinished.
+The observer records provider facts and main reachability only. A separate local
+dispatcher applies the workflow changes described below. Neither task grants
+approval, marks a release, resolves UNKNOWN content operations or infers that a
+merge happened through the site.
+
+## Provider workflow and provenance
+
+Migration 043 adds an immutable transition journal and a persistent provider
+review block. One `ProviderWorkflowDispatcher` runs alongside the observer. It
+uses the latest completed observation only, checked within ninety seconds, whose
+proposal state/version, repository configuration and PR binding still match.
+Stale, replaced, unavailable and in-flight observations cannot change workflow.
+The dispatcher performs no provider IO; expired evidence waits for a fresh poll.
+Repository wakes and manual refresh generations must also be consumed. A newer
+hint received before application makes the prior fact insufficient, even within
+the ninety-second window; the observer resamples before workflow can change.
+
+Under proposal, poll and binding locks, database admission derives both frames:
+
+| Provider evidence | Proposal effect |
+|---|---|
+| CLOSED | Close an active proposal; detach its snapshot and block review. |
+| MERGED with verified main reachability | Mark an active or CLOSED proposal MERGED, record provider head and verified main, detach its snapshot and block review. |
+| MISSING / MERGE_UNCONFIRMED | Block review and detach the snapshot; APPROVED returns to IN_REVIEW. Other workflow states remain unchanged. |
+| OPEN after a block | Clear the block, record provider head, and retain the detached snapshot. CLOSED stays CLOSED and requires explicit Maintainer reopening. |
+
+PROVISIONING, MERGING and MERGED proposals never receive these transitions.
+Pending, running or UNKNOWN content operations prevent application and retain
+their original journals and effect markers. Check and PR metadata lanes remain
+independent. Repeated negative evidence does not churn proposal versions. Recovery
+never revives an old snapshot: a subsequent submission publishes a fresh snapshot
+even for unchanged content. Central review authorization checks the persistent
+block across proposal edits; existing check revocation observes the changed
+version, state or detached snapshot. Base and delivery status remain unchanged.
+Concurrent dispatchers recheck eligibility in a new statement after taking the
+proposal lock: PostgreSQL can follow a newly committed tuple while a selection
+function still reads its earlier statement snapshot. A contender then returns
+idle, without treating an already-applied observation as an admission failure.
+
+Each transition, proposal update, system audit and exact outbox payload commits
+atomically. Database guards stamp frames, require current observation provenance,
+reject incomplete/borrowed receipts, and prevent rewriting history or removing
+the proposal's historical pointer. Events carry `origin: GITHUB_EXTERNAL`; delivery
+timestamps remain one-way. This is provider provenance, not human approval.
+
+Authorized proposal detail includes optional `provider_workflow` with the current
+block and last historical transition, recorded time, canonical bound PR URL and
+bounded SHAs. It contains no provider title/body or private document content and
+does not represent later human workflow actions. Hebrew UI explains outside-site
+merge provenance and review/release boundaries. Preflight rejects recorded review
+blocks, and a superseded ref-refresh receipt reloads current proposal metadata.
+Physical keyboard, narrow-screen and real-provider acceptance remain open.
 
 ## Remaining full-spec work
 
-- Add definitive provider-rejection/negative-proof resolution, apply recorded
-  external closed/merged lifecycle facts to proposals with explicit provenance,
-  and handle transport rejections after correction. Bounded
+- Add definitive provider-rejection/negative-proof resolution and handle
+  transport rejections after correction. Bounded
   observation recovery does not declare an uncertain write absent or replace a PR.
 - Connect the bounded metadata projection to persisted decisions and complete open
   product questions when those workflows exist; capture them under journal locks.

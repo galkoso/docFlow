@@ -60,7 +60,7 @@ export class RefRefreshState {
         this.phase.set(result.state);
         if (result.state === 'OBSERVED' || result.state === 'SUPERSEDED') {
           this.busy.set(false); this.requestId = null; this.key = null;
-          if (result.state === 'OBSERVED') this.completed.set(result.request_id);
+          this.completed.set(result.request_id);
           return;
         }
         if (checks >= 90) { this.busy.set(false); return; }

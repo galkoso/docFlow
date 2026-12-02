@@ -48,4 +48,18 @@ describe('Proposal detail Git refresh', () => {
     expect(page.state.detail()).toBeNull(); expect(harness.routeNativeElement!.textContent).not.toContain(detail.title);
     page.ngOnDestroy(); http.verify();
   });
+  it('reloads superseded refresh context and displays external merge provenance', async () => {
+    const { harness, page, http, button } = await create(); button().click();
+    http.expectOne(`${root}/ref-refresh`).flush({ proposal_id: 'proposal', request_id: id, state: 'ACCEPTED' });
+    http.expectOne(`${root}/ref-refresh/${id}`).flush({ proposal_id: 'proposal', request_id: id, state: 'SUPERSEDED' });
+    harness.detectChanges(); http.expectOne(root).flush({ ...detail, state: 'MERGED', provider_workflow: { blocked: true,
+      last_transition: { transition_id: id, observation_id: id, kind: 'MERGED', applied_state: 'MERGED', pr_number: '9',
+        url: 'https://github.com/synthetic/specs/pull/9', head_sha: 'a'.repeat(40), merge_commit_sha: 'b'.repeat(40),
+        main_sha: 'b'.repeat(40), recorded_at: '2026-12-02T00:00:00Z' } } });
+    harness.detectChanges(); const text = harness.routeNativeElement!.textContent;
+    expect(text).toContain('מיזוג מחוץ לאתר'); expect(text).toContain('אינו אישור שחרור');
+    expect(harness.routeNativeElement!.querySelector('bdi')?.textContent).toBe(detail.branch);
+    expect(button()).toBeUndefined(); expect(page.state.detail()?.state).toBe('MERGED');
+    page.ngOnDestroy(); http.verify();
+  });
 });

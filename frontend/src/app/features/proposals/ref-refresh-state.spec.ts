@@ -27,7 +27,7 @@ describe('Explicit Git ref refresh', () => {
     vi.advanceTimersByTime(2000); http.expectOne(status).flush(result('OBSERVED'));
     expect(state.completed()).toBe(id); expect(state.busy()).toBe(false);
     state.refresh(); http.expectOne(url).flush(result('ACCEPTED', nextId));
-    http.expectOne(`${url}/${nextId}`).flush(result('SUPERSEDED', nextId)); expect(state.phase()).toBe('SUPERSEDED');
+    http.expectOne(`${url}/${nextId}`).flush(result('SUPERSEDED', nextId)); expect(state.phase()).toBe('SUPERSEDED'); expect(state.completed()).toBe(nextId);
   });
   it('preserves the original idempotency key after a lost acceptance response', () => {
     state.refresh(); const first = http.expectOne(url); const key = first.request.headers.get('Idempotency-Key');

@@ -71,8 +71,10 @@ event is not evidence of human approval or publication through the site.
 Migration 042 adds a separate [PR lifecycle observer](pull-requests.md#durable-lifecycle-observation).
 It shares repository wakes, manual request generations and connection cooldowns,
 and records stable PR/draft/merge-reachability facts without changing proposal
-workflow state. Applying external close/merge transitions and synchronizing provider
-comments remain unfinished.
+workflow state itself. Migration 043 adds a separate
+[provider workflow dispatcher](pull-requests.md#provider-workflow-and-provenance)
+for current external close/merge transitions, persistent review blocks and explicit
+provenance. Provider comment synchronization remains unfinished.
 
 ## Explicit refresh
 

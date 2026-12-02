@@ -58,6 +58,9 @@ export class ReviewSubmission implements OnDestroy {
         next: ({ configuration, detail }) => {
           if (!this.active || generation !== this.generation) return;
           this.busy.set(false);
+          if (detail.provider_workflow?.blocked) {
+            this.phase.set('error'); this.error.set('שליחה לסקירה חסומה לפי מצב ה־PR שתועד ב־GitHub. יש לבדוק את פרטי ההצעה ולעדכן את מצב הספק.'); return;
+          }
           const context = submissionContext(configuration, detail, proposal);
           if (!context) {
             this.phase.set('error'); this.error.set('הגרסה אינה מוכנה לשליחה. יש לבדוק הרשאת עריכה, גרסה שמורה וסוקרים כשירים ונפרדים, ולשמור שינויים בהגדרה.'); return;

@@ -3264,3 +3264,43 @@ Checkboxes represent verified work only.
   Proposal state transitions,
   external-merge provenance display, current-policy integration, UNKNOWN recovery,
   native enforcement, final merge and the remaining full specification stay open.
+
+- Provider workflow projection: migration 043 adds an immutable system transition
+  journal, a persistent review block and the proposal's last historical provider
+  transition pointer. A separate runtime dispatcher admits only the latest fresh
+  observation for the current proposal/connection/PR binding. Stable external
+  closure closes an active proposal; independently verified merge reachability
+  marks an active or CLOSED proposal MERGED. Missing/unconfirmed merge facts block
+  review, detach the snapshot and demote APPROVED without otherwise closing the
+  proposal. Recovery clears the block but never reopens CLOSED or revives a prior
+  snapshot. Content operations in PENDING/RUNNING/UNKNOWN and MERGING proposals
+  retain their existing journals and reconciliation path. Base and delivery status
+  stay unchanged. Exact proposal frames, system audit and provenance outbox event
+  commit atomically under database guards; history and event payloads are immutable.
+  Concurrent candidate selection is rechecked in a new statement under the proposal
+  lock: a deterministic PostgreSQL interleaving reproduced an already-applied
+  candidate returning unavailable before the fix; the contender now returns idle.
+  Workflow admission and completion also require consumed repository wakes and
+  manual refresh generations. A regression reproduced an older close being
+  applied after a newer hint; resampling is now required before workflow changes.
+  Ten PostgreSQL workflow scenarios cover these regressions, rollback,
+  concurrency, stale/rebound evidence, UNKNOWN preservation, explicit reopening
+  boundaries and fresh snapshot identity after recovery. An authenticated HTTP
+  scenario verifies bounded provenance, tenant scope and membership revocation.
+  Proposal detail and the typed contract expose current blocking plus historical
+  provider provenance; Hebrew UI distinguishes outside-site merge from site review
+  and product release. Review preflight rejects recorded blocks, and superseded
+  refresh receipts reload metadata. All 822 frontend tests and the production build
+  pass. All 995 backend tests pass, with the same two performance tests ignored.
+  Workspace Clippy with warnings denied, formatting, runtime binary builds and
+  exact OpenAPI comparison pass. Migration 043 is applied locally; its SHA384
+  checksum matches source, transition/proposal/event guards are verified, and a
+  repeat migration run is clean. The development API was gracefully reloaded with
+  its existing environment and is ready with one provider workflow dispatcher and
+  the expected existing workers. Unsigned proposal/refresh/check reads remain 401;
+  webhook intake remains unconfigured with structured 503. Startup/idle observation
+  has no warnings/errors. There are no real PR bindings in the local database.
+  Native provider enforcement, final site merge/reconciliation, explicit
+  close/reopen operations, stale UNKNOWN resolution, provider comments and
+  installation lifecycle, real GitHub/OIDC acceptance, physical UI acceptance and
+  the remaining full specification stay open.

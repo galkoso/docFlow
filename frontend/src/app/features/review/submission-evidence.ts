@@ -10,7 +10,7 @@ export function submissionContext(configuration: ReviewConfiguration, detail: Re
   if (!validConfiguration(configuration, proposal) || !configuration.can_edit || !detail || detail.proposal_id !== proposal
     || detail.head_sha !== configuration.head_sha || detail.version !== configuration.proposal_version || detail.version >= Number.MAX_SAFE_INTEGER
     || detail.branch !== configuration.branch || detail.state !== configuration.state || detail.target_branch !== 'main'
-    || detail.target_branch !== configuration.target_branch || !detail.capabilities?.can_edit || !sha(detail.head_sha)
+    || detail.target_branch !== configuration.target_branch || !detail.capabilities?.can_edit || detail.provider_workflow?.blocked || !sha(detail.head_sha)
     || !uuid(detail.author_id) || !uuid(detail.owner_id) || !uuid(detail.team_id) || !uuid(detail.repository_id)
     || typeof detail.description !== 'string' || Array.from(detail.description.trim()).length < 10
     || Array.from(detail.description).length > 10000 || detail.description.includes('\0')

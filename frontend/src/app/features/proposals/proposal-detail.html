@@ -23,6 +23,20 @@
     @case ('SUPERSEDED') {<p role="status">מצב ההצעה או חיבור המאגר השתנה. אפשר לבקש רענון חדש אם ההצעה עדיין פתוחה.</p>}
   }
   @if (refRefresh.error(); as error) {<p role="alert">{{ error }}</p>}
+  @if (proposal.provider_workflow; as workflow) {
+    <section class="notice" aria-label="עדכון שתועד מ־GitHub">
+      @switch (workflow.last_transition.kind) {
+        @case ('CLOSED') {<p>תועדה סגירה של ה־PR ב־GitHub וההצעה נסגרה. פתיחה מחדש דורשת פעולה מפורשת של מתחזק.</p>}
+        @case ('MERGED') {<p>תועד מיזוג מחוץ לאתר והימצאותו ב־main אומתה. תיעוד זה אינו אישור סקירה באתר ואינו אישור שחרור למוצר.</p>}
+        @case ('INVALIDATED') {<p>זמינות ה־PR או הימצאות המיזוג ב־main לא אומתו. גרסת הסקירה הקודמת בוטלה; ההצעה לא נסגרה בשל כך.</p>}
+        @case ('RECOVERED') {<p>זמינות ה־PR חזרה ואומתה. גרסת הסקירה הקודמת לא חודשה; הצעה סגורה דורשת פתיחה מפורשת מחדש.</p>}
+      }
+      @if (workflow.blocked) {<p role="status">שליחה חדשה לסקירה חסומה במצב הספק שתועד.</p>}
+      <p><a [href]="workflow.last_transition.url" target="_blank" rel="noopener noreferrer">PR #{{ workflow.last_transition.pr_number }}</a>
+        · תועד {{ workflow.last_transition.recorded_at | date:'dd/MM/yyyy HH:mm' }}</p>
+      @if (workflow.last_transition.merge_commit_sha; as commit) {<p>Commit המיזוג: <bdi>{{ commit }}</bdi></p>}
+    </section>
+  }
   @if (proposal.head_sha) {<p><a class="button" [routerLink]="['/changes', proposal.proposal_id, 'book']" [queryParams]="{ commit: proposal.head_sha }">קריאת תוכן ההצעה</a></p>}
   @if (proposal.head_sha) {<p><a [routerLink]="['/changes', proposal.proposal_id, 'diff']">השוואת לפני ואחרי</a></p>}
   <p><a [routerLink]="['/changes', proposal.proposal_id, 'review']">הגדרת סוקרים והשפעת ממשק</a></p>
@@ -43,7 +57,7 @@
     @case ('provider_unavailable') {<p class="notice" role="alert">ספק Git אינו זמין כרגע. פרטי ההצעה הרשומים מוצגים כאן, אך מצב הענף לא אומת.</p>}
     @case ('not_configured') {<p class="notice" role="alert">חיבור המאגר אינו מוגדר כראוי. נדרשת בדיקה בהגדרות סביבת העבודה.</p>}
   }
-  @if (proposal.synchronization.base_outdated) {<p class="notice" role="status">האפיון המאושר התקדם מאז גרסת היעד הרשומה להצעה.</p>}
+  @if (proposal.synchronization.base_outdated) {<p class="notice" role="status">גרסת האפיון המאושר שונה מגרסת המקור השמורה להצעה.</p>}
   @if (proposal.synchronization.main_error_code) {<p class="notice" role="status">לא ניתן לבדוק כרגע את הגרסה העדכנית של <bdi>main</bdi>.</p>}
   <section class="proposal-description" aria-label="תיאור השינוי"><h2>תיאור השינוי</h2><p>{{ proposal.description }}</p>
     <p>השפעת UI: {{ proposal.ui_impact === 'yes' ? 'כן' : proposal.ui_impact === 'no' ? 'לא' : 'טרם הוכרעה' }}</p>

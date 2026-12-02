@@ -3217,3 +3217,22 @@ Checkboxes represent verified work only.
   scanning without editable proposals, stale UNKNOWN recovery, native enforcement,
   final merge, real GitHub/OIDC acceptance, physical UI acceptance and the remaining
   full specification stay open.
+
+- Read-only PR lifecycle provider capability: added a title/body-free, non-debug,
+  non-serialized lifecycle model and separate read-only provider/factory traits.
+  GitHub reads one exact PR, shares the existing identity/scope validation, and
+  requires consistent closure/merge metadata. A test merge commit on an open or
+  closed-but-unmerged PR is not returned as a completed merge. Missing, malformed
+  or contradictory merge metadata fails closed; provider throttles and absence
+  preserve their typed outcomes. The PostgreSQL source resolves this capability
+  through the existing verified frozen-binding cache, with binding failures
+  checked before credentials. Three new transport scenarios cover lifecycle
+  transitions, metadata privacy, malformed evidence, scope, errors and zero writes.
+  All 43 Git adapter tests and all three connection factory tests pass, including
+  the PostgreSQL rebinding scenario. All 160 application unit tests, workspace
+  Clippy with warnings denied, formatting, runtime binary builds and exact OpenAPI
+  comparison pass. This is the transport
+  foundation: periodic/
+  webhook-driven lifecycle observation, durable publication, external close/merge
+  proposal transitions and independent merge reachability verification remain
+  unfinished, together with the remaining full specification.

@@ -1,6 +1,6 @@
 # Dedicated proposal PR synchronization
 
-## Current stage: automatic outbox dispatch and fenced provider work
+## Current stage: fenced projection, recovery and lifecycle reads
 
 The Git adapter exposes `PullRequestProvider` separately from content operations.
 It reads one PR, discovers PRs for a proposal branch across all states, creates a
@@ -9,8 +9,9 @@ merge receipt or proof that a saved review snapshot is current. PostgreSQL admis
 now freezes publication outbox events into dedicated PR operations/jobs and stores
 fenced write phases, PR identities and observation results. A bounded runtime
 worker performs provider orchestration and a transactional dispatcher delivers
-publication events automatically. Required checks, explicit operator recovery and
-the user-facing synchronization status remain pending.
+publication events automatically. Stored status and explicit operator recovery
+are implemented below. [Required checks](review-checks.md) have their own journal
+and workers. Native provider enforcement and final merge remain unfinished.
 
 The [GitHub PR REST API](https://docs.github.com/en/rest/pulls/pulls?apiVersion=2026-03-10)
 provides the list/get/create/update operations used here. Draft creation uses
@@ -280,6 +281,39 @@ explicit replay while that page scope remains open. Refresh and polling remain
 GET-only, and scoped denial purges the shared snapshot/body. Navigating away or
 changing identity clears local recovery state; the server keeps its durable
 admission and uncertainty.
+
+## Read-only provider lifecycle capability
+
+`PullRequestLifecycleProvider` is a separate read-only capability: a lifecycle
+observer cannot call PR create/update methods through this interface.
+`PrLifecycleProviderFactory` resolves it from the same frozen registered numeric
+repository/installation binding and verified GitHub connection cache. Changed
+bindings fail before credential selection, including for cached adapters.
+Connection selection does not authorize publication or freeze configuration
+history; the observer journal must also recheck its captured repository version.
+
+The GitHub implementation reads one exact PR by number and checks the repository,
+head branch, main target, provider/node identifiers, commit syntax, canonical URL,
+state and closure/merge timestamps. The returned model has no title/body and no
+Debug/Serialize/Deserialize implementation. The adapter receives bounded provider
+JSON but ignores unrelated title/body fields for this read; the existing metadata
+projection capability continues to validate and retain its exact managed body.
+Before journaling, the caller must compare the returned identifiers with its
+frozen stored PR binding.
+
+GitHub documents that `merge_commit_sha` can name a test commit before merging.
+The lifecycle reader therefore returns a merge commit only when closed state,
+`merged=true`, a merge timestamp, a closure timestamp and a valid commit SHA agree.
+Open and closed-but-unmerged candidate commits never become merge evidence. This
+matches the [Get a pull request field semantics](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request).
+The existing PR read/write paths share identity validation without gaining a
+lifecycle-state mutation capability.
+
+This supplies provider metadata for the next observer stage. It does not yet poll
+or persist external lifecycle observations or transition proposal state. A
+reported merged PR still needs independent Git reachability verification and
+server-owned journal publication; it does not establish site approval, native
+enforcement, a verified site merge or release.
 
 ## Remaining full-spec work
 

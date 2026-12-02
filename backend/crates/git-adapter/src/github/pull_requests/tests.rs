@@ -465,3 +465,6 @@ async fn pending_reads_never_prove_pr_presence_or_branch_exhaustion() {
     ));
     assert!(f.state.writes.lock().unwrap().is_empty());
 }
+
+#[path = "lifecycle_tests.rs"]
+mod lifecycle_tests;

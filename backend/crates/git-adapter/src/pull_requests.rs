@@ -88,6 +88,34 @@ pub struct PullRequest {
     pub body: String,
     pub url: String,
 }
+/// Read-only provider lifecycle metadata. Deliberately no Debug/serialization and
+/// no title/body. A reported merge still requires independent Git verification;
+/// it is never evidence of site approval or release.
+pub struct PullRequestLifecycle {
+    pub id: u64,
+    pub node_id: String,
+    pub number: PullRequestNumber,
+    pub repository_id: u64,
+    pub branch: BranchName,
+    pub head: CommitSha,
+    pub target: CommitSha,
+    pub state: PullRequestState,
+    pub draft: bool,
+    pub url: String,
+    pub closed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub merged_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Present only for a merged PR. Open/closed test-merge candidates are omitted.
+    pub merge_commit: Option<CommitSha>,
+}
+/// A system observer can obtain this capability without PR mutation methods.
+#[async_trait]
+pub trait PullRequestLifecycleProvider: Send + Sync {
+    async fn pull_request_lifecycle(
+        &self,
+        scope: &PullRequestScope,
+        number: PullRequestNumber,
+    ) -> Result<PullRequestLifecycle, PullRequestError>;
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PullRequestPage {
     page: u16,

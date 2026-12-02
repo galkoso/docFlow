@@ -5,6 +5,21 @@ use crate::pull_requests::{
     PullRequestState,
 };
 
+mod lifecycle;
+struct PrIdentity {
+    id: u64,
+    node_id: String,
+    number: PullRequestNumber,
+    repository_id: u64,
+    branch: BranchName,
+    head: CommitSha,
+    target: CommitSha,
+    state: PullRequestState,
+    draft: bool,
+    url: String,
+    merged_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 impl GitHub {
     fn pr_scope(&self, scope: &PullRequestScope) -> Result<(), PullRequestError> {
         if self.repository_id != Some(scope.repository_id()) {
@@ -12,11 +27,11 @@ impl GitHub {
         }
         Ok(())
     }
-    fn pr_value(
+    fn pr_identity(
         &self,
         scope: &PullRequestScope,
         value: &Value,
-    ) -> Result<PullRequest, PullRequestError> {
+    ) -> Result<PrIdentity, PullRequestError> {
         let invalid = PullRequestError::InvalidResponse;
         let positive = |value: &Value| {
             value
@@ -60,11 +75,16 @@ impl GitHub {
         };
         let head = sha(&value["head"]["sha"])?;
         let target = sha(&value["base"]["sha"])?;
-        let merged = match value.get("merged_at") {
-            Some(Value::Null) => false,
-            Some(Value::String(time)) if chrono::DateTime::parse_from_rfc3339(time).is_ok() => true,
+        let merged_at = match value.get("merged_at") {
+            Some(Value::Null) => None,
+            Some(Value::String(time)) => Some(
+                chrono::DateTime::parse_from_rfc3339(time)
+                    .map_err(|_| PullRequestError::InvalidResponse)?
+                    .with_timezone(&chrono::Utc),
+            ),
             _ => return Err(PullRequestError::InvalidResponse),
         };
+        let merged = merged_at.is_some();
         let state = match (value["state"].as_str(), merged) {
             (Some("open"), false) => PullRequestState::Open,
             (Some("closed"), false) => PullRequestState::Closed,
@@ -80,6 +100,37 @@ impl GitHub {
         let draft = value["draft"]
             .as_bool()
             .ok_or(PullRequestError::InvalidResponse)?;
+        let url = format!(
+            "https://github.com/{}/pull/{}",
+            self.repository,
+            number.get()
+        );
+        if !value["html_url"]
+            .as_str()
+            .is_some_and(|provided| provided.eq_ignore_ascii_case(&url))
+        {
+            return Err(PullRequestError::InvalidResponse);
+        }
+        Ok(PrIdentity {
+            id,
+            node_id: node_id.to_owned(),
+            number,
+            repository_id: scope.repository_id(),
+            branch: scope.branch().clone(),
+            head,
+            target,
+            state,
+            draft,
+            url,
+            merged_at,
+        })
+    }
+    fn pr_value(
+        &self,
+        scope: &PullRequestScope,
+        value: &Value,
+    ) -> Result<PullRequest, PullRequestError> {
+        let identity = self.pr_identity(scope, value)?;
         let title = value["title"]
             .as_str()
             .filter(|s| !s.trim().is_empty() && s.len() <= 1024 && !s.chars().any(char::is_control))
@@ -93,30 +144,19 @@ impl GitHub {
             }
             _ => return Err(PullRequestError::InvalidResponse),
         };
-        let url = format!(
-            "https://github.com/{}/pull/{}",
-            self.repository,
-            number.get()
-        );
-        if !value["html_url"]
-            .as_str()
-            .is_some_and(|provided| provided.eq_ignore_ascii_case(&url))
-        {
-            return Err(PullRequestError::InvalidResponse);
-        }
         Ok(PullRequest {
-            id,
-            node_id: node_id.to_owned(),
-            number,
-            repository_id: scope.repository_id(),
-            branch: scope.branch().clone(),
-            head,
-            target,
-            state,
-            draft,
+            id: identity.id,
+            node_id: identity.node_id,
+            number: identity.number,
+            repository_id: identity.repository_id,
+            branch: identity.branch,
+            head: identity.head,
+            target: identity.target,
+            state: identity.state,
+            draft: identity.draft,
+            url: identity.url,
             title: title.to_owned(),
             body: body.to_owned(),
-            url,
         })
     }
     async fn pr_response(response: Response, mutation: bool) -> Result<Value, PullRequestError> {

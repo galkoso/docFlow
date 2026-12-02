@@ -2,13 +2,17 @@ use async_trait::async_trait;
 use specspace_application::{
     book::BookError,
     comparison_reader::{BoundProviderFactory, ComparisonReadError, RepositoryBinding},
+    pr_lifecycle::PrLifecycleProviderFactory,
     pr_sync::{PrProviderError, PrProviderFactory},
     reader::BookProviderFactory,
     review_check_publication::{CheckProviderError, CheckProviderFactory},
 };
 use specspace_git_adapter::{
-    GitProvider, app_auth::GitHubAppKey, checks::ReviewCheckProvider, github::GitHub,
-    pull_requests::PullRequestProvider,
+    GitProvider,
+    app_auth::GitHubAppKey,
+    checks::ReviewCheckProvider,
+    github::GitHub,
+    pull_requests::{PullRequestLifecycleProvider, PullRequestProvider},
 };
 use sqlx::{FromRow, PgPool};
 use std::{
@@ -188,6 +192,16 @@ impl PrProviderFactory for PgGitHubSource {
     ) -> Result<Arc<dyn PullRequestProvider>, PrProviderError> {
         let provider = self.connect_bound(binding).await?;
         Ok(provider)
+    }
+}
+
+#[async_trait]
+impl PrLifecycleProviderFactory for PgGitHubSource {
+    async fn pr_lifecycle_provider_bound(
+        &self,
+        binding: &RepositoryBinding,
+    ) -> Result<Arc<dyn PullRequestLifecycleProvider>, PrProviderError> {
+        Ok(self.connect_bound(binding).await?)
     }
 }
 

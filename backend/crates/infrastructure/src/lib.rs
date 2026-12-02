@@ -13,6 +13,8 @@ pub mod index_worker;
 pub mod login_flows;
 pub mod official_reviews;
 pub mod oidc;
+/// Durable provider lifecycle and draft facts, separate from site review decisions.
+pub mod pr_lifecycle;
 pub mod pr_sync;
 pub mod pr_sync_worker;
 pub mod product_questions;

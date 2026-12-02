@@ -1,4 +1,6 @@
 use super::*;
+#[path = "lifecycle.rs"]
+mod lifecycle;
 #[path = "recovery.rs"]
 mod recovery;
 #[path = "status.rs"]

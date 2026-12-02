@@ -1,7 +1,9 @@
 use super::*;
 use crate::provider_backoff::{self, ConnectionKey};
 use sqlx::{Postgres, Transaction};
-async fn transaction(pool: &PgPool) -> Result<Transaction<'_, Postgres>, PrLifecycleError> {
+pub(super) async fn transaction(
+    pool: &PgPool,
+) -> Result<Transaction<'_, Postgres>, PrLifecycleError> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET LOCAL lock_timeout='5s'")
         .execute(&mut *tx)

@@ -1,4 +1,6 @@
 use super::*;
+#[path = "workflow.rs"]
+mod workflow;
 use specspace_application::pr_lifecycle::PrLifecycleProviderFactory;
 use specspace_git_adapter::pull_requests::{
     PullRequestError, PullRequestLifecycle, PullRequestLifecycleProvider, PullRequestScope,

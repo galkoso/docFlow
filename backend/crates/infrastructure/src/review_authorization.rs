@@ -38,6 +38,7 @@ fn unavailable(_: sqlx::Error) -> ReviewContextError {
 }
 #[derive(FromRow)]
 struct Metadata {
+    provider_review_blocked: bool,
     author_id: Uuid,
     owner_id: Uuid,
     team_id: Uuid,
@@ -160,8 +161,11 @@ async fn context_excluding(
     ) {
         return Err(ReviewContextError::StateChanged);
     }
-    let row = sqlx::query_as::<_,Metadata>("SELECT p.author_id,p.owner_id,p.team_id,p.description,p.review_configuration_version,o.policy_version,m.role,m.review_domains FROM proposals p JOIN organizations o ON o.id=p.organization_id JOIN memberships m ON m.organization_id=p.organization_id WHERE p.id=$1 AND m.user_id=$2 FOR SHARE OF p,o,m")
+    let row = sqlx::query_as::<_,Metadata>("SELECT p.provider_review_blocked,p.author_id,p.owner_id,p.team_id,p.description,p.review_configuration_version,o.policy_version,m.role,m.review_domains FROM proposals p JOIN organizations o ON o.id=p.organization_id JOIN memberships m ON m.organization_id=p.organization_id WHERE p.id=$1 AND m.user_id=$2 FOR SHARE OF p,o,m")
         .bind(proposal).bind(actor).fetch_one(&mut *connection).await.map_err(unavailable)?;
+    if row.provider_review_blocked {
+        return Err(ReviewContextError::StateChanged);
+    }
     let actor_member = membership(
         comparison.organization,
         actor,

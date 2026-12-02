@@ -1,6 +1,7 @@
-//! Fenced system observation of an already-bound PR. No provider or proposal
-//! writes: observations cannot establish site approval, merge authority or release.
+//! Fenced observation of an already-bound PR, plus a separate local workflow
+//! projection. Neither capability establishes site approval or release.
 mod journal;
+mod workflow;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use specspace_application::{
@@ -21,6 +22,7 @@ use sqlx::{FromRow, PgPool};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::watch;
 use uuid::Uuid;
+pub use workflow::{ProviderWorkflowDispatcher, ProviderWorkflowWork};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PrLifecycleWork {

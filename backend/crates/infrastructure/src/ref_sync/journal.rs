@@ -15,7 +15,7 @@ pub(super) async fn claim(pool: &PgPool, worker: Uuid) -> Result<Option<Lease>, 
     let mut tx = transaction(pool).await?;
     let candidate:Option<(Uuid,Uuid)>=sqlx::query_as("SELECT p.id,p.organization_id FROM proposals p JOIN repositories r ON r.id=p.repository_id AND r.organization_id=p.organization_id LEFT JOIN proposal_ref_poll q ON q.proposal_id=p.id
       WHERE p.state IN ('DRAFT','IN_REVIEW','CHANGES_REQUESTED','APPROVED') AND r.provider='GITHUB' AND r.default_branch='main'
-      AND (q.proposal_id IS NULL OR (q.worker IS NULL AND (q.next_at<=clock_timestamp() OR r.ref_wake_version>q.wake_version)) OR q.leased_until<=clock_timestamp()) AND coalesce(q.attempt,0)<2147483647
+      AND (q.proposal_id IS NULL OR (q.worker IS NULL AND (q.next_at<=clock_timestamp() OR r.ref_wake_version>q.wake_version OR EXISTS(SELECT 1 FROM proposal_ref_refresh f WHERE f.proposal_id=p.id AND f.generation>q.refresh_version))) OR q.leased_until<=clock_timestamp()) AND coalesce(q.attempt,0)<2147483647
       AND NOT EXISTS(SELECT 1 FROM git_operations o WHERE o.organization_id=p.organization_id AND o.proposal_id=p.id AND o.kind NOT IN ('REVIEW_CHECK','PR_SYNC') AND o.state IN ('PENDING','RUNNING','UNKNOWN'))
       AND NOT EXISTS(SELECT 1 FROM official_review_backoff b WHERE b.organization_id=p.organization_id AND b.repository_id=p.repository_id AND b.remote_id IN (r.remote_id,ltrim(r.remote_id,'0+')) AND b.installation_id IN (r.installation_id,ltrim(r.installation_id,'0+')) AND b.until_at>clock_timestamp())
       ORDER BY coalesce(q.next_at,p.created_at),p.created_at,p.id FOR UPDATE OF p SKIP LOCKED LIMIT 1").fetch_optional(&mut *tx).await?;
@@ -23,10 +23,10 @@ pub(super) async fn claim(pool: &PgPool, worker: Uuid) -> Result<Option<Lease>, 
         tx.commit().await?;
         return Ok(None);
     };
-    let lease:Option<Lease>=sqlx::query_as("INSERT INTO proposal_ref_poll(proposal_id,organization_id,repository_id,worker,attempt,leased_until,proposal_version,repository_version,remote_id,installation_id,branch,head_sha,target_sha,wake_version)
-      SELECT p.id,p.organization_id,p.repository_id,$3,1,clock_timestamp()+interval '90 seconds',p.version,r.ref_configuration_version,r.remote_id,r.installation_id,p.branch,p.head_sha,p.target_sha,r.ref_wake_version FROM proposals p JOIN repositories r ON r.id=p.repository_id AND r.organization_id=p.organization_id WHERE p.id=$1 AND p.organization_id=$2
-      ON CONFLICT(proposal_id) DO UPDATE SET worker=excluded.worker,attempt=proposal_ref_poll.attempt+1,leased_until=excluded.leased_until,proposal_version=excluded.proposal_version,repository_version=excluded.repository_version,repository_id=excluded.repository_id,remote_id=excluded.remote_id,installation_id=excluded.installation_id,branch=excluded.branch,head_sha=excluded.head_sha,target_sha=excluded.target_sha,wake_version=excluded.wake_version,reason='CLAIMED'
-      WHERE proposal_ref_poll.attempt<2147483647 AND ((proposal_ref_poll.worker IS NULL AND (proposal_ref_poll.next_at<=clock_timestamp() OR excluded.wake_version>proposal_ref_poll.wake_version)) OR proposal_ref_poll.leased_until<=clock_timestamp())
+    let lease:Option<Lease>=sqlx::query_as("INSERT INTO proposal_ref_poll(proposal_id,organization_id,repository_id,worker,attempt,leased_until,proposal_version,repository_version,remote_id,installation_id,branch,head_sha,target_sha,wake_version,refresh_version)
+      SELECT p.id,p.organization_id,p.repository_id,$3,1,clock_timestamp()+interval '90 seconds',p.version,r.ref_configuration_version,r.remote_id,r.installation_id,p.branch,p.head_sha,p.target_sha,r.ref_wake_version,coalesce((SELECT max(f.generation) FROM proposal_ref_refresh f WHERE f.proposal_id=p.id),0) FROM proposals p JOIN repositories r ON r.id=p.repository_id AND r.organization_id=p.organization_id WHERE p.id=$1 AND p.organization_id=$2
+      ON CONFLICT(proposal_id) DO UPDATE SET worker=excluded.worker,attempt=proposal_ref_poll.attempt+1,leased_until=excluded.leased_until,proposal_version=excluded.proposal_version,repository_version=excluded.repository_version,repository_id=excluded.repository_id,remote_id=excluded.remote_id,installation_id=excluded.installation_id,branch=excluded.branch,head_sha=excluded.head_sha,target_sha=excluded.target_sha,wake_version=excluded.wake_version,refresh_version=excluded.refresh_version,reason='CLAIMED'
+      WHERE proposal_ref_poll.attempt<2147483647 AND ((proposal_ref_poll.worker IS NULL AND (proposal_ref_poll.next_at<=clock_timestamp() OR excluded.wake_version>proposal_ref_poll.wake_version OR excluded.refresh_version>proposal_ref_poll.refresh_version)) OR proposal_ref_poll.leased_until<=clock_timestamp())
       RETURNING proposal_id,organization_id,repository_id,worker,attempt,proposal_version,repository_version,remote_id,installation_id,branch,head_sha,target_sha,ref_state")
       .bind(proposal).bind(org).bind(worker).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
@@ -58,7 +58,7 @@ async fn finish(
     state: Option<&str>,
     observation: Option<Uuid>,
 ) -> Result<(), RefSyncError> {
-    let changed=sqlx::query("UPDATE proposal_ref_poll SET worker=NULL,leased_until=NULL,reason=$5,next_at=clock_timestamp()+make_interval(secs=>$6),ref_state=coalesce($7,ref_state),last_observation=coalesce($8,last_observation),checked_at=CASE WHEN $5='OBSERVED' THEN clock_timestamp() ELSE checked_at END WHERE organization_id=$1 AND proposal_id=$2 AND worker=$3 AND attempt=$4 AND leased_until>clock_timestamp()")
+    let changed=sqlx::query("UPDATE proposal_ref_poll SET worker=NULL,leased_until=NULL,reason=$5,observed_refresh_version=CASE WHEN $5='OBSERVED' THEN refresh_version ELSE observed_refresh_version END,next_at=clock_timestamp()+make_interval(secs=>$6),ref_state=coalesce($7,ref_state),last_observation=coalesce($8,last_observation),checked_at=CASE WHEN $5='OBSERVED' THEN clock_timestamp() ELSE checked_at END WHERE organization_id=$1 AND proposal_id=$2 AND worker=$3 AND attempt=$4 AND leased_until>clock_timestamp()")
       .bind(lease.organization_id).bind(lease.proposal_id).bind(lease.worker).bind(lease.attempt).bind(reason).bind(f64::from(delay)).bind(state).bind(observation).execute(&mut **tx).await?.rows_affected();
     if changed != 1 {
         return Err(RefSyncError::Unavailable);

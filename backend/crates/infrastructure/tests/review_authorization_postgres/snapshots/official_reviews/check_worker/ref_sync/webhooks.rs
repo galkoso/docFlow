@@ -3,7 +3,7 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use specspace_git_adapter::webhooks::GitHubWebhookVerifier;
 use specspace_infrastructure::github_webhooks::{PgGitHubWebhooks, WebhookAdmission};
-fn hint(id: Uuid) -> specspace_git_adapter::webhooks::VerifiedWebhook {
+pub(super) fn hint(id: Uuid) -> specspace_git_adapter::webhooks::VerifiedWebhook {
     let key = b"synthetic webhook wake secret";
     let body=br#"{"repository":{"id":42},"installation":{"id":7},"after":"9999999999999999999999999999999999999999"}"#;
     let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();

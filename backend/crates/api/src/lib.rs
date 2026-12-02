@@ -12,6 +12,7 @@ mod product_questions;
 pub mod proposal_content;
 pub mod proposal_reads;
 pub mod proposals;
+mod ref_refresh;
 pub mod review_configuration;
 mod review_readiness;
 mod review_visits;
@@ -404,6 +405,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(auth::routes())
         .merge(github_webhooks::routes())
+        .merge(ref_refresh::routes())
         .merge(specification::routes())
         .merge(proposals::routes())
         .merge(proposal_content::routes())

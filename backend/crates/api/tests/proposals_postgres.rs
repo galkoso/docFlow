@@ -28,6 +28,8 @@ use uuid::Uuid;
 const ORIGIN: &str = "http://localhost:4200";
 const OLD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
+#[path = "proposals_postgres/ref_refresh.rs"]
+mod ref_refresh;
 
 struct User {
     actor: Uuid,

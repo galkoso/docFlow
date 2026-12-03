@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use specspace_application::{
     book::BookError,
     comparison_reader::{BoundProviderFactory, ComparisonReadError, RepositoryBinding},
+    native_enforcement::{EnforcementProviderError, EnforcementProviderFactory},
     pr_lifecycle::PrLifecycleProviderFactory,
     pr_sync::{PrProviderError, PrProviderFactory},
     reader::BookProviderFactory,
@@ -11,6 +12,7 @@ use specspace_git_adapter::{
     GitProvider,
     app_auth::GitHubAppKey,
     checks::ReviewCheckProvider,
+    enforcement::NativeEnforcementProvider,
     github::GitHub,
     pull_requests::{PullRequestLifecycleProvider, PullRequestProvider},
 };
@@ -202,6 +204,19 @@ impl PrLifecycleProviderFactory for PgGitHubSource {
         binding: &RepositoryBinding,
     ) -> Result<Arc<dyn PullRequestLifecycleProvider>, PrProviderError> {
         Ok(self.connect_bound(binding).await?)
+    }
+}
+
+#[async_trait]
+impl EnforcementProviderFactory for PgGitHubSource {
+    async fn enforcement_provider_bound(
+        &self,
+        binding: &RepositoryBinding,
+    ) -> Result<Arc<dyn NativeEnforcementProvider>, EnforcementProviderError> {
+        Ok(self.connect_bound(binding).await.map_err(|e| match e {
+            PrProviderError::BindingChanged => EnforcementProviderError::BindingChanged,
+            PrProviderError::Source(e) => EnforcementProviderError::Source(e),
+        })?)
     }
 }
 

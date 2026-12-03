@@ -69,6 +69,10 @@ async fn malformed_frozen_binding_fails_without_database_or_provider_access() {
             Err(PrProviderError::BindingChanged)
         ));
         assert!(matches!(
+            source.enforcement_provider_bound(&binding).await,
+            Err(EnforcementProviderError::BindingChanged)
+        ));
+        assert!(matches!(
             source.provider_bound(&binding).await,
             Err(ComparisonReadError::ContextChanged)
         ));
@@ -107,6 +111,12 @@ async fn frozen_binding_is_rechecked_before_credential_selection(pool: PgPool) {
         Err(PrProviderError::Source(BookError::RepositoryNotConfigured))
     ));
     assert!(matches!(
+        source.enforcement_provider_bound(&binding).await,
+        Err(EnforcementProviderError::Source(
+            BookError::RepositoryNotConfigured
+        ))
+    ));
+    assert!(matches!(
         source.check_provider_bound(&binding).await,
         Err(CheckProviderError::Source(
             BookError::RepositoryNotConfigured
@@ -136,6 +146,10 @@ async fn frozen_binding_is_rechecked_before_credential_selection(pool: PgPool) {
             Err(PrProviderError::BindingChanged)
         ));
         assert!(matches!(
+            source.enforcement_provider_bound(&binding).await,
+            Err(EnforcementProviderError::BindingChanged)
+        ));
+        assert!(matches!(
             source.provider_bound(&binding).await,
             Err(ComparisonReadError::ContextChanged)
         ));
@@ -156,5 +170,9 @@ async fn frozen_binding_is_rechecked_before_credential_selection(pool: PgPool) {
     assert!(matches!(
         source.check_provider_bound(&binding).await,
         Err(CheckProviderError::Source(BookError::NotFound))
+    ));
+    assert!(matches!(
+        source.enforcement_provider_bound(&binding).await,
+        Err(EnforcementProviderError::Source(BookError::NotFound))
     ));
 }

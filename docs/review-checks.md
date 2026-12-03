@@ -1,5 +1,9 @@
 # Required review-policy calculation
 
+Native provider protection now has a separate read-only capability and positive
+witness assessment; see [native enforcement](native-enforcement.md). Runtime
+verification, Admin display and final merge integration remain unfinished.
+
 The domain evaluator in `specspace_domain::review_check` calculates the
 `specspace/review-policy` check from current trusted evidence. It does
 not publish provider checks, change proposal state or authorize merge.

@@ -2,6 +2,7 @@
 pub mod app_auth;
 pub mod blob;
 pub mod checks;
+pub mod enforcement;
 pub mod github;
 pub mod pull_requests;
 pub mod receipt;

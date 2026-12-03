@@ -13,6 +13,7 @@ use specspace_domain::{BranchName, RepositoryPath};
 use std::{collections::HashSet, time::Duration};
 
 mod checks;
+mod enforcement;
 mod pull_requests;
 
 pub struct GitHub {

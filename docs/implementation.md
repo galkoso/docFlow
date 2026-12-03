@@ -3304,3 +3304,19 @@ Checkboxes represent verified work only.
   close/reopen operations, stale UNKNOWN resolution, provider comments and
   installation lifecycle, real GitHub/OIDC acceptance, physical UI acceptance and
   the remaining full specification stay open.
+
+- Native GitHub enforcement read foundation: added a bounded, read-only adapter
+  for repository squash settings, active effective branch rulesets (including
+  inherited rules), and classic protection; omitted bypass actor visibility stays
+  unknown, pagination is capped, and provider identity/configuration drift fails
+  closed. Added non-serializable evidence models and a pure positive-witness
+  assessment requiring independent ruleset enforcement for app-only updates,
+  required PRs, the app-bound review check, strict up-to-date checks, and force
+  push/deletion blocks. Classic protection contributes only when administrator
+  enforcement is enabled and cannot prove app-only updates. The existing frozen
+  GitHub binding factory now exposes this capability without adding permissions.
+  Seven adapter tests, eight assessment tests, and three factory tests pass;
+  workspace Clippy with warnings denied and formatting pass. Runtime build is
+  underway. No endpoint, administrator report/UI, credential identity proof,
+  stable double-sampling, or merge authorization is implemented yet; native
+  enforcement and the full specification remain open.

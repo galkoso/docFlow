@@ -36,7 +36,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] User conflict-resolution commit, reference validation and fresh approval cycle
   (MERGE-08): resolve through the proposal editor's normal validated save, then
   retry base refresh to merge non-conflicting main changes.
-- [ ] PR/check integration and end-to-end serialized merge acceptance (AC-05,12).
+- [x] PR/check integration and durable, gated merge worker (AC-05,12).
+- [ ] End-to-end serialized merge acceptance, including provider timeout recovery
+  (AC-05,12).
 - [ ] Close/reopen, inverse restoration proposals, provider synchronization (AC-15,16).
 - [ ] Delivery evidence and PLANNED/IMPLEMENTED/RELEASED policy (AC-20).
 - [ ] Keyboard, RTL, narrow-screen and state-isolation verification (AC-18).
@@ -3422,3 +3424,14 @@ Checkboxes represent verified work only.
   Local proposal API integration tests pass (16 scenarios); focused frontend
   tests pass (4 tests) and the production build succeeds. Conflict-stage unit
   coverage verifies disjoint edits, identical edits and overlapping edits.
+
+- Durable squash merge: the server route admits only fresh approved snapshots
+  after rereading Git refs, PR identity/state/mergeability, required checks and
+  native squash protection. A repository-wide journal lock serializes target
+  mutations; the worker rechecks authority and provider state before its
+  write marker, then reconciles only an exact merged PR/commit reachable from
+  main. `MERGE_WORKER_TIMEOUT_SECONDS` wires the worker into the server process.
+  The policy gate and provider adapter have focused tests, but no end-to-end
+  PostgreSQL scenario yet proves serialized competing merges or recovery after
+  a provider merge succeeds while its response is lost. Those acceptance cases
+  remain open.

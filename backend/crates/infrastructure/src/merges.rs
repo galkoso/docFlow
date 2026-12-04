@@ -412,10 +412,6 @@ impl MergeWorker {
             .main_head()
             .await
             .map_err(|_| "MERGE_PROVIDER_UNAVAILABLE")?;
-        let _tip = git
-            .branch_head(&branch)
-            .await
-            .map_err(|_| "MERGE_PROVIDER_UNAVAILABLE")?;
         self.journal
             .heartbeat(l, 60)
             .await
@@ -473,15 +469,23 @@ impl MergeWorker {
             {
                 return Err("MERGE_RESULT_UNCERTAIN");
             }
-            let end = git
+            let current = git
                 .main_head()
                 .await
                 .map_err(|_| "MERGE_PROVIDER_UNAVAILABLE")?;
-            if end != main {
-                return Err("MERGE_CONTEXT_MOVED");
+            self.journal
+                .heartbeat(l, 60)
+                .await
+                .map_err(|_| "MERGE_LEASE_LOST")?;
+            if !git
+                .is_ancestor(&main, &current)
+                .await
+                .map_err(|_| "MERGE_PROVIDER_UNAVAILABLE")?
+            {
+                return Err("MERGE_RESULT_UNCERTAIN");
             }
             self.journal
-                .resolve(l, "MERGED", Some(&commit), Some(&main), "")
+                .resolve(l, "MERGED", Some(&commit), Some(&current), "")
                 .await
                 .map_err(|_| "MERGE_JOURNAL_UNAVAILABLE")?;
             Ok("MERGED".into())

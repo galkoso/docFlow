@@ -209,6 +209,10 @@ impl PrLifecycleProviderFactory for PgGitHubSource {
 
 #[async_trait]
 impl EnforcementProviderFactory for PgGitHubSource {
+    fn configured_app_id(&self) -> Option<u64> {
+        self.key.as_ref()?.app_id()
+    }
+
     async fn enforcement_provider_bound(
         &self,
         binding: &RepositoryBinding,

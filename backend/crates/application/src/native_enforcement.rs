@@ -15,12 +15,18 @@ pub enum EnforcementProviderError {
 }
 #[async_trait]
 pub trait EnforcementProviderFactory: Send + Sync {
+    /// Numeric GitHub App identity selected by the server credential. Unknown
+    /// identity must not be treated as the repository's configured check app.
+    fn configured_app_id(&self) -> Option<u64> {
+        None
+    }
     async fn enforcement_provider_bound(
         &self,
         binding: &RepositoryBinding,
     ) -> Result<Arc<dyn NativeEnforcementProvider>, EnforcementProviderError>;
 }
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct NativeProtectionAssessment {
     pub required_pull_request: bool,
     pub app_bound_policy_check: bool,

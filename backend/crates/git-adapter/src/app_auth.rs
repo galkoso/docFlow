@@ -58,6 +58,12 @@ impl InstallationToken {
 }
 
 impl GitHubAppKey {
+    /// The GitHub App numeric ID, when the configured JWT issuer is numeric.
+    /// OAuth client IDs are intentionally not accepted as App IDs by callers.
+    pub fn app_id(&self) -> Option<u64> {
+        self.issuer.parse::<u64>().ok().filter(|id| *id > 0)
+    }
+
     /// `private_pem` is resolved by the server's secret provider, never a client.
     pub fn from_pem(issuer: &str, private_pem: &[u8]) -> Result<Self, GitError> {
         if issuer.is_empty()
@@ -307,6 +313,15 @@ mod tests {
             Err(GitError::InvalidResponse)
         ));
         server.abort();
+    }
+
+    #[test]
+    fn only_numeric_jwt_issuer_is_exposed_as_the_github_app_id() {
+        let (private, _) = keys();
+        let app = GitHubAppKey::from_pem("123456", &private).unwrap();
+        let client_id = GitHubAppKey::from_pem("Iv1SyntheticApp", &private).unwrap();
+        assert_eq!(app.app_id(), Some(123456));
+        assert_eq!(client_id.app_id(), None);
     }
 
     #[test]

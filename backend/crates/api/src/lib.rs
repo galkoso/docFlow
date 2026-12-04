@@ -7,6 +7,7 @@ pub mod discussions;
 pub mod drafts;
 pub mod editor;
 mod github_webhooks;
+mod native_enforcement;
 pub mod official_reviews;
 mod product_questions;
 pub mod proposal_content;
@@ -31,6 +32,7 @@ use axum::{
 };
 use serde::Serialize;
 use specspace_application::draft::DraftRetention;
+use specspace_application::native_enforcement::EnforcementProviderFactory;
 use specspace_application::pr_lifecycle::PrLifecycleProviderFactory;
 use specspace_application::pr_sync::PrProviderFactory;
 use specspace_application::proposal_reader::ProposalReader;
@@ -101,6 +103,8 @@ pub struct AppState {
     pr_source: Arc<dyn PrProviderFactory>,
     pr_lifecycle_source: Arc<dyn PrLifecycleProviderFactory>,
     check_source: Arc<dyn CheckProviderFactory>,
+    enforcement_source: Arc<dyn EnforcementProviderFactory>,
+    pub enforcement_slots: Arc<tokio::sync::Semaphore>,
     bound_source: Arc<dyn BoundProviderFactory>,
     review_preparer: Arc<ReviewPreparer>,
     pub drafts: Arc<PgDrafts>,
@@ -172,6 +176,8 @@ impl AppState {
             pr_sync: Arc::new(PgPrSync::new(database.clone())),
             review_checks: Arc::new(PgReviewChecks::new(database.clone(), source.clone())),
             check_source: source.clone(),
+            enforcement_source: source.clone(),
+            enforcement_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             official_reviews: Arc::new(
                 specspace_infrastructure::official_reviews::PgOfficialReviews::new(
                     database.clone(),
@@ -210,6 +216,7 @@ impl AppState {
         self.configure_pr_source(source.clone());
         self.configure_pr_lifecycle_source(source.clone());
         self.configure_check_source(source.clone());
+        self.configure_enforcement_source(source.clone());
         self.configure_comparison_source(source.clone());
         self.configure_book_source(source);
     }
@@ -294,6 +301,10 @@ impl AppState {
     }
     pub fn configure_check_source(&mut self, source: Arc<dyn CheckProviderFactory>) {
         self.check_source = source;
+    }
+
+    pub fn configure_enforcement_source(&mut self, source: Arc<dyn EnforcementProviderFactory>) {
+        self.enforcement_source = source;
     }
     pub fn review_check_worker(
         &self,
@@ -438,6 +449,7 @@ pub fn router(state: AppState) -> Router {
         .merge(review_configuration::routes())
         .merge(reviews::routes())
         .merge(check_operations::routes())
+        .merge(native_enforcement::routes())
         .merge(official_reviews::routes())
         .merge(review_readiness::routes())
         .merge(product_questions::routes())

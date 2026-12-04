@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/api/v1/admin/repositories/{repository}/enforcement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readNativeEnforcement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/callback": {
         parameters: {
             query?: never;
@@ -1620,6 +1636,19 @@ export interface components {
             target_branch: string;
             title: string;
         };
+        EnforcementReport: {
+            app_id: string;
+            assessment: components["schemas"]["NativeProtectionAssessment"];
+            /** Format: int64 */
+            checked_at_unix: number;
+            fully_enforced: boolean;
+            hidden_bypass_lists: boolean;
+            /** Format: uuid */
+            repository_id: string;
+            /** Format: int64 */
+            repository_version: number;
+            squash_enabled: boolean;
+        };
         ErrorBody: {
             error: components["schemas"]["ApiError"];
         };
@@ -1752,6 +1781,16 @@ export interface components {
             organization_id: string;
             review_domains: string[];
             role: string;
+        };
+        NativeProtectionAssessment: {
+            app_bound_policy_check: boolean;
+            app_only_updates: boolean;
+            deletion_blocked: boolean;
+            force_push_blocked: boolean;
+            hidden_bypass_lists: boolean;
+            required_pull_request: boolean;
+            squash_configured: boolean;
+            up_to_date_target: boolean;
         };
         OfficialReviewEntry: {
             decision: components["schemas"]["ReviewDecision"];
@@ -3236,6 +3275,87 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    readNativeEnforcement: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Expected-Actor": string;
+            };
+            path: {
+                repository: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Two matching, bounded read-only native policy observations; this report is not approval or merge authority. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnforcementReport"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     callback: {
         parameters: {
             query: {

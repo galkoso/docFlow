@@ -9,11 +9,15 @@ export type SearchPage = components['schemas']['SearchResponse'];
 export type MatchWindow = components['schemas']['MatchWindow'];
 export type Highlight = components['schemas']['Highlight'];
 export type HighlightResponse = components['schemas']['HighlightResponse'];
+export type NativeEnforcementReport = components['schemas']['EnforcementReport'];
 
 @Injectable({ providedIn: 'root' })
 export class BookApi {
   private readonly http = inject(HttpClient);
   repositories() { return this.http.get<RepositoryList>('/api/v1/repositories'); }
+  nativeEnforcement(repository: string) {
+    return this.http.get<NativeEnforcementReport>(`/api/v1/admin/repositories/${encodeURIComponent(repository)}/enforcement`);
+  }
   specification(repository: string, commit?: string, proposal?: string) {
     return this.http.get<Book>(`${this.base(repository, proposal)}/specification`, { params: commit ? { commit } : {} });
   }

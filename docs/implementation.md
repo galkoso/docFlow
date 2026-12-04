@@ -3305,7 +3305,7 @@ Checkboxes represent verified work only.
   installation lifecycle, real GitHub/OIDC acceptance, physical UI acceptance and
   the remaining full specification stay open.
 
-- Native GitHub enforcement read foundation: added a bounded, read-only adapter
+- Native GitHub enforcement evidence and Admin read: added a bounded, read-only adapter
   for repository squash settings, active effective branch rulesets (including
   inherited rules), and classic protection; omitted bypass actor visibility stays
   unknown, pagination is capped, and provider identity/configuration drift fails
@@ -3315,8 +3315,22 @@ Checkboxes represent verified work only.
   push/deletion blocks. Classic protection contributes only when administrator
   enforcement is enabled and cannot prove app-only updates. The existing frozen
   GitHub binding factory now exposes this capability without adding permissions.
-  Seven adapter tests, eight assessment tests, and three factory tests pass;
-  workspace Clippy with warnings denied and formatting pass. Runtime build is
-  underway. No endpoint, administrator report/UI, credential identity proof,
-  stable double-sampling, or merge authorization is implemented yet; native
-  enforcement and the full specification remain open.
+  An Admin-only, no-query HTTP read resolves the repository and check App from the
+  server, requires the configured credential's numeric App ID to match, bounds
+  concurrency and total observation time, compares two complete observations,
+  then rechecks membership/user authority and repository configuration after all
+  provider I/O. The response contains only scalar assessment and provenance, not
+  raw provider settings. Four PostgreSQL API tests cover two-sample reads, strict
+  request binding, denial before provider access, Admin revocation during IO, and
+  shared cooldown after provider throttling; seven adapter tests, eight
+  assessment tests, and three factory tests pass.
+  Four GitHub App authentication tests and two OpenAPI contract tests pass. All
+  824 frontend tests and the production build pass. Workspace Clippy with warnings
+  denied, formatting, and a non-incremental API runtime binary build pass. The
+  exported OpenAPI matches `docs/openapi.json` byte-for-byte, and the typed
+  TypeScript client is regenerated from it. The Admin report UI separates
+  repository squash configuration from branch-rule squash evidence. A parallel
+  full workspace test run hit lease/timeout failures under load; rerunning the
+  affected 393-test infrastructure integration suite serially passed all tests.
+  Current main/check-result verification, site approval/readiness and merge
+  authorization remain open, together with the full specification.

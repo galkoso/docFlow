@@ -66,17 +66,41 @@ access, as explained in GitHub's
 `PgGitHubSource` resolves this read capability through the existing verified bound
 connection/cache. Repository UUID, remote, installation and default-branch changes
 are checked before credentials are selected. The expected check-App ID is a
-server configuration input, not proof of the signing credential's identity.
+server configuration input. The Admin read additionally requires that it matches
+the numeric issuer ID of the configured signing credential; nonnumeric OAuth
+client identifiers do not count as App IDs.
+
+## Implemented: Admin verification read
+
+`GET /api/v1/admin/repositories/{repository}/enforcement` accepts no query
+parameters and requires an authenticated `ADMIN` membership plus the bound
+`X-Expected-Actor` header. The repository, installation, check App, and repository
+configuration version come only from the database. It uses a two-slot process
+semaphore and a 35-second total deadline, reads the entire native observation
+twice, and returns no positive report if the observations differ. Membership,
+user status, repository binding, check-App ID, and their authority/configuration
+versions are re-read after provider I/O, including provider failures. A revoked
+Admin or changed repository context cannot receive the result.
+
+The response contains only the scope/version, check time, squash state, hidden
+bypass visibility, and positive-witness assessment. It does not expose raw rules,
+provider URLs, or names. The report is a current observation, not approval, a
+required-check result, or merge authorization. Integration tests cover Admin
+access, non-Admin and foreign-repository denial before provider access, strict
+query/actor binding, two reads, authority revocation during provider I/O, and
+shared throttling. Provider throttles publish to and honor the existing
+persistent per-connection cooldown shared with other GitHub operations. A later
+Admin request during that cooldown returns `429` with `Retry-After` without
+contacting GitHub.
 
 ## Remaining integration
 
 These are configuration observations, not durable authority or permission to
-merge. The Admin verification operation/UI, stable resampling and publication
-fences, credential-App identity verification, current main existence, exact
-required-check results, site approval/readiness and serialized squash-merge
-journaling/reconciliation still require implementation. No runtime endpoint yet
-exposes this capability, and no native-enforcement claim is persisted. A real
-GitHub/OIDC pilot must prove protection and visibility before production.
+merge. Current main existence, exact required-check results, site
+approval/readiness and serialized
+squash-merge journaling/reconciliation still require implementation. No
+native-enforcement claim is persisted. A real GitHub/OIDC pilot must prove
+protection and visibility before production.
 
 The remaining complete specification, including base updates, close/reopen,
 rollback, delivery evidence, external comments, bundle import/export and operational

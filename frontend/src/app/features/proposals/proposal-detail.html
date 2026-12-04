@@ -79,6 +79,9 @@
       <h2>קובצי ההתנגשות וגרסאות המקור</h2>
       <p>בסיס משותף: <bdi>{{ conflicts.baseSha ?? 'לא זמין' }}</bdi></p>
       <p>הענף: <bdi>{{ conflicts.oursSha }}</bdi> · main: <bdi>{{ conflicts.theirsSha }}</bdi></p>
+      @if (proposal.head_sha !== conflicts.oursSha || proposal.target_sha !== conflicts.theirsSha) {
+        <p role="status">ההצעה השתנתה מאז צילום הקונפליקט. התוכן מוצג כראיה היסטורית לגרסאות המקור.</p>
+      }
       @if (conflicts.files.length) {
         <ul>@for (file of conflicts.files; track file.path) {
           <li><button type="button" (click)="baseUpdate.selectConflict(file.path)" [attr.aria-pressed]="baseUpdate.selectedConflictPath() === file.path"><bdi>{{ file.path }}</bdi></button>

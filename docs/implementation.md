@@ -3408,7 +3408,8 @@ Checkboxes represent verified work only.
   GitHub conflict handling computes a bounded list of conflicting file paths
   and base/ours/theirs blob IDs. An authenticated, membership-scoped API loads
   each selected stage from its pinned commit; a scoped summary read restores the
-  manifest after page reload, and the UI displays all three text versions.
+  latest conflict after page reload, and the UI displays all three text versions.
+  Historical stages remain readable after an edit and are labeled when refs move.
   Committing a user-selected conflict resolution remains open.
   Local proposal API integration tests pass (16 scenarios); focused frontend
   tests pass (4 tests) and the production build succeeds. Conflict-stage unit

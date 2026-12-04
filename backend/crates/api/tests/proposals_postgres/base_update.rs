@@ -259,5 +259,7 @@ async fn conflict_receipt_exposes_bounded_base_ours_and_theirs_blob_stages(pool:
         )
         .await
         .unwrap();
-    assert_eq!(stale_summary.status(), StatusCode::NOT_FOUND);
+    assert_eq!(stale_summary.status(), StatusCode::OK);
+    let (_, historical) = json(stale_summary).await;
+    assert_eq!(historical["conflict_manifest"]["state"], "CONFLICT");
 }

@@ -6,7 +6,11 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use specspace_api::{AppState, auth::CookiePolicy, router};
-use specspace_application::{book::BookError, reader::BookProviderFactory};
+use specspace_application::{
+    book::BookError,
+    comparison_reader::{BoundProviderFactory, ComparisonReadError, RepositoryBinding},
+    reader::BookProviderFactory,
+};
 use specspace_domain::{BranchName, RepositoryPath};
 use specspace_git_adapter::{
     CommitMetadata, CommitRequest, CommitSha, FileEntry, GitError, GitProvider,
@@ -28,6 +32,9 @@ use uuid::Uuid;
 const ORIGIN: &str = "http://localhost:4200";
 const OLD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
+const MERGED: &str = "3333333333333333333333333333333333333333";
+#[path = "proposals_postgres/base_update.rs"]
+mod base_update;
 #[path = "proposals_postgres/ref_refresh.rs"]
 mod ref_refresh;
 
@@ -89,6 +96,7 @@ struct Provider {
     refs: Mutex<HashMap<String, CommitSha>>,
     unknown: AtomicBool,
     revoke: Mutex<Option<(PgPool, Uuid)>>,
+    base_update: Mutex<Option<(Uuid, Uuid, CommitSha, CommitSha)>>,
 }
 #[async_trait]
 impl GitProvider for Provider {
@@ -154,28 +162,55 @@ impl GitProvider for Provider {
     }
     async fn commit_receipt(
         &self,
-        _: &specspace_git_adapter::CommitSha,
+        commit: &specspace_git_adapter::CommitSha,
     ) -> Result<specspace_git_adapter::CommitReceipt, specspace_git_adapter::GitError> {
-        Err(specspace_git_adapter::GitError::ProviderRejected)
+        let Some((operation, actor, head, target)) = self.base_update.lock().unwrap().clone()
+        else {
+            return Err(specspace_git_adapter::GitError::ProviderRejected);
+        };
+        if commit.as_str() != MERGED {
+            return Err(GitError::ProviderRejected);
+        }
+        Ok(specspace_git_adapter::CommitReceipt {
+            sha: commit.clone(),
+            tree: commit.clone(),
+            parents: vec![head, target],
+            committed_at: "2026-12-04T00:00:00Z".parse().unwrap(),
+            message: format!(
+                "Update proposal branch with main\n\nSpecSpace-Operation: {operation}\nSpecSpace-Actor: {actor}"
+            ),
+        })
     }
     async fn commit_metadata(&self, _: &CommitSha) -> Result<CommitMetadata, GitError> {
         panic!("creation must not load metadata")
     }
     async fn merge_into_branch(
         &self,
-        _: Uuid,
-        _: Uuid,
-        _: &BranchName,
-        _: &CommitSha,
-        _: &CommitSha,
+        operation: Uuid,
+        actor: Uuid,
+        branch: &BranchName,
+        expected_head: &CommitSha,
+        target: &CommitSha,
     ) -> Result<specspace_git_adapter::MergeIntoBranchResult, GitError> {
-        Err(GitError::ProviderRejected)
+        if self.branch_head(branch).await? != *expected_head {
+            return Err(GitError::HeadMismatch);
+        }
+        *self.base_update.lock().unwrap() =
+            Some((operation, actor, expected_head.clone(), target.clone()));
+        self.refs
+            .lock()
+            .unwrap()
+            .insert(branch.as_str().into(), CommitSha::parse(MERGED)?);
+        Ok(specspace_git_adapter::MergeIntoBranchResult {
+            head: CommitSha::parse(MERGED)?,
+            conflicts: Vec::new(),
+        })
     }
     async fn merge_base(&self, _: &CommitSha, _: &CommitSha) -> Result<CommitSha, GitError> {
         Err(GitError::ProviderRejected)
     }
     async fn is_ancestor(&self, _: &CommitSha, _: &CommitSha) -> Result<bool, GitError> {
-        panic!("creation must use the displayed source")
+        Ok(false)
     }
 }
 struct Source {
@@ -192,6 +227,18 @@ impl BookProviderFactory for Source {
         Ok(self.provider.clone())
     }
 }
+#[async_trait]
+impl BoundProviderFactory for Source {
+    async fn provider_bound(
+        &self,
+        binding: &RepositoryBinding,
+    ) -> Result<Arc<dyn GitProvider>, ComparisonReadError> {
+        if binding.repository != self.repository {
+            return Err(ComparisonReadError::NotFound);
+        }
+        Ok(self.provider.clone())
+    }
+}
 fn app(pool: &PgPool, user: &User) -> (Router, Arc<Provider>, ProposalWorker) {
     let provider = Arc::new(Provider {
         main: AtomicU8::new(0),
@@ -201,13 +248,16 @@ fn app(pool: &PgPool, user: &User) -> (Router, Arc<Provider>, ProposalWorker) {
         refs: Mutex::new(HashMap::new()),
         unknown: AtomicBool::new(false),
         revoke: Mutex::new(None),
+        base_update: Mutex::new(None),
     });
     let mut state = AppState::new(pool.clone());
     state.cookies = CookiePolicy::new(ORIGIN, true).unwrap();
-    state.configure_book_source(Arc::new(Source {
+    let source = Arc::new(Source {
         repository: user.repository,
         provider: provider.clone(),
-    }));
+    });
+    state.configure_book_source(source.clone());
+    state.configure_comparison_source(source);
     let worker = state
         .proposal_worker(std::time::Duration::from_secs(30))
         .unwrap();

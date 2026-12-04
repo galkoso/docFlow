@@ -181,6 +181,7 @@ pub(crate) async fn job_status(
                 save_failure: None,
                 comparison: None,
                 review: status.publication,
+                base_update: None,
             })
             .into_response(),
             Err(error) => failure(error),

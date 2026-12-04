@@ -378,6 +378,7 @@ pub(crate) async fn job_status(
                 progress_path: progress_path(proposal, snapshot),
             }),
             review: None,
+            base_update: None,
         })
         .into_response(),
     )

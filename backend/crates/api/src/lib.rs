@@ -1,4 +1,5 @@
 pub mod auth;
+mod base_update;
 mod check_operations;
 pub mod comparisons;
 pub mod contract;
@@ -88,6 +89,7 @@ use uuid::Uuid;
 pub struct AppState {
     pub database: PgPool,
     pub merges: Arc<specspace_infrastructure::merges::PgMerges>,
+    pub base_updates: Arc<specspace_infrastructure::base_updates::PgBaseUpdates>,
     pub oidc: Option<Arc<Oidc>>,
     pub cookies: auth::CookiePolicy,
     pub books: Arc<BookReader>,
@@ -173,6 +175,9 @@ impl AppState {
         let merges = Arc::new(specspace_infrastructure::merges::PgMerges::new(
             database.clone(),
         ));
+        let base_updates = Arc::new(specspace_infrastructure::base_updates::PgBaseUpdates::new(
+            database.clone(),
+        ));
         Self {
             comparison_jobs,
             comparison_files,
@@ -207,6 +212,7 @@ impl AppState {
             drafts: Arc::new(PgDrafts::new(database.clone(), None)),
             database,
             merges,
+            base_updates,
             oidc: None,
             cookies: auth::CookiePolicy::unconfigured(),
             books,
@@ -358,6 +364,20 @@ impl AppState {
         )
     }
 
+    pub fn base_update_worker(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<
+        specspace_infrastructure::base_updates::BaseUpdateWorker,
+        specspace_infrastructure::base_updates::BaseUpdateError,
+    > {
+        specspace_infrastructure::base_updates::BaseUpdateWorker::new(
+            self.base_updates.clone(),
+            self.bound_source.clone(),
+            timeout,
+        )
+    }
+
     pub fn configure_enforcement_source(&mut self, source: Arc<dyn EnforcementProviderFactory>) {
         self.enforcement_source = source;
     }
@@ -499,6 +519,7 @@ pub struct ApiError {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(auth::routes())
+        .merge(base_update::routes())
         .merge(github_webhooks::routes())
         .merge(ref_refresh::routes())
         .merge(specification::routes())

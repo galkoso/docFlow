@@ -552,6 +552,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/proposals/{proposal}/refresh-base": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["refreshProposalBase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/proposals/{proposal}/review/checks": {
         parameters: {
             query?: never;
@@ -1163,6 +1179,12 @@ export interface components {
         AuthAvailability: {
             login_available: boolean;
         };
+        BaseUpdateResult: {
+            conflict_manifest?: unknown;
+            disposition: string;
+            new_head_sha?: string | null;
+            observed_main_sha?: string | null;
+        };
         Change: {
             after?: components["schemas"]["Side"] | null;
             before?: components["schemas"]["Side"] | null;
@@ -1761,6 +1783,7 @@ export interface components {
         JobStatus: {
             /** Format: int32 */
             attempts: number;
+            base_update?: components["schemas"]["BaseUpdateResult"] | null;
             comparison?: components["schemas"]["ComparisonJobResult"] | null;
             creation?: components["schemas"]["CreationResult"] | null;
             error_code?: string | null;
@@ -2321,6 +2344,19 @@ export interface components {
             /** Format: uuid */
             request_id: string;
             state: string;
+        };
+        RefreshBaseAccepted: {
+            /** Format: uuid */
+            job_id: string;
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: uuid */
+            proposal_id: string;
+            replayed: boolean;
+        };
+        RefreshBaseBody: {
+            expected_head_sha: string;
+            expected_target_sha: string;
         };
         RenderEvent: {
             alignments?: string[];
@@ -6145,6 +6181,95 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    refreshProposalBase: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Expected-Actor": string;
+                Origin: string;
+                "X-XSRF-TOKEN": string;
+                "Idempotency-Key": string;
+            };
+            path: {
+                proposal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshBaseBody"];
+            };
+        };
+        responses: {
+            /** @description Durable expected-head merge of main into the proposal branch was accepted */
+            202: {
+                headers: {
+                    Location?: string;
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefreshBaseAccepted"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -201,6 +201,8 @@ pub struct JobStatus {
     pub comparison: Option<crate::comparisons::ComparisonJobResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<specspace_application::review_submission::ReviewPublication>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_update: Option<crate::base_update::BaseUpdateResult>,
 }
 #[derive(sqlx::FromRow)]
 struct JobRow {
@@ -245,6 +247,9 @@ pub(crate) async fn job_status(
         return response;
     }
     if let Some(response) = crate::saves::job_status(&state, &headers, &actor, job).await {
+        return response;
+    }
+    if let Some(response) = crate::base_update::job_status(&state, actor.user_id, job).await {
         return response;
     }
     // Resolve scope through linked durable records, never client-controlled JSON
@@ -334,6 +339,7 @@ pub(crate) async fn job_status(
         save_failure: None,
         comparison: None,
         review: None,
+        base_update: None,
     })
     .into_response()
 }

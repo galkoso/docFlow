@@ -1,6 +1,7 @@
 //! PostgreSQL persistence primitives; provider calls never hold a DB transaction.
 //! Ref refresh admission shares the fenced system observer, not provider writes.
 pub mod authorization;
+pub mod base_updates;
 pub mod comparison_authorization;
 pub mod comparison_worker;
 pub mod comparisons;

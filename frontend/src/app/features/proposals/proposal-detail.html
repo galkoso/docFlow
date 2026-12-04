@@ -58,6 +58,22 @@
     @case ('not_configured') {<p class="notice" role="alert">חיבור המאגר אינו מוגדר כראוי. נדרשת בדיקה בהגדרות סביבת העבודה.</p>}
   }
   @if (proposal.synchronization.base_outdated) {<p class="notice" role="status">גרסת האפיון המאושר שונה מגרסת המקור השמורה להצעה.</p>}
+  @if (proposal.synchronization.base_outdated && session.profile()?.capabilities?.merge && proposal.head_sha && proposal.target_sha && ['DRAFT', 'IN_REVIEW', 'CHANGES_REQUESTED', 'APPROVED'].includes(proposal.state)) {
+    <button type="button" (click)="baseUpdate.update(proposal.head_sha!, proposal.target_sha!)" [disabled]="baseUpdate.busy()">
+      {{ baseUpdate.phase() && baseUpdate.phase() !== 'UPDATED' && baseUpdate.phase() !== 'CONFLICT' && baseUpdate.phase() !== 'SUPERSEDED' && baseUpdate.phase() !== 'NOT_UPDATED' ? 'בדיקת עדכון הבסיס' : 'עדכון בסיס מ־main' }}
+    </button>
+  }
+  @switch (baseUpdate.phase()) {
+    @case ('SENDING') {<p role="status">שולחים בקשה לעדכון בסיס…</p>}
+    @case ('QUEUED') {<p role="status">עדכון הבסיס נשמר וממתין לעובד.</p>}
+    @case ('OBSERVING') {<p role="status">בודקים אם עדכון הבסיס כבר הושלם בספק Git.</p>}
+    @case ('UPDATED') {<p role="status">הבסיס עודכן. אישורים קודמים בוטלו ונדרשת סקירה מחדש.</p>}
+    @case ('CONFLICT') {<p class="notice" role="alert">נמצא קונפליקט בעדכון הבסיס. הענף לא נפתר אוטומטית; יש לבדוק את גרסת הבסיס, גרסת הענף והגרסה החדשה מ־main לפני פתרון.</p>}
+    @case ('SUPERSEDED') {<p role="status">main או הענף השתנו לפני עדכון הבסיס. יש לרענן את מצב Git ולנסות שוב.</p>}
+    @case ('NOT_UPDATED') {<p role="status">הענף השתנה לפני עדכון הבסיס. יש לרענן את מצב Git ולבדוק את ההשוואה.</p>}
+    @case ('UNCERTAIN') {<p role="status">תוצאת בקשת עדכון הבסיס אינה ידועה. ניסיון נוסף יבדוק את אותה פעולה.</p>}
+  }
+  @if (baseUpdate.error(); as error) {<p role="alert">{{ error }}</p>}
   @if (proposal.synchronization.main_error_code) {<p class="notice" role="status">לא ניתן לבדוק כרגע את הגרסה העדכנית של <bdi>main</bdi>.</p>}
   <section class="proposal-description" aria-label="תיאור השינוי"><h2>תיאור השינוי</h2><p>{{ proposal.description }}</p>
     <p>השפעת UI: {{ proposal.ui_impact === 'yes' ? 'כן' : proposal.ui_impact === 'no' ? 'לא' : 'טרם הוכרעה' }}</p>

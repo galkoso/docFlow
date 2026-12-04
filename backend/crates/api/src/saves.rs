@@ -304,6 +304,7 @@ pub(crate) async fn job_status(
             save_failure,
             comparison: None,
             review: None,
+            base_update: None,
         })
         .into_response(),
     )

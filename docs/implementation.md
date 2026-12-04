@@ -3371,3 +3371,13 @@ Checkboxes represent verified work only.
   The phase policy also makes any started attempt observation-only on retry;
   only an unstarted operation with all gates passing may cross the provider
   write boundary.
+
+- Merge journal schema: migration 044 adds immutable captured merge scope, a
+  repository-wide unresolved-operation lock, a lease-fenced write marker, and
+  an append-only reconciliation result. Database guards require a current
+  Maintainer, approved exact snapshot, fresh open PR observation, and atomic
+  proposal transitions. A started write holds its repository lock until a
+  terminal result; a pre-write failure invalidates approval and releases the
+  lock. The migration applies in the PostgreSQL integration harness. The
+  admission API, worker, provider recheck, and result publication code remain
+  unimplemented, so no merge route is exposed.

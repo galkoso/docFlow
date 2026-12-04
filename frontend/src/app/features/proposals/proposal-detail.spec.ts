@@ -18,7 +18,7 @@ const detail: ProposalDetail = {
 };
 describe('Proposal detail Git refresh', () => {
   afterEach(() => vi.useRealTimers());
-  async function create(conflictManifest?: unknown) {
+  async function create(conflictManifest?: unknown, proposalDetail: ProposalDetail = detail) {
     const profile = signal<{ user_id: string } | null>({ user_id: 'actor' });
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(),
       provideRouter([{ path: 'changes/:id', component: ProposalDetailPage }]),
@@ -32,7 +32,7 @@ describe('Proposal detail Git refresh', () => {
       summary.flush({ proposal_id: 'proposal', recorded_at: '2026-12-04T00:00:00Z', conflict_manifest: conflictManifest });
       http.expectOne(`${root}/conflicts/content?path=docs/a.md`).flush({ path: 'docs/a.md', base: 'base', ours: 'proposal', theirs: 'main' });
     } else summary.flush({}, { status: 404, statusText: 'Not Found' });
-    http.expectOne(root).flush(detail); harness.detectChanges();
+    http.expectOne(root).flush(proposalDetail); harness.detectChanges();
     const button = () => [...harness.routeNativeElement!.querySelectorAll('button')].find(b => b.textContent?.trim() === 'רענון מ־Git')!;
     return { profile, harness, page, http, button };
   }
@@ -52,6 +52,22 @@ describe('Proposal detail Git refresh', () => {
     http.expectOne(`${root}/ref-refresh`).flush({ proposal_id: 'proposal', request_id: id, state: 'ACCEPTED' });
     http.expectOne(`${root}/ref-refresh/${id}`).flush({}, { status: 404, statusText: 'Not Found' }); harness.detectChanges();
     expect(page.state.detail()).toBeNull(); expect(harness.routeNativeElement!.textContent).not.toContain(detail.title);
+    page.ngOnDestroy(); http.verify();
+  });
+  it('closes with a reason and expected version, then reloads the retained proposal', async () => {
+    const editable = { ...detail, capabilities: { ...detail.capabilities, can_close: true } };
+    const { harness, page, http } = await create(undefined, editable);
+    const reason = harness.routeNativeElement!.querySelector<HTMLTextAreaElement>('#proposal-close-reason')!;
+    reason.value = 'הצורך בוטל לאחר תיאום'; reason.dispatchEvent(new Event('input')); harness.detectChanges();
+    const close = [...harness.routeNativeElement!.querySelectorAll('button')].find(button => button.textContent?.trim() === 'סגירת הצעה')!;
+    expect(close.disabled).toBe(false); close.click();
+    const request = http.expectOne('/api/v1/proposals/proposal/close');
+    expect(request.request.body).toEqual({ expected_version: editable.version, reason: 'הצורך בוטל לאחר תיאום' });
+    expect(request.request.headers.get('X-Expected-Actor')).toBe('actor');
+    request.flush({ proposal_id: 'proposal', state: 'CLOSED', version: editable.version + 1, head_sha: editable.head_sha });
+    const reload = http.expectOne(root); reload.flush({ ...editable, state: 'CLOSED', version: editable.version + 1,
+      capabilities: { ...editable.capabilities, can_close: false } });
+    harness.detectChanges(); expect(harness.routeNativeElement!.textContent).toContain('ההצעה נסגרה');
     page.ngOnDestroy(); http.verify();
   });
   it('keeps pinned conflict stages visible while opening the proposal editor in another tab', async () => {

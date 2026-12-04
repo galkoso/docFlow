@@ -35,6 +35,8 @@ const NEW: &str = "2222222222222222222222222222222222222222";
 const MERGED: &str = "3333333333333333333333333333333333333333";
 #[path = "proposals_postgres/base_update.rs"]
 mod base_update;
+#[path = "proposals_postgres/lifecycle.rs"]
+mod lifecycle;
 #[path = "proposals_postgres/ref_refresh.rs"]
 mod ref_refresh;
 

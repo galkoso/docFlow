@@ -13,6 +13,7 @@ mod native_enforcement;
 pub mod official_reviews;
 mod product_questions;
 pub mod proposal_content;
+mod proposal_lifecycle;
 pub mod proposal_reads;
 pub mod proposals;
 mod ref_refresh;
@@ -524,6 +525,7 @@ pub fn router(state: AppState) -> Router {
         .merge(ref_refresh::routes())
         .merge(specification::routes())
         .merge(proposals::routes())
+        .merge(proposal_lifecycle::routes())
         .merge(proposal_content::routes())
         .merge(drafts::routes())
         .merge(editor::routes())

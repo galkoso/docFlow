@@ -43,6 +43,16 @@
   <p><a [routerLink]="['/changes', proposal.proposal_id, 'review', 'snapshots']">שליחה לסקירה וגרסאות משותפות</a></p>
   @if (isAdmin()) {<p><a [routerLink]="['/changes', proposal.proposal_id, 'review', 'checks']">ניהול בדיקות סקירה</a></p>}
   @if (proposal.state === 'CLOSED' || proposal.state === 'MERGED') {<p class="notice" role="status">ההצעה {{ proposal.state === 'MERGED' ? 'מוזגה' : 'סגורה' }} ומוצגת לקריאה בלבד.</p>}
+  @if (proposal.capabilities.can_close) {
+    <section aria-label="סגירת ההצעה"><h2>סגירת הצעה</h2>
+      <label for="proposal-close-reason">סיבה לסגירה</label>
+      <textarea id="proposal-close-reason" maxlength="1000" [value]="closeReason()" (input)="closeReason.set($any($event.target).value)"></textarea>
+      <button type="button" (click)="closeProposal(proposal)" [disabled]="lifecycleBusy() || !closeReason().trim()">{{ lifecycleBusy() ? 'מעדכנים…' : 'סגירת הצעה' }}</button>
+    </section>
+  }
+  @if (proposal.capabilities.can_reopen) {<button type="button" (click)="reopenProposal(proposal)" [disabled]="lifecycleBusy()">{{ lifecycleBusy() ? 'מעדכנים…' : 'פתיחת הצעה מחדש' }}</button>}
+  @if (lifecycleError(); as error) {<p role="alert">{{ error }}</p>}
+  @if (lifecycleMessage(); as message) {<p role="status">{{ message }}</p>}
   @switch (proposal.synchronization.state) {
     @case ('provisioning') {
       <div class="notice" role="status">

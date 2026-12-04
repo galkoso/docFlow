@@ -39,7 +39,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] PR/check integration and durable, gated merge worker (AC-05,12).
 - [ ] End-to-end serialized merge acceptance, including provider timeout recovery
   (AC-05,12).
-- [ ] Close/reopen, inverse restoration proposals, provider synchronization (AC-15,16).
+- [x] Close/reopen with durable actor/reason history, branch retention, exact-head
+  reopening and a fresh review cycle (AC-15; inverse restoration proposals remain open).
+- [ ] Inverse restoration proposals and remaining provider synchronization (AC-15,16).
 - [ ] Delivery evidence and PLANNED/IMPLEMENTED/RELEASED policy (AC-20).
 - [ ] Keyboard, RTL, narrow-screen and state-isolation verification (AC-18).
 

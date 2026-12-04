@@ -4,6 +4,30 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ProposalApi } from './proposal-api';
 
 describe('Proposal base update API', () => {
+  it('submits close reason and expected version under the captured actor', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const api = TestBed.inject(ProposalApi), http = TestBed.inject(HttpTestingController);
+    api.closeProposal('proposal-one', 'actor-one', 8, 'בוטלה לאחר תיאום').subscribe();
+    const request = http.expectOne('/api/v1/proposals/proposal-one/close');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Expected-Actor')).toBe('actor-one');
+    expect(request.request.body).toEqual({ expected_version: 8, reason: 'בוטלה לאחר תיאום' });
+    request.flush({ proposal_id: 'proposal-one', state: 'CLOSED', version: 9, head_sha: 'a'.repeat(40) });
+    http.verify();
+  });
+
+  it('submits an exact-head reopen request under the captured actor', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const api = TestBed.inject(ProposalApi), http = TestBed.inject(HttpTestingController);
+    api.reopenProposal('proposal-one', 'actor-one', 9, 'a'.repeat(40)).subscribe();
+    const request = http.expectOne('/api/v1/proposals/proposal-one/reopen');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Expected-Actor')).toBe('actor-one');
+    expect(request.request.body).toEqual({ expected_version: 9, expected_head_sha: 'a'.repeat(40) });
+    request.flush({ proposal_id: 'proposal-one', state: 'IN_REVIEW', version: 10, head_sha: 'a'.repeat(40) });
+    http.verify();
+  });
+
   it('sends captured proposal refs with actor and idempotency authority', () => {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     const api = TestBed.inject(ProposalApi), http = TestBed.inject(HttpTestingController);

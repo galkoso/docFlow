@@ -21,6 +21,7 @@ pub mod pr_lifecycle;
 pub mod pr_sync;
 pub mod pr_sync_worker;
 pub mod product_questions;
+pub mod proposal_lifecycle;
 pub mod proposal_worker;
 pub mod proposals;
 mod provider_backoff;

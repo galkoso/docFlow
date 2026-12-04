@@ -15,6 +15,7 @@ export type RefreshBaseAccepted = components['schemas']['RefreshBaseAccepted'];
 export type BaseUpdateJobStatus = JobStatus;
 export type ConflictContent = components['schemas']['ConflictContent'];
 export type ConflictSummary = components['schemas']['ConflictSummary'];
+export interface ProposalLifecycleResult { proposal_id: string; state: string; version: number; head_sha: string; }
 export interface ProposalFilters { repository_id?: string; state?: string; owner_id?: string; team_id?: string; q?: string; cursor?: string; }
 
 @Injectable({ providedIn: 'root' })
@@ -57,6 +58,14 @@ export class ProposalApi {
   conflictSummary(id: string, actor: string) {
     return this.http.get<ConflictSummary>(`/api/v1/proposals/${encodeURIComponent(id)}/conflicts`,
       { headers: { 'X-Expected-Actor': actor } });
+  }
+  closeProposal(id: string, actor: string, expectedVersion: number, reason: string) {
+    return this.http.post<ProposalLifecycleResult>(`/api/v1/proposals/${encodeURIComponent(id)}/close`,
+      { expected_version: expectedVersion, reason }, { headers: { 'X-Expected-Actor': actor } });
+  }
+  reopenProposal(id: string, actor: string, expectedVersion: number, expectedHead: string) {
+    return this.http.post<ProposalLifecycleResult>(`/api/v1/proposals/${encodeURIComponent(id)}/reopen`,
+      { expected_version: expectedVersion, expected_head_sha: expectedHead }, { headers: { 'X-Expected-Actor': actor } });
   }
   job(id: string) { return this.http.get<JobStatus>(`/api/v1/jobs/${encodeURIComponent(id)}`); }
 }

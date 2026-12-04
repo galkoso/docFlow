@@ -831,6 +831,14 @@ mod tests {
         Json(json!({"base_commit":{"sha":OLD}, "merge_base_commit":{"sha":if diverged {COMMON}else{OLD}}, "status":if diverged {"diverged"}else{"ahead"}})).into_response()
     }
 
+    async fn merge_conflict() -> Response {
+        (
+            StatusCode::CONFLICT,
+            Json(json!({"message": "Merge conflict"})),
+        )
+            .into_response()
+    }
+
     async fn fixture() -> Fixture {
         let state = Arc::new(ProviderState {
             head: Mutex::new(OLD.into()),
@@ -853,6 +861,7 @@ mod tests {
                 &format!("/repos/synthetic/book/compare/{OLD}...{NEW}"),
                 get(comparison),
             )
+            .route("/repos/synthetic/book/merges", post(merge_conflict))
             .with_state(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -871,6 +880,23 @@ mod tests {
             state,
             server,
         }
+    }
+
+    #[tokio::test]
+    async fn branch_merge_conflicts_are_distinct_from_provider_rejections() {
+        let fixture = fixture().await;
+        let branch = BranchName::parse("change/1-feature").unwrap();
+        let expected_head = CommitSha::parse(OLD).unwrap();
+        let target = CommitSha::parse(NEW).unwrap();
+
+        assert!(matches!(
+            fixture
+                .adapter
+                .merge_into_branch(&branch, &expected_head, &target)
+                .await,
+            Err(GitError::MergeConflict)
+        ));
+        assert!(fixture.state.mutations.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

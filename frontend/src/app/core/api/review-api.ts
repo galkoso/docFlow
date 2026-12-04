@@ -112,8 +112,8 @@ export class ReviewApi {
   readiness(actor: string, proposal: string, snapshot: string) {
     return this.http.get<StoredReviewReadiness>(`${this.snapshots(proposal)}/${encodeURIComponent(snapshot)}/readiness`, { headers: this.actor(actor) });
   }
-  merge(actor: string, proposal: string, snapshot: string, key: string, body: Readonly<MergeBody>) {
-    return this.http.post<MergeAccepted>(`${this.snapshots(proposal)}/${encodeURIComponent(snapshot)}/merge`, body,
+  merge(actor: string, proposal: string, snapshot: string, key: string, body: Readonly<Omit<MergeBody, 'snapshot_id'>>) {
+    return this.http.post<MergeAccepted>(`${this.proposal(proposal)}/merge`, { ...body, snapshot_id: snapshot },
       { headers: { ...this.actor(actor), 'Idempotency-Key': key } });
   }
   private actor(actor: string) { return { 'X-Expected-Actor': actor }; }

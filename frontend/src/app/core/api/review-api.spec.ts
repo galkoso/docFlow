@@ -11,11 +11,11 @@ describe('Review API request scope', () => {
     const api = TestBed.inject(ReviewApi), http = TestBed.inject(HttpTestingController);
     const intent = Object.freeze({ expected_fingerprint: 'a'.repeat(64) });
     api.merge(actor, 'proposal/other', 'snapshot/other', 'merge-key', intent).subscribe();
-    const request = http.expectOne('/api/v1/proposals/proposal%2Fother/review/snapshots/snapshot%2Fother/merge');
+    const request = http.expectOne('/api/v1/proposals/proposal%2Fother/merge');
     expect(request.request.method).toBe('POST');
     expect(request.request.headers.get('X-Expected-Actor')).toBe(actor);
     expect(request.request.headers.get('Idempotency-Key')).toBe('merge-key');
-    expect(request.request.body).toBe(intent);
+    expect(request.request.body).toEqual({ ...intent, snapshot_id: 'snapshot/other' });
     request.flush({}); http.verify();
   });
 

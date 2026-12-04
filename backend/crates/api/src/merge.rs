@@ -14,23 +14,23 @@ use uuid::Uuid;
 
 pub fn routes() -> Router<AppState> {
     Router::new().route(
-        "/api/v1/proposals/{proposal}/review/snapshots/{snapshot}/merge",
+        "/api/v1/proposals/{proposal}/merge",
         post(reserve).layer(DefaultBodyLimit::max(8192)),
     )
 }
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MergeBody {
+    snapshot_id: Uuid,
     expected_fingerprint: String,
 }
 #[utoipa::path(
     post,
-    path = "/api/v1/proposals/{proposal}/review/snapshots/{snapshot}/merge",
+    path = "/api/v1/proposals/{proposal}/merge",
     operation_id = "mergeApprovedProposal",
     security(("sessionCookie" = [])),
     params(
         ("proposal" = Uuid, Path),
-        ("snapshot" = Uuid, Path),
         ("X-Expected-Actor" = Uuid, Header, description = "Actor captured with this merge intent"),
         ("Origin" = String, Header),
         ("X-XSRF-TOKEN" = String, Header),
@@ -51,7 +51,7 @@ pub(crate) struct MergeBody {
 pub(crate) async fn reserve(
     State(state): State<AppState>,
     headers: HeaderMap,
-    path: Result<Path<(Uuid, Uuid)>, axum::extract::rejection::PathRejection>,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
     body: Result<Json<MergeBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let actor = match auth::authenticate(&state, &headers).await {
@@ -64,7 +64,7 @@ pub(crate) async fn reserve(
     if let Err(e) = auth::verify_write(&state, &headers, &actor) {
         return e.into_response();
     }
-    let Ok(Path((proposal, snapshot))) = path else {
+    let Ok(Path(proposal)) = path else {
         return proposals::invalid_query();
     };
     let Ok(Json(body)) = body else {
@@ -76,6 +76,7 @@ pub(crate) async fn reserve(
             None,
         );
     };
+    let snapshot = body.snapshot_id;
     let id = match headers
         .get_all("Idempotency-Key")
         .iter()

@@ -33,6 +33,8 @@ export type OfficialHistory = components['schemas']['OfficialReviewHistory'];
 export type OfficialRequest = components['schemas']['OfficialReviewRequest'];
 export type OfficialRecorded = components['schemas']['OfficialReviewRecorded'];
 export type StoredReviewReadiness = components['schemas']['ReviewReadiness'];
+export type MergeBody = components['schemas']['MergeBody'];
+export type MergeAccepted = components['schemas']['MergeAccepted'];
 
 @Injectable({ providedIn: 'root' })
 export class ReviewApi {
@@ -109,6 +111,10 @@ export class ReviewApi {
   }
   readiness(actor: string, proposal: string, snapshot: string) {
     return this.http.get<StoredReviewReadiness>(`${this.snapshots(proposal)}/${encodeURIComponent(snapshot)}/readiness`, { headers: this.actor(actor) });
+  }
+  merge(actor: string, proposal: string, snapshot: string, key: string, body: Readonly<MergeBody>) {
+    return this.http.post<MergeAccepted>(`${this.snapshots(proposal)}/${encodeURIComponent(snapshot)}/merge`, body,
+      { headers: { ...this.actor(actor), 'Idempotency-Key': key } });
   }
   private actor(actor: string) { return { 'X-Expected-Actor': actor }; }
   private proposal(id: string) { return `/api/v1/proposals/${encodeURIComponent(id)}`; }

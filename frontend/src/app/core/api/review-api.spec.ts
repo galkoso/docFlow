@@ -6,6 +6,19 @@ import { ReviewApi } from './review-api';
 import { submissionContext } from '../../features/review/submission-evidence';
 
 describe('Review API request scope', () => {
+  it('submits a merge only for the captured snapshot with the caller and stable idempotency key', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const api = TestBed.inject(ReviewApi), http = TestBed.inject(HttpTestingController);
+    const intent = Object.freeze({ expected_fingerprint: 'a'.repeat(64) });
+    api.merge(actor, 'proposal/other', 'snapshot/other', 'merge-key', intent).subscribe();
+    const request = http.expectOne('/api/v1/proposals/proposal%2Fother/review/snapshots/snapshot%2Fother/merge');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Expected-Actor')).toBe(actor);
+    expect(request.request.headers.get('Idempotency-Key')).toBe('merge-key');
+    expect(request.request.body).toBe(intent);
+    request.flush({}); http.verify();
+  });
+
   it('reads stored readiness for the captured actor without supplying gate evidence or performing a write', () => {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     const api = TestBed.inject(ReviewApi), http = TestBed.inject(HttpTestingController);

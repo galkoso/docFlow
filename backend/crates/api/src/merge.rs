@@ -18,16 +18,41 @@ pub fn routes() -> Router<AppState> {
         post(reserve).layer(DefaultBodyLimit::max(8192)),
     )
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-struct Body {
+pub(crate) struct MergeBody {
     expected_fingerprint: String,
 }
-async fn reserve(
+#[utoipa::path(
+    post,
+    path = "/api/v1/proposals/{proposal}/review/snapshots/{snapshot}/merge",
+    operation_id = "mergeApprovedProposal",
+    security(("sessionCookie" = [])),
+    params(
+        ("proposal" = Uuid, Path),
+        ("snapshot" = Uuid, Path),
+        ("X-Expected-Actor" = Uuid, Header, description = "Actor captured with this merge intent"),
+        ("Origin" = String, Header),
+        ("X-XSRF-TOKEN" = String, Header),
+        ("Idempotency-Key" = String, Header, description = "Stable key for replaying this merge request")
+    ),
+    request_body = MergeBody,
+    responses(
+        (status = 202, body = MergeAccepted, description = "Durable merge operation accepted or replayed; provider merge is asynchronous", headers(("Location" = String, description = "Actor-bound job status URL"))),
+        (status = 400, body = ErrorBody),
+        (status = 401, body = ErrorBody),
+        (status = 403, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody),
+        (status = 429, body = ErrorBody),
+        (status = 503, body = ErrorBody)
+    )
+)]
+pub(crate) async fn reserve(
     State(state): State<AppState>,
     headers: HeaderMap,
     path: Result<Path<(Uuid, Uuid)>, axum::extract::rejection::PathRejection>,
-    body: Result<Json<Body>, axum::extract::rejection::JsonRejection>,
+    body: Result<Json<MergeBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let actor = match auth::authenticate(&state, &headers).await {
         Ok(a) => a,

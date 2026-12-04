@@ -6,6 +6,7 @@ use crate::pull_requests::{
 };
 
 mod lifecycle;
+mod merge;
 struct PrIdentity {
     id: u64,
     node_id: String,

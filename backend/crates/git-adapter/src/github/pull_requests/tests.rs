@@ -1,10 +1,11 @@
 use super::*;
+use crate::pull_requests::PullRequestMergeProvider;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::HeaderMap,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use std::sync::{
     Arc, Mutex,
@@ -18,6 +19,7 @@ struct TestState {
     listing: Mutex<Vec<Value>>,
     writes: Mutex<Vec<Value>>,
     queries: Mutex<Vec<std::collections::HashMap<String, String>>>,
+    merge_writes: Mutex<Vec<Value>>,
 }
 struct Fixture {
     adapter: GitHub,
@@ -73,6 +75,14 @@ fn failure(mode: u8) -> Option<Response> {
         6 => Some((StatusCode::OK, "broken-json").into_response()),
         13 => Some((StatusCode::ACCEPTED, Json(json!([]))).into_response()),
         14 => Some((StatusCode::ACCEPTED, Json(row(7))).into_response()),
+        15 => Some(
+            (
+                StatusCode::CONFLICT,
+                Json(json!({"message":"head changed"})),
+            )
+                .into_response(),
+        ),
+        16 => Some((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({}))).into_response()),
         _ => None,
     }
 }
@@ -83,7 +93,9 @@ async fn read(
 ) -> Response {
     headers(&request_headers);
     assert!(number > 0);
-    if let Some(error) = failure(state.mode.load(Ordering::SeqCst)) {
+    if !matches!(state.mode.load(Ordering::SeqCst), 15 | 16)
+        && let Some(error) = failure(state.mode.load(Ordering::SeqCst))
+    {
         return error;
     }
     Json(state.row.lock().unwrap().clone()).into_response()
@@ -126,6 +138,23 @@ async fn update(
     assert!(body.get("title").is_some() && body.get("body").is_some());
     mutate(state, body, false)
 }
+async fn merge(
+    State(state): State<Arc<TestState>>,
+    Path(number): Path<u64>,
+    request_headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    headers(&request_headers);
+    assert_eq!(number, 7);
+    assert_eq!(body["sha"], HEAD);
+    assert_eq!(body["merge_method"], "squash");
+    assert_eq!(body.as_object().unwrap().len(), 2);
+    state.merge_writes.lock().unwrap().push(body);
+    if let Some(error) = failure(state.mode.load(Ordering::SeqCst)) {
+        return error;
+    }
+    Json(json!({"sha":BASE,"merged":true,"message":"merged"})).into_response()
+}
 fn mutate(state: Arc<TestState>, body: Value, create: bool) -> Response {
     state.writes.lock().unwrap().push(body.clone());
     let mode = state.mode.load(Ordering::SeqCst);
@@ -162,6 +191,7 @@ async fn fixture() -> Fixture {
         listing: Mutex::new(vec![row(7)]),
         writes: Mutex::new(vec![]),
         queries: Mutex::new(vec![]),
+        merge_writes: Mutex::new(vec![]),
     });
     let app = Router::new()
         .route("/repos/synthetic/specs/pulls", post(create).get(list))
@@ -169,6 +199,7 @@ async fn fixture() -> Fixture {
             "/repos/synthetic/specs/pulls/{number}",
             get(read).patch(update),
         )
+        .route("/repos/synthetic/specs/pulls/{number}/merge", put(merge))
         .with_state(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -189,6 +220,88 @@ async fn fixture() -> Fixture {
         state,
         server,
     }
+}
+
+#[tokio::test]
+async fn squash_merge_is_scoped_to_an_open_non_draft_exact_head_and_checks_the_receipt() {
+    let f = fixture().await;
+    f.state.row.lock().unwrap()["draft"] = json!(false);
+    let expected = CommitSha::parse(HEAD).unwrap();
+    let receipt = f
+        .adapter
+        .squash_merge(&scope(), PullRequestNumber::new(7).unwrap(), &expected)
+        .await
+        .unwrap();
+    assert_eq!(receipt.number.get(), 7);
+    assert_eq!(receipt.expected_head.as_str(), HEAD);
+    assert_eq!(receipt.merge_commit.as_str(), BASE);
+    assert_eq!(f.state.merge_writes.lock().unwrap().len(), 1);
+
+    let f = fixture().await;
+    f.state.row.lock().unwrap()["draft"] = json!(false);
+    assert_eq!(
+        f.adapter
+            .squash_merge(
+                &scope(),
+                PullRequestNumber::new(7).unwrap(),
+                &CommitSha::parse("3".repeat(40)).unwrap()
+            )
+            .await
+            .err()
+            .unwrap(),
+        PullRequestError::HeadMismatch
+    );
+    assert!(f.state.merge_writes.lock().unwrap().is_empty());
+
+    let f = fixture().await;
+    assert_eq!(
+        f.adapter
+            .squash_merge(&scope(), PullRequestNumber::new(7).unwrap(), &expected)
+            .await
+            .err()
+            .unwrap(),
+        PullRequestError::Draft
+    );
+    assert!(f.state.merge_writes.lock().unwrap().is_empty());
+
+    let f = fixture().await;
+    f.state.row.lock().unwrap()["draft"] = json!(false);
+    f.state.mode.store(15, Ordering::SeqCst);
+    assert_eq!(
+        f.adapter
+            .squash_merge(&scope(), PullRequestNumber::new(7).unwrap(), &expected)
+            .await
+            .err()
+            .unwrap(),
+        PullRequestError::HeadMismatch
+    );
+    assert_eq!(f.state.merge_writes.lock().unwrap().len(), 1);
+
+    let f = fixture().await;
+    f.state.row.lock().unwrap()["draft"] = json!(false);
+    f.state.row.lock().unwrap()["state"] = json!("closed");
+    assert_eq!(
+        f.adapter
+            .squash_merge(&scope(), PullRequestNumber::new(7).unwrap(), &expected)
+            .await
+            .err()
+            .unwrap(),
+        PullRequestError::NotOpen
+    );
+    assert!(f.state.merge_writes.lock().unwrap().is_empty());
+
+    let f = fixture().await;
+    f.state.row.lock().unwrap()["draft"] = json!(false);
+    f.state.mode.store(16, Ordering::SeqCst);
+    assert_eq!(
+        f.adapter
+            .squash_merge(&scope(), PullRequestNumber::new(7).unwrap(), &expected)
+            .await
+            .err()
+            .unwrap(),
+        PullRequestError::Provider(GitError::ResultUnknown)
+    );
+    assert_eq!(f.state.merge_writes.lock().unwrap().len(), 1);
 }
 #[tokio::test]
 async fn reads_pin_repository_branch_main_and_full_provider_state_without_returning_unsafe_links() {

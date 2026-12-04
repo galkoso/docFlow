@@ -72,6 +72,14 @@ pub enum PullRequestState {
     Closed,
     Merged,
 }
+/// Provider receipt for an exact-head squash merge. It is evidence of the
+/// provider operation only; callers still need durable authorization and
+/// independent reachability reconciliation.
+pub struct SquashMergeReceipt {
+    pub number: PullRequestNumber,
+    pub expected_head: CommitSha,
+    pub merge_commit: CommitSha,
+}
 /// Provider observation. Deliberately no Debug/Serialize/Deserialize: bodies may
 /// contain private proposal context and do not become browser-owned authority.
 pub struct PullRequest {
@@ -144,6 +152,8 @@ pub enum PullRequestError {
     InvalidInput,
     NotFound,
     NotOpen,
+    Draft,
+    HeadMismatch,
     InvalidResponse,
     Provider(GitError),
 }
@@ -173,6 +183,19 @@ pub trait PullRequestProvider: Send + Sync {
         number: PullRequestNumber,
         content: &PullRequestContent,
     ) -> Result<PullRequest, PullRequestError>;
+}
+
+/// A separate mutation capability. Constructing a read-only PR adapter does
+/// not imply that a caller may merge; application code must journal and
+/// authorize the operation before invoking this method.
+#[async_trait]
+pub trait PullRequestMergeProvider: Send + Sync {
+    async fn squash_merge(
+        &self,
+        scope: &PullRequestScope,
+        number: PullRequestNumber,
+        expected_head: &CommitSha,
+    ) -> Result<SquashMergeReceipt, PullRequestError>;
 }
 
 #[cfg(test)]

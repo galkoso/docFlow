@@ -3334,3 +3334,14 @@ Checkboxes represent verified work only.
   affected 393-test infrastructure integration suite serially passed all tests.
   Current main/check-result verification, site approval/readiness and merge
   authorization remain open, together with the full specification.
+
+- GitHub squash-merge adapter foundation: added a separate provider mutation
+  capability that reads the exact bound PR before writing, rejects closed,
+  draft, wrong-head and wrong-repository requests, and sends the expected head
+  SHA with an explicit `squash` method so GitHub can reject a race. It validates
+  the returned merge SHA and success flag; uncertain transport/server outcomes
+  remain unknown and are never retried. The 14 PR adapter tests pass and
+  adapter-wide Clippy with warnings denied passes. This capability is not wired
+  into a user workflow: durable operation admission, current main/check/native
+  verification, authority checks and merge reconciliation still need to precede
+  any product invocation.

@@ -13,12 +13,21 @@ publication events automatically. Stored status and explicit operator recovery
 are implemented below. [Required checks](review-checks.md) have their own journal
 and workers. Native provider enforcement and final merge remain unfinished.
 
+The adapter now also has a distinct `PullRequestMergeProvider` capability. It
+preflights the exact bound PR, rejects drafts, closed PRs and stale heads, then
+requests GitHub squash merge with the expected head SHA. A provider receipt is
+not durable authorization or proof that the returned merge commit reached
+`main`; the application still needs serialized admission, a mutation journal,
+fresh readiness/native-check verification, uncertainty reconciliation and
+independent reachability publication before this capability can be used by the
+product workflow.
+
 The [GitHub PR REST API](https://docs.github.com/en/rest/pulls/pulls?apiVersion=2026-03-10)
-provides the list/get/create/update operations used here. Draft creation uses
-explicit head/base/title/body fields; metadata updates send only title/body.
-The adapter does not expose retargeting, reopening, readiness or merge through
-metadata updates. PR installation-token permissions were already part of the
-existing GitHub App connection configuration.
+provides the list/get/create/update and squash-merge operations used here. Draft
+creation uses explicit head/base/title/body fields; metadata updates send only
+title/body. The adapter does not expose retargeting, reopening or readiness
+through metadata updates. PR installation-token permissions were already part
+of the existing GitHub App connection configuration.
 
 ## Authority and identity
 

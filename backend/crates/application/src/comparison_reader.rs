@@ -699,6 +699,8 @@ mod tests {
         }
         async fn merge_into_branch(
             &self,
+            _: Uuid,
+            _: Uuid,
             _: &BranchName,
             _: &CommitSha,
             _: &CommitSha,

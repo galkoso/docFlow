@@ -53,6 +53,46 @@ impl CommitReceipt {
             .and_then(|id| Uuid::parse_str(id).ok());
         operation_id == Some(operation) && actor_id == Some(actor) && lines.next().is_none()
     }
+
+    /// A base update is a two-parent merge commit. Its ordered parents bind the
+    /// exact proposal head and target that the worker authorized before writing.
+    pub fn matches_base_update(
+        &self,
+        operation: Uuid,
+        actor: Uuid,
+        expected_head: &CommitSha,
+        target: &CommitSha,
+    ) -> bool {
+        if operation.is_nil()
+            || actor.is_nil()
+            || self.parents.len() != 2
+            || self.parents[0] != *expected_head
+            || self.parents[1] != *target
+            || self.sha == *expected_head
+            || self.sha == *target
+            || self.message.len() > MAX_COMMIT_MESSAGE_BYTES
+            || self.message.contains('\0')
+        {
+            return false;
+        }
+        let normalized = self.message.replace("\r\n", "\n");
+        let Some((body, trailers)) = normalized.trim_end_matches('\n').rsplit_once("\n\n") else {
+            return false;
+        };
+        if body.trim().is_empty() || has_reserved_trailer(body) {
+            return false;
+        }
+        let mut lines = trailers.lines();
+        let operation_id = lines
+            .next()
+            .and_then(|line| line.strip_prefix("SpecSpace-Operation: "))
+            .and_then(|id| Uuid::parse_str(id).ok());
+        let actor_id = lines
+            .next()
+            .and_then(|line| line.strip_prefix("SpecSpace-Actor: "))
+            .and_then(|id| Uuid::parse_str(id).ok());
+        operation_id == Some(operation) && actor_id == Some(actor) && lines.next().is_none()
+    }
 }
 
 #[cfg(test)]
@@ -101,5 +141,29 @@ mod tests {
         receipt.parents.push(parent.clone());
         receipt.sha = parent.clone();
         assert!(!receipt.matches_operation(operation, actor, &parent));
+    }
+
+    #[test]
+    fn base_update_identity_requires_exact_two_parents_and_reserved_trailers() {
+        let head = CommitSha::parse("1".repeat(40)).unwrap();
+        let target = CommitSha::parse("2".repeat(40)).unwrap();
+        let operation = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let message = format!(
+            "Update proposal branch with main\n\nSpecSpace-Operation: {operation}\nSpecSpace-Actor: {actor}"
+        );
+        let mut receipt = CommitReceipt {
+            sha: CommitSha::parse("3".repeat(40)).unwrap(),
+            tree: CommitSha::parse("4".repeat(40)).unwrap(),
+            parents: vec![head.clone(), target.clone()],
+            committed_at: "2026-11-16T00:00:00Z".parse().unwrap(),
+            message,
+        };
+        assert!(receipt.matches_base_update(operation, actor, &head, &target));
+        assert!(!receipt.matches_base_update(operation, Uuid::new_v4(), &head, &target));
+        assert!(!receipt.matches_base_update(Uuid::new_v4(), actor, &head, &target));
+        assert!(!receipt.matches_base_update(operation, actor, &target, &head));
+        receipt.parents.pop();
+        assert!(!receipt.matches_base_update(operation, actor, &head, &target));
     }
 }

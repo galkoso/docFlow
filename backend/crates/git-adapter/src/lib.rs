@@ -153,6 +153,8 @@ pub trait GitProvider: Send + Sync {
     /// successful write before returning a new head.
     async fn merge_into_branch(
         &self,
+        operation_id: Uuid,
+        actor_id: Uuid,
         branch: &BranchName,
         expected_head: &CommitSha,
         target: &CommitSha,

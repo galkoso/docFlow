@@ -11,6 +11,7 @@ use reqwest::{
 use serde_json::{Value, json};
 use specspace_domain::{BranchName, RepositoryPath};
 use std::{collections::HashSet, time::Duration};
+use uuid::Uuid;
 
 mod checks;
 mod enforcement;
@@ -407,15 +408,23 @@ impl GitProvider for GitHub {
 
     async fn merge_into_branch(
         &self,
+        operation_id: Uuid,
+        actor_id: Uuid,
         branch: &BranchName,
         expected_head: &CommitSha,
         target: &CommitSha,
     ) -> Result<MergeIntoBranchResult, GitError> {
+        if operation_id.is_nil() || actor_id.is_nil() {
+            return Err(GitError::InvalidInput);
+        }
         if self.branch_head(branch).await? != *expected_head {
             return Err(GitError::HeadMismatch);
         }
+        let commit_message = format!(
+            "Update proposal branch with main\n\nSpecSpace-Operation: {operation_id}\nSpecSpace-Actor: {actor_id}"
+        );
         let response = self.client.post(format!("{}/repos/{}/merges", self.rest_base, self.repository))
-            .json(&json!({"base": branch.as_str(), "head": target.as_str(), "commit_message": "Update proposal branch with main"}))
+            .json(&json!({"base": branch.as_str(), "head": target.as_str(), "commit_message": commit_message}))
             .send().await.map_err(|_| GitError::ResultUnknown)?;
         if response.status() == StatusCode::CONFLICT {
             return Err(GitError::MergeConflict);
@@ -428,6 +437,13 @@ impl GitProvider for GitHub {
             .await
             .map_err(GitError::uncertain_readback)?;
         if actual != merged {
+            return Err(GitError::ResultUnknown);
+        }
+        let receipt = self
+            .commit_receipt(&merged)
+            .await
+            .map_err(GitError::uncertain_readback)?;
+        if !receipt.matches_base_update(operation_id, actor_id, expected_head, target) {
             return Err(GitError::ResultUnknown);
         }
         Ok(MergeIntoBranchResult {
@@ -831,12 +847,24 @@ mod tests {
         Json(json!({"base_commit":{"sha":OLD}, "merge_base_commit":{"sha":if diverged {COMMON}else{OLD}}, "status":if diverged {"diverged"}else{"ahead"}})).into_response()
     }
 
-    async fn merge_conflict() -> Response {
-        (
-            StatusCode::CONFLICT,
-            Json(json!({"message": "Merge conflict"})),
-        )
-            .into_response()
+    async fn merge_branch(
+        State(state): State<Arc<ProviderState>>,
+        Json(body): Json<Value>,
+    ) -> Response {
+        if state.mode.load(Ordering::SeqCst) != 41 {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({"message": "Merge conflict"})),
+            )
+                .into_response();
+        }
+        assert_eq!(body["base"], "change/1-feature");
+        assert_eq!(body["head"], COMMON);
+        let message = body["commit_message"].as_str().unwrap();
+        assert!(message.contains("SpecSpace-Operation: "));
+        assert!(message.contains("SpecSpace-Actor: "));
+        *state.head.lock().unwrap() = NEW.into();
+        Json(json!({"sha": NEW})).into_response()
     }
 
     async fn fixture() -> Fixture {
@@ -858,10 +886,14 @@ mod tests {
                 get(metadata),
             )
             .route(
+                &format!("/repos/synthetic/book/git/commits/{NEW}"),
+                get(metadata),
+            )
+            .route(
                 &format!("/repos/synthetic/book/compare/{OLD}...{NEW}"),
                 get(comparison),
             )
-            .route("/repos/synthetic/book/merges", post(merge_conflict))
+            .route("/repos/synthetic/book/merges", post(merge_branch))
             .with_state(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -892,11 +924,43 @@ mod tests {
         assert!(matches!(
             fixture
                 .adapter
-                .merge_into_branch(&branch, &expected_head, &target)
+                .merge_into_branch(
+                    Uuid::new_v4(),
+                    Uuid::new_v4(),
+                    &branch,
+                    &expected_head,
+                    &target
+                )
                 .await,
             Err(GitError::MergeConflict)
         ));
         assert!(fixture.state.mutations.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn branch_merge_write_is_verified_by_exact_operation_and_parent_receipt() {
+        let fixture = fixture().await;
+        let branch = BranchName::parse("change/1-feature").unwrap();
+        let expected_head = CommitSha::parse(OLD).unwrap();
+        let target = CommitSha::parse(COMMON).unwrap();
+        let operation_id = Uuid::new_v4();
+        let actor_id = Uuid::new_v4();
+        *fixture.state.commit_object.lock().unwrap() = Some(json!({
+            "sha": NEW,
+            "tree": {"sha": COMMON},
+            "parents": [{"sha": OLD}, {"sha": COMMON}],
+            "committer": {"date": "2026-11-16T08:00:00+02:00"},
+            "message": format!("Update proposal branch with main\n\nSpecSpace-Operation: {operation_id}\nSpecSpace-Actor: {actor_id}")
+        }));
+        fixture.state.mode.store(41, Ordering::SeqCst);
+
+        let result = fixture
+            .adapter
+            .merge_into_branch(operation_id, actor_id, &branch, &expected_head, &target)
+            .await
+            .unwrap();
+        assert_eq!(result.head.as_str(), NEW);
+        assert!(result.conflicts.is_empty());
     }
 
     #[tokio::test]

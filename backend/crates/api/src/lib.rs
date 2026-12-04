@@ -37,7 +37,9 @@ use specspace_application::pr_lifecycle::PrLifecycleProviderFactory;
 use specspace_application::pr_sync::{PrMergeProviderFactory, PrProviderFactory};
 use specspace_application::proposal_reader::ProposalReader;
 use specspace_application::reader::{BookProviderFactory, BookReader};
-use specspace_application::review_check_publication::CheckProviderFactory;
+use specspace_application::review_check_publication::{
+    CheckProviderFactory, RequiredCheckProviderFactory,
+};
 use specspace_application::review_preparation::ReviewPreparer;
 use specspace_application::{
     comparison_file::ComparisonFileReader,
@@ -104,6 +106,7 @@ pub struct AppState {
     pr_merge_source: Arc<dyn PrMergeProviderFactory>,
     pr_lifecycle_source: Arc<dyn PrLifecycleProviderFactory>,
     check_source: Arc<dyn CheckProviderFactory>,
+    required_check_source: Arc<dyn RequiredCheckProviderFactory>,
     enforcement_source: Arc<dyn EnforcementProviderFactory>,
     pub enforcement_slots: Arc<tokio::sync::Semaphore>,
     bound_source: Arc<dyn BoundProviderFactory>,
@@ -177,6 +180,7 @@ impl AppState {
             pr_sync: Arc::new(PgPrSync::new(database.clone())),
             review_checks: Arc::new(PgReviewChecks::new(database.clone(), source.clone())),
             check_source: source.clone(),
+            required_check_source: source.clone(),
             enforcement_source: source.clone(),
             enforcement_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             official_reviews: Arc::new(
@@ -219,6 +223,7 @@ impl AppState {
         self.configure_pr_merge_source(source.clone());
         self.configure_pr_lifecycle_source(source.clone());
         self.configure_check_source(source.clone());
+        self.configure_required_check_source(source.clone());
         self.configure_enforcement_source(source.clone());
         self.configure_comparison_source(source.clone());
         self.configure_book_source(source);
@@ -304,6 +309,15 @@ impl AppState {
     }
     pub fn configure_check_source(&mut self, source: Arc<dyn CheckProviderFactory>) {
         self.check_source = source;
+    }
+    pub fn configure_required_check_source(
+        &mut self,
+        source: Arc<dyn RequiredCheckProviderFactory>,
+    ) {
+        self.required_check_source = source;
+    }
+    pub fn required_check_provider_factory(&self) -> Arc<dyn RequiredCheckProviderFactory> {
+        self.required_check_source.clone()
     }
 
     pub fn configure_enforcement_source(&mut self, source: Arc<dyn EnforcementProviderFactory>) {

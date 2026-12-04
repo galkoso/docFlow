@@ -13,7 +13,7 @@ use specspace_git_adapter::{
     CommitSha,
     checks::{
         CHECK_NAME, CheckResult, CheckRun, CheckRunId, CheckScope, CheckState, MAX_CHECK_PAGES,
-        ReviewCheckProvider,
+        RequiredCheckProvider, ReviewCheckProvider,
     },
 };
 use std::{collections::HashSet, sync::Arc};
@@ -32,6 +32,16 @@ pub trait CheckProviderFactory: Send + Sync {
         &self,
         binding: &RepositoryBinding,
     ) -> Result<Arc<dyn ReviewCheckProvider>, CheckProviderError>;
+}
+
+/// Separate read-only provider view for exact-commit required checks. It cannot
+/// create or update the site's own published review check.
+#[async_trait]
+pub trait RequiredCheckProviderFactory: Send + Sync {
+    async fn required_check_provider_bound(
+        &self,
+        binding: &RepositoryBinding,
+    ) -> Result<Arc<dyn RequiredCheckProvider>, CheckProviderError>;
 }
 #[derive(Clone, PartialEq, Eq)]
 pub struct CheckPublicationSource {

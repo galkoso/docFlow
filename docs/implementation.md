@@ -3387,3 +3387,9 @@ Checkboxes represent verified work only.
   remains unknown and cannot satisfy the conflict-free merge gate. Adapter
   tests cover true, false and malformed values; PR synchronization tests and
   workspace Clippy pass.
+
+- Required-check provider seam: the read-only exact-commit observation
+  capability now has its own frozen-binding factory, implemented by the GitHub
+  source and exposed to server workflows. It remains distinct from the site's
+  check publication capability. Workspace Clippy passes; merge admission does
+  not consume this seam yet.

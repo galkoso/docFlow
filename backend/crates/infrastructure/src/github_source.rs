@@ -6,12 +6,14 @@ use specspace_application::{
     pr_lifecycle::PrLifecycleProviderFactory,
     pr_sync::{PrMergeProviderFactory, PrProviderError, PrProviderFactory},
     reader::BookProviderFactory,
-    review_check_publication::{CheckProviderError, CheckProviderFactory},
+    review_check_publication::{
+        CheckProviderError, CheckProviderFactory, RequiredCheckProviderFactory,
+    },
 };
 use specspace_git_adapter::{
     GitProvider,
     app_auth::GitHubAppKey,
-    checks::ReviewCheckProvider,
+    checks::{RequiredCheckProvider, ReviewCheckProvider},
     enforcement::NativeEnforcementProvider,
     github::GitHub,
     pull_requests::{PullRequestLifecycleProvider, PullRequestMergeProvider, PullRequestProvider},
@@ -240,6 +242,23 @@ impl CheckProviderFactory for PgGitHubSource {
         &self,
         binding: &RepositoryBinding,
     ) -> Result<Arc<dyn ReviewCheckProvider>, CheckProviderError> {
+        let provider = self
+            .connect_bound(binding)
+            .await
+            .map_err(|error| match error {
+                PrProviderError::BindingChanged => CheckProviderError::BindingChanged,
+                PrProviderError::Source(error) => CheckProviderError::Source(error),
+            })?;
+        Ok(provider)
+    }
+}
+
+#[async_trait]
+impl RequiredCheckProviderFactory for PgGitHubSource {
+    async fn required_check_provider_bound(
+        &self,
+        binding: &RepositoryBinding,
+    ) -> Result<Arc<dyn RequiredCheckProvider>, CheckProviderError> {
         let provider = self
             .connect_bound(binding)
             .await

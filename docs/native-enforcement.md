@@ -93,12 +93,28 @@ persistent per-connection cooldown shared with other GitHub operations. A later
 Admin request during that cooldown returns `429` with `Retry-After` without
 contacting GitHub.
 
+## Exact-commit required-check evidence
+
+The GitHub adapter also reads bounded, paginated Check Runs (`filter=latest`)
+and combined commit statuses for one immutable commit SHA. Each returned row is
+checked against that SHA, duplicate provider IDs and changing pagination totals
+fail closed, and provider links, descriptions and output are discarded. The
+application assessment matches every required context to its exact App ID where
+specified; absent results remain pending, failures block, and neutral/skipped
+results remain unknown. The [Check Runs endpoint](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference)
+and [combined commit status endpoint](https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference)
+provide these provider facts.
+
+This exact-commit observation and pure assessment are not yet composed into a
+durable Maintainer merge operation. The merge journal must sample them again,
+along with current refs, authority, site readiness and native protection, before
+it calls the squash-merge capability.
+
 ## Remaining integration
 
 These are configuration observations, not durable authority or permission to
-merge. Current main existence, exact required-check results, site
-approval/readiness and serialized
-squash-merge journaling/reconciliation still require implementation. No
+merge. Site approval/readiness and serialized squash-merge
+journaling/reconciliation still require implementation. No
 native-enforcement claim is persisted. A real GitHub/OIDC pilot must prove
 protection and visibility before production.
 

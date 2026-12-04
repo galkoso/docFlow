@@ -11,6 +11,8 @@ use std::sync::{
     atomic::{AtomicU8, AtomicUsize, Ordering},
 };
 
+mod required;
+
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const OP: Uuid = Uuid::from_u128(1);
 struct TestState {

@@ -1,7 +1,8 @@
 use super::*;
 use crate::checks::{
     CHECK_NAME, CheckError, CheckListing, CheckPage, CheckResult, CheckRun, CheckRunId, CheckScope,
-    CheckState, MAX_CHECK_PAGES, ReviewCheckProvider, external_id,
+    CheckState, CommitCheckObservation, CommitCheckScope, MAX_CHECK_PAGES,
+    MAX_REQUIRED_CHECK_OBSERVATIONS, RequiredCheckProvider, ReviewCheckProvider, external_id,
 };
 use uuid::Uuid;
 
@@ -230,6 +231,224 @@ impl ReviewCheckProvider for GitHub {
         let value = Self::check_response(response, true, StatusCode::OK).await?;
         self.check_written(scope, &value, Some(id), operation, result)
     }
+}
+
+#[async_trait]
+impl RequiredCheckProvider for GitHub {
+    async fn required_check_observations(
+        &self,
+        scope: &CommitCheckScope,
+    ) -> Result<Vec<CommitCheckObservation>, CheckError> {
+        if self.repository_id != Some(scope.repository_id()) {
+            return Err(CheckError::InvalidInput);
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(35), async {
+            let mut observations = Vec::new();
+            let mut run_ids = HashSet::new();
+            let mut page = 1u16;
+            let mut stable_run_total = None;
+            let total = loop {
+                let response = self
+                    .client
+                    .get(format!(
+                        "{}/repos/{}/commits/{}/check-runs",
+                        self.rest_base,
+                        self.repository,
+                        scope.head().as_str()
+                    ))
+                    .query(&[
+                        ("filter", "latest".to_owned()),
+                        ("per_page", "100".to_owned()),
+                        ("page", page.to_string()),
+                    ])
+                    .send()
+                    .await
+                    .map_err(|_| CheckError::Provider(GitError::ProviderUnavailable))?;
+                let value = Self::check_response(response, false, StatusCode::OK).await?;
+                let current_total = value["total_count"]
+                    .as_u64()
+                    .filter(|n| *n <= MAX_REQUIRED_CHECK_OBSERVATIONS)
+                    .ok_or(CheckError::Provider(GitError::ResponseTooLarge))?;
+                if stable_run_total.is_some_and(|total| total != current_total) {
+                    return Err(CheckError::InvalidResponse);
+                }
+                stable_run_total = Some(current_total);
+                if page == 1 && current_total == 0 {
+                    if value["check_runs"]
+                        .as_array()
+                        .is_none_or(|items| !items.is_empty())
+                    {
+                        return Err(CheckError::InvalidResponse);
+                    }
+                    break current_total;
+                }
+                let expected = page_len(current_total, page)?;
+                let rows = value["check_runs"]
+                    .as_array()
+                    .filter(|rows| rows.len() == expected)
+                    .ok_or(CheckError::InvalidResponse)?;
+                if page == 1 {
+                    // Reserve only after verifying the bounded provider count.
+                    observations.reserve(rows.len());
+                }
+                for row in rows {
+                    let id = row["id"]
+                        .as_u64()
+                        .filter(|id| *id > 0 && *id <= i64::MAX as u64)
+                        .ok_or(CheckError::InvalidResponse)?;
+                    if !run_ids.insert(id) {
+                        return Err(CheckError::InvalidResponse);
+                    }
+                    let head = row["head_sha"]
+                        .as_str()
+                        .and_then(|sha| CommitSha::parse(sha).ok())
+                        .ok_or(CheckError::InvalidResponse)?;
+                    if &head != scope.head() {
+                        return Err(CheckError::IdentityMismatch);
+                    }
+                    let context = checked_context(&row["name"])?;
+                    let app_id = match row.get("app") {
+                        Some(serde_json::Value::Null) => None,
+                        Some(app) => Some(
+                            app["id"]
+                                .as_u64()
+                                .filter(|id| *id > 0 && *id <= i64::MAX as u64)
+                                .ok_or(CheckError::InvalidResponse)?,
+                        ),
+                        None => return Err(CheckError::InvalidResponse),
+                    };
+                    let state = match (row["status"].as_str(), row.get("conclusion")) {
+                        (Some("queued" | "in_progress"), Some(serde_json::Value::Null)) => {
+                            CheckState::Pending
+                        }
+                        (Some("completed"), Some(serde_json::Value::String(conclusion))) => {
+                            match conclusion.as_str() {
+                                "success" => CheckState::Success,
+                                "failure" | "timed_out" | "action_required" | "startup_failure" => {
+                                    CheckState::Failure
+                                }
+                                "neutral" | "cancelled" | "skipped" | "stale" | "abandoned" => {
+                                    CheckState::Other
+                                }
+                                _ => return Err(CheckError::InvalidResponse),
+                            }
+                        }
+                        _ => return Err(CheckError::InvalidResponse),
+                    };
+                    observations.push(CommitCheckObservation {
+                        context,
+                        app_id,
+                        state,
+                    });
+                }
+                if u64::from(page) * 100 >= current_total {
+                    break current_total;
+                }
+                page = page.checked_add(1).ok_or(CheckError::InvalidResponse)?;
+                if page > MAX_CHECK_PAGES {
+                    return Err(CheckError::Provider(GitError::ResponseTooLarge));
+                }
+            };
+            debug_assert!(total <= MAX_REQUIRED_CHECK_OBSERVATIONS);
+
+            let mut status_ids = HashSet::new();
+            let mut page = 1u16;
+            let mut stable_status_total = None;
+            loop {
+                let response = self
+                    .client
+                    .get(format!(
+                        "{}/repos/{}/commits/{}/status",
+                        self.rest_base,
+                        self.repository,
+                        scope.head().as_str()
+                    ))
+                    .query(&[("per_page", "100".to_owned()), ("page", page.to_string())])
+                    .send()
+                    .await
+                    .map_err(|_| CheckError::Provider(GitError::ProviderUnavailable))?;
+                let value = Self::check_response(response, false, StatusCode::OK).await?;
+                let sha = value["sha"]
+                    .as_str()
+                    .and_then(|sha| CommitSha::parse(sha).ok())
+                    .ok_or(CheckError::InvalidResponse)?;
+                if &sha != scope.head() {
+                    return Err(CheckError::IdentityMismatch);
+                }
+                let current_total = value["total_count"]
+                    .as_u64()
+                    .filter(|n| *n <= MAX_REQUIRED_CHECK_OBSERVATIONS)
+                    .ok_or(CheckError::Provider(GitError::ResponseTooLarge))?;
+                if stable_status_total.is_some_and(|total| total != current_total) {
+                    return Err(CheckError::InvalidResponse);
+                }
+                stable_status_total = Some(current_total);
+                let expected = page_len(current_total, page)?;
+                let rows = value["statuses"]
+                    .as_array()
+                    .filter(|rows| rows.len() == expected)
+                    .ok_or(CheckError::InvalidResponse)?;
+                for row in rows {
+                    let id = row["id"]
+                        .as_u64()
+                        .filter(|id| *id > 0 && *id <= i64::MAX as u64)
+                        .ok_or(CheckError::InvalidResponse)?;
+                    if !status_ids.insert(id) {
+                        return Err(CheckError::InvalidResponse);
+                    }
+                    let context = checked_context(&row["context"])?;
+                    let state = match row["state"].as_str() {
+                        Some("pending") => CheckState::Pending,
+                        Some("success") => CheckState::Success,
+                        Some("failure" | "error") => CheckState::Failure,
+                        _ => return Err(CheckError::InvalidResponse),
+                    };
+                    observations.push(CommitCheckObservation {
+                        context,
+                        app_id: None,
+                        state,
+                    });
+                }
+                if u64::from(page) * 100 >= current_total {
+                    break;
+                }
+                page = page.checked_add(1).ok_or(CheckError::InvalidResponse)?;
+                if page > MAX_CHECK_PAGES {
+                    return Err(CheckError::Provider(GitError::ResponseTooLarge));
+                }
+            }
+            if observations.len() > (MAX_REQUIRED_CHECK_OBSERVATIONS as usize) * 2 {
+                return Err(CheckError::Provider(GitError::ResponseTooLarge));
+            }
+            observations.sort_by(|left, right| {
+                (&left.context, left.app_id, left.state).cmp(&(
+                    &right.context,
+                    right.app_id,
+                    right.state,
+                ))
+            });
+            Ok(observations)
+        })
+        .await
+        .map_err(|_| CheckError::Provider(GitError::ProviderUnavailable))?
+    }
+}
+
+fn page_len(total: u64, page: u16) -> Result<usize, CheckError> {
+    let offset = u64::from(page.saturating_sub(1)) * 100;
+    let remaining = total.saturating_sub(offset);
+    if offset > total || page == 0 {
+        return Err(CheckError::InvalidResponse);
+    }
+    Ok(remaining.min(100) as usize)
+}
+
+fn checked_context(value: &serde_json::Value) -> Result<String, CheckError> {
+    let context = value
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 255 && !s.chars().any(char::is_control))
+        .ok_or(CheckError::InvalidResponse)?;
+    Ok(context.to_owned())
 }
 
 #[cfg(test)]

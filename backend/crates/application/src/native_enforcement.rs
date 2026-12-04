@@ -3,10 +3,12 @@
 use crate::{book::BookError, comparison_reader::RepositoryBinding};
 use async_trait::async_trait;
 use specspace_git_adapter::{
-    checks::CHECK_NAME,
-    enforcement::{BypassActor, NativeEnforcement, NativeEnforcementProvider, NativeRule},
+    checks::{CHECK_NAME, CheckState, CommitCheckObservation},
+    enforcement::{
+        BypassActor, NativeEnforcement, NativeEnforcementProvider, NativeRule, RequiredCheck,
+    },
 };
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum EnforcementProviderError {
@@ -102,6 +104,76 @@ pub fn assess(facts: &NativeEnforcement) -> NativeProtectionAssessment {
         a.deletion_blocked |= c.allow_deletions == Some(false);
     }
     a
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequiredChecksConclusion {
+    Success,
+    Pending,
+    Failure,
+    Unknown,
+}
+
+/// Requires every configured status-check context from active rulesets and
+/// classic protection to have a successful observation on this exact head.
+/// Duplicate matching evidence is accepted only when every observed attempt
+/// succeeded; no current match remains pending, and neutral/skipped is unknown.
+pub fn assess_required_checks(
+    facts: &NativeEnforcement,
+    observations: &[CommitCheckObservation],
+) -> RequiredChecksConclusion {
+    let mut required = BTreeSet::<RequiredCheck>::new();
+    for set in &facts.rulesets {
+        for rule in &set.rules {
+            if let NativeRule::StatusChecks { checks, .. } = rule {
+                required.extend(checks.iter().cloned());
+            }
+        }
+    }
+    if let Some(classic) = &facts.classic {
+        required.extend(classic.checks.iter().cloned());
+    }
+    if required.is_empty() {
+        return RequiredChecksConclusion::Unknown;
+    }
+    let mut aggregate = RequiredChecksConclusion::Success;
+    for requirement in required {
+        let matching: Vec<_> = observations
+            .iter()
+            .filter(|observed| {
+                observed.context == requirement.context && observed.app_id == requirement.app_id
+            })
+            .collect();
+        let result = if matching.is_empty() {
+            RequiredChecksConclusion::Pending
+        } else if matching
+            .iter()
+            .any(|item| item.state == CheckState::Failure)
+        {
+            RequiredChecksConclusion::Failure
+        } else if matching
+            .iter()
+            .any(|item| item.state == CheckState::Pending)
+        {
+            RequiredChecksConclusion::Pending
+        } else if matching
+            .iter()
+            .any(|item| item.state != CheckState::Success)
+        {
+            RequiredChecksConclusion::Unknown
+        } else {
+            RequiredChecksConclusion::Success
+        };
+        match result {
+            RequiredChecksConclusion::Failure => return result,
+            RequiredChecksConclusion::Unknown => aggregate = result,
+            RequiredChecksConclusion::Pending if aggregate == RequiredChecksConclusion::Success => {
+                aggregate = result;
+            }
+            _ => {}
+        }
+    }
+    aggregate
 }
 #[cfg(test)]
 mod tests;

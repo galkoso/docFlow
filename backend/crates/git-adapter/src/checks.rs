@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 pub const MAX_CHECK_PAGES: u16 = 100;
+pub const MAX_REQUIRED_CHECK_OBSERVATIONS: u64 = 2048;
 pub const CHECK_NAME: &str = specspace_domain::review_check::CHECK_NAME;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -26,6 +27,39 @@ pub struct CheckScope {
     repository_id: u64,
     app_id: u64,
     head: CommitSha,
+}
+
+/// Exact repository commit for bounded read-only required-check observations.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CommitCheckScope {
+    repository_id: u64,
+    head: CommitSha,
+}
+impl CommitCheckScope {
+    pub fn new(repository_id: u64, head: CommitSha) -> Result<Self, CheckError> {
+        if repository_id == 0 || repository_id > i64::MAX as u64 {
+            return Err(CheckError::InvalidInput);
+        }
+        Ok(Self {
+            repository_id,
+            head,
+        })
+    }
+    pub fn repository_id(&self) -> u64 {
+        self.repository_id
+    }
+    pub fn head(&self) -> &CommitSha {
+        &self.head
+    }
+}
+
+/// Provider check facts for the exact requested commit. `app_id=None` is a
+/// commit status, while an App-bound check run carries its numeric App ID.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CommitCheckObservation {
+    pub context: String,
+    pub app_id: Option<u64>,
+    pub state: CheckState,
 }
 impl CheckScope {
     pub fn new(repository_id: u64, app_id: u64, head: CommitSha) -> Result<Self, CheckError> {
@@ -80,7 +114,7 @@ impl CheckResult {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CheckState {
     Pending,
     Failure,
@@ -170,6 +204,17 @@ pub trait ReviewCheckProvider: Send + Sync {
         operation: Uuid,
         result: CheckResult,
     ) -> Result<CheckRun, CheckError>;
+}
+
+/// Read-only check facts across GitHub Check Runs and legacy commit statuses.
+/// The adapter proves bounded pagination and exact commit identity; application
+/// policy decides which contexts and App identities are required.
+#[async_trait]
+pub trait RequiredCheckProvider: Send + Sync {
+    async fn required_check_observations(
+        &self,
+        scope: &CommitCheckScope,
+    ) -> Result<Vec<CommitCheckObservation>, CheckError>;
 }
 
 #[cfg(test)]

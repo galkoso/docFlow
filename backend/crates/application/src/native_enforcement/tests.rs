@@ -1,11 +1,19 @@
 use super::*;
-use specspace_git_adapter::enforcement::{
-    ApplicableRuleset, ClassicProtection, EnforcementScope, RequiredCheck,
+use specspace_git_adapter::{
+    checks::CommitCheckObservation,
+    enforcement::{ApplicableRuleset, ClassicProtection, EnforcementScope, RequiredCheck},
 };
 fn check() -> RequiredCheck {
     RequiredCheck {
         context: CHECK_NAME.into(),
         app_id: Some(7),
+    }
+}
+fn observation(context: &str, app_id: Option<u64>, state: CheckState) -> CommitCheckObservation {
+    CommitCheckObservation {
+        context: context.into(),
+        app_id,
+        state,
     }
 }
 fn facts() -> NativeEnforcement {
@@ -48,6 +56,69 @@ fn independent_non_bypassable_gates_and_app_only_update_restriction_establish_na
     assert!(a.fully_enforced());
     assert!(a.squash_configured);
     assert!(!a.hidden_bypass_lists);
+}
+
+#[test]
+fn required_contexts_must_succeed_on_the_exact_app_identity() {
+    let mut f = facts();
+    f.classic = Some(ClassicProtection {
+        enforce_admins: true,
+        require_pr: true,
+        pr_bypass_empty: Some(true),
+        push_apps: None,
+        other_push_actors: true,
+        strict: true,
+        checks: vec![RequiredCheck {
+            context: "legacy/build".into(),
+            app_id: None,
+        }],
+        allow_force_pushes: Some(false),
+        allow_deletions: Some(false),
+    });
+    assert_eq!(
+        assess_required_checks(&f, &[]),
+        RequiredChecksConclusion::Pending
+    );
+    assert_eq!(
+        assess_required_checks(
+            &f,
+            &[
+                observation(CHECK_NAME, Some(7), CheckState::Success),
+                observation("legacy/build", None, CheckState::Success),
+            ]
+        ),
+        RequiredChecksConclusion::Success
+    );
+    assert_eq!(
+        assess_required_checks(
+            &f,
+            &[
+                observation(CHECK_NAME, Some(8), CheckState::Success),
+                observation("legacy/build", None, CheckState::Success),
+            ]
+        ),
+        RequiredChecksConclusion::Pending
+    );
+    assert_eq!(
+        assess_required_checks(
+            &f,
+            &[
+                observation(CHECK_NAME, Some(7), CheckState::Success),
+                observation("legacy/build", None, CheckState::Failure),
+            ]
+        ),
+        RequiredChecksConclusion::Failure
+    );
+    assert_eq!(
+        assess_required_checks(
+            &f,
+            &[
+                observation(CHECK_NAME, Some(7), CheckState::Other),
+                observation("legacy/build", None, CheckState::Success),
+            ]
+        ),
+        RequiredChecksConclusion::Unknown
+    );
 }
 #[test]
 fn a_single_app_bypass_ruleset_cannot_enforce_checks_on_that_same_app() {

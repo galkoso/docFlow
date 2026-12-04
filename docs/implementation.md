@@ -3352,3 +3352,12 @@ Checkboxes represent verified work only.
   journal worker can use it; no HTTP route exposes this capability yet. Binding
   tests cover malformed and changed repository settings. Workspace Clippy with
   warnings denied and formatting pass.
+
+- Exact-commit required-check evidence: the GitHub adapter now reads bounded
+  Check Runs and combined commit statuses for one exact SHA, verifies provider
+  identity and pagination stability, and discards provider URLs and descriptions.
+  A pure application assessment requires every required context and exact App
+  identity to succeed; missing results stay pending and non-success conclusions
+  cannot pass. Three adapter scenarios and nine application native-enforcement
+  tests pass. This is not yet tied to serialized merge admission or its final
+  authorization/reconciliation checks.

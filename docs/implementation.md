@@ -45,8 +45,11 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] Durable PLANNED/IMPLEMENTED/RELEASED decisions with domain-qualified
   Product/Development reviewer attestations, HTTPS evidence references, replay
   protection, audit/outbox and stale-snapshot invalidation (AC-20 partial).
-- [ ] Verify linked development PR state from its provider and complete delivery
-  lifecycle acceptance for all deployment policies (AC-20).
+- [x] Verify linked Development PRs against the repository-bound GitHub provider,
+  requiring a merged lifecycle record and merge-commit reachability from current
+  main; replay remains database-idempotent without another provider read (AC-20
+  partial; cross-repository PR links and deployment-policy acceptance remain).
+- [ ] Complete delivery lifecycle acceptance for all deployment policies (AC-20).
 - [ ] Keyboard, RTL, narrow-screen and state-isolation verification (AC-18).
 
 ## Stage 3 — external AI bundles

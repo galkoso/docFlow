@@ -1,5 +1,5 @@
 use super::*;
-use crate::pull_requests::PullRequestLifecycleProvider;
+use crate::pull_requests::{PullRequestLifecycleProvider, PullRequestRepositoryScope};
 use std::sync::atomic::Ordering;
 
 fn lifecycle_row() -> Value {
@@ -100,6 +100,36 @@ async fn lifecycle_reads_are_metadata_only_and_test_merge_candidates_never_becom
     assert_eq!(merged.state, PullRequestState::Merged);
     assert_eq!(merged.merge_commit.unwrap().as_str(), "4".repeat(40));
     assert!(merged.merged_at.is_some());
+    assert_eq!(merged.url, "https://github.com/synthetic/specs/pull/7");
+    assert!(f.state.writes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn repository_bound_lifecycle_lookup_verifies_merge_without_a_client_branch_claim() {
+    let f = fixture().await;
+    let number = PullRequestNumber::new(7).unwrap();
+    let wrong = PullRequestRepositoryScope::new(99).unwrap();
+    assert!(matches!(
+        f.adapter
+            .pull_request_lifecycle_in_repository(&wrong, number)
+            .await,
+        Err(PullRequestError::InvalidInput)
+    ));
+    let scope = PullRequestRepositoryScope::new(42).unwrap();
+    let mut row = lifecycle_row();
+    row["state"] = json!("closed");
+    row["closed_at"] = json!("2026-12-02T00:00:00Z");
+    row["merged_at"] = json!("2026-12-02T00:00:00Z");
+    row["merged"] = json!(true);
+    row["merge_commit_sha"] = json!("4".repeat(40));
+    *f.state.row.lock().unwrap() = row;
+    let merged = f
+        .adapter
+        .pull_request_lifecycle_in_repository(&scope, number)
+        .await
+        .unwrap();
+    assert_eq!(merged.state, PullRequestState::Merged);
+    assert_eq!(merged.merge_commit.unwrap().as_str(), "4".repeat(40));
     assert_eq!(merged.url, "https://github.com/synthetic/specs/pull/7");
     assert!(f.state.writes.lock().unwrap().is_empty());
 }

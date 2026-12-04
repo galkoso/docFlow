@@ -24,6 +24,25 @@ pub struct PullRequestScope {
     repository_id: u64,
     branch: BranchName,
 }
+
+/// Repository-bound PR read that does not assume the PR's head branch name.
+/// This is useful for verifying a supplied PR link while still requiring the
+/// provider connection itself to be selected by a server-bound repository ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PullRequestRepositoryScope {
+    repository_id: u64,
+}
+impl PullRequestRepositoryScope {
+    pub fn new(repository_id: u64) -> Result<Self, PullRequestError> {
+        if repository_id == 0 {
+            return Err(PullRequestError::InvalidInput);
+        }
+        Ok(Self { repository_id })
+    }
+    pub fn repository_id(&self) -> u64 {
+        self.repository_id
+    }
+}
 impl PullRequestScope {
     pub fn new(repository_id: u64, branch: BranchName) -> Result<Self, PullRequestError> {
         if repository_id == 0 {
@@ -152,6 +171,14 @@ pub trait PullRequestLifecycleProvider: Send + Sync {
         scope: &PullRequestScope,
         number: PullRequestNumber,
     ) -> Result<PullRequestLifecycle, PullRequestError>;
+
+    async fn pull_request_lifecycle_in_repository(
+        &self,
+        _scope: &PullRequestRepositoryScope,
+        _number: PullRequestNumber,
+    ) -> Result<PullRequestLifecycle, PullRequestError> {
+        Err(PullRequestError::InvalidInput)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PullRequestPage {

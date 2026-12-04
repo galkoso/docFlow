@@ -411,6 +411,9 @@ impl AppState {
     pub fn configure_pr_lifecycle_source(&mut self, source: Arc<dyn PrLifecycleProviderFactory>) {
         self.pr_lifecycle_source = source;
     }
+    pub fn pr_lifecycle_provider_factory(&self) -> Arc<dyn PrLifecycleProviderFactory> {
+        self.pr_lifecycle_source.clone()
+    }
     pub fn pr_lifecycle_observer(
         &self,
     ) -> specspace_infrastructure::pr_lifecycle::PrLifecycleObserver {

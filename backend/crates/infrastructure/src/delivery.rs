@@ -28,12 +28,26 @@ impl From<sqlx::Error> for DeliveryError {
 #[derive(FromRow)]
 struct Current {
     organization: Uuid,
+    repository: Uuid,
+    remote_id: String,
+    installation_id: String,
+    ref_configuration_version: i64,
     author: Uuid,
     role: String,
     domains: Vec<String>,
     state: String,
     status: String,
     version: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeliveryProviderContext {
+    pub repository: Uuid,
+    pub remote_id: String,
+    pub installation_id: String,
+    pub ref_configuration_version: i64,
+    pub pull_request_number: u64,
+    pub evidence_reference: String,
 }
 
 #[derive(FromRow)]
@@ -54,11 +68,67 @@ impl PgDelivery {
         Self { pool }
     }
 
+    /// Checks membership, domain and proposal version before external provider
+    /// reads. The same context is compared again when the status transaction
+    /// commits, fencing configuration edits during network I/O.
+    pub async fn implementation_context(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+        mut request: DeliveryTransitionRequest,
+    ) -> Result<DeliveryProviderContext, DeliveryError> {
+        if actor.is_nil() || proposal.is_nil() {
+            return Err(DeliveryError::Invalid("INVALID_DELIVERY_TRANSITION"));
+        }
+        request.normalize().map_err(DeliveryError::Invalid)?;
+        if request.status != DeliveryStatus::Implemented {
+            return Err(DeliveryError::Invalid("INVALID_DELIVERY_TRANSITION"));
+        }
+        let mut tx = self.transaction().await?;
+        let current = self.current(&mut tx, actor, proposal).await?;
+        authorize_implementation(actor, &current, request.expected_version)?;
+        let context = DeliveryProviderContext {
+            repository: current.repository,
+            remote_id: current.remote_id,
+            installation_id: current.installation_id,
+            ref_configuration_version: current.ref_configuration_version,
+            pull_request_number: request
+                .development_pull_request_number()
+                .ok_or(DeliveryError::Invalid("DEVELOPMENT_PULL_REQUEST_REQUIRED"))?,
+            evidence_reference: request
+                .evidence_reference()
+                .ok_or(DeliveryError::Invalid("DELIVERY_EVIDENCE_REQUIRED"))?
+                .to_owned(),
+        };
+        tx.commit().await?;
+        Ok(context)
+    }
+
+    /// Returns whether this request has already been committed for this actor.
+    /// The transition method remains responsible for comparing the fingerprint.
+    pub async fn request_exists(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+        request_id: Uuid,
+    ) -> Result<bool, DeliveryError> {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM proposal_delivery_actions WHERE proposal_id=$1 AND actor_id=$2 AND request_id=$3)",
+        )
+        .bind(proposal)
+        .bind(actor)
+        .bind(request_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(exists)
+    }
+
     pub async fn transition(
         &self,
         actor: Uuid,
         proposal: Uuid,
         mut request: DeliveryTransitionRequest,
+        verified_development_pr: Option<&DeliveryProviderContext>,
     ) -> Result<DeliveryTransitionResult, DeliveryError> {
         if actor.is_nil() || proposal.is_nil() {
             return Err(DeliveryError::Invalid("INVALID_DELIVERY_TRANSITION"));
@@ -101,20 +171,35 @@ impl PgDelivery {
         if current.version != request.expected_version || current.version == i64::MAX {
             return Err(DeliveryError::Stale);
         }
-        if current.author == actor
-            || !matches!(current.role.as_str(), "REVIEWER" | "MAINTAINER" | "ADMIN")
-        {
-            return Err(DeliveryError::Forbidden);
-        }
+        let development_attestation = if next_is_implemented(request.status) {
+            let context = verified_development_pr.ok_or(DeliveryError::Forbidden)?;
+            authorize_implementation(actor, &current, request.expected_version)?;
+            if context.repository != current.repository
+                || context.remote_id != current.remote_id
+                || context.installation_id != current.installation_id
+                || context.ref_configuration_version != current.ref_configuration_version
+                || Some(context.evidence_reference.as_str()) != request.evidence_reference()
+                || Some(context.pull_request_number) != request.development_pull_request_number()
+            {
+                return Err(DeliveryError::Stale);
+            }
+            true
+        } else {
+            if verified_development_pr.is_some() {
+                return Err(DeliveryError::Invalid("INVALID_DELIVERY_TRANSITION"));
+            }
+            if current.author == actor
+                || !matches!(current.role.as_str(), "REVIEWER" | "MAINTAINER" | "ADMIN")
+            {
+                return Err(DeliveryError::Forbidden);
+            }
+            false
+        };
         let product_approval = current.domains.iter().any(|domain| domain == "PRODUCT");
-        let development_attestation = current.domains.iter().any(|domain| domain == "DEVELOPMENT");
         let next = request.status;
         let previous = DeliveryStatus::parse(&current.status).ok_or(DeliveryError::Unavailable)?;
         let evidence = DeliveryEvidence {
-            // A qualified Development reviewer attests that the supplied link
-            // identifies a merged implementation PR. The documentation PR's
-            // own merged state is deliberately not consulted here.
-            merged_development_pr: development_attestation && request.evidence_reference.is_some(),
+            merged_development_pr: development_attestation,
             release_reference: request.evidence_reference.is_some(),
             product_approval,
             planned_explicit: request.planned_explicit,
@@ -180,9 +265,11 @@ impl PgDelivery {
         proposal: Uuid,
     ) -> Result<Current, DeliveryError> {
         sqlx::query_as::<_, Current>(
-            "SELECT p.organization_id AS organization,p.author_id AS author,m.role,m.review_domains AS domains,
+            "SELECT p.organization_id AS organization,p.repository_id AS repository,r.remote_id,r.installation_id,
+                    r.ref_configuration_version,p.author_id AS author,m.role,m.review_domains AS domains,
                     p.state,p.delivery_status AS status,p.version
-             FROM proposals p JOIN memberships m ON m.organization_id=p.organization_id AND m.user_id=$1
+             FROM proposals p JOIN repositories r ON r.id=p.repository_id AND r.organization_id=p.organization_id
+             JOIN memberships m ON m.organization_id=p.organization_id AND m.user_id=$1
              JOIN users u ON u.id=m.user_id AND u.status='ACTIVE'
              WHERE p.id=$2 FOR UPDATE OF p FOR SHARE OF m,u",
         )
@@ -203,4 +290,31 @@ impl PgDelivery {
             .await?;
         Ok(tx)
     }
+}
+
+fn next_is_implemented(status: DeliveryStatus) -> bool {
+    status == DeliveryStatus::Implemented
+}
+
+fn authorize_implementation(
+    actor: Uuid,
+    current: &Current,
+    expected_version: i64,
+) -> Result<(), DeliveryError> {
+    if !matches!(
+        current.state.as_str(),
+        "DRAFT" | "IN_REVIEW" | "CHANGES_REQUESTED" | "APPROVED" | "MERGED"
+    ) {
+        return Err(DeliveryError::StateChanged);
+    }
+    if current.version != expected_version || current.version == i64::MAX {
+        return Err(DeliveryError::Stale);
+    }
+    if current.author == actor
+        || !matches!(current.role.as_str(), "REVIEWER" | "MAINTAINER" | "ADMIN")
+        || !current.domains.iter().any(|domain| domain == "DEVELOPMENT")
+    {
+        return Err(DeliveryError::Forbidden);
+    }
+    Ok(())
 }

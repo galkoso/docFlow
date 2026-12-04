@@ -9,11 +9,17 @@ use specspace_api::{AppState, auth::CookiePolicy, router};
 use specspace_application::{
     book::BookError,
     comparison_reader::{BoundProviderFactory, ComparisonReadError, RepositoryBinding},
+    pr_lifecycle::PrLifecycleProviderFactory,
+    pr_sync::PrProviderError,
     reader::BookProviderFactory,
 };
 use specspace_domain::{BranchName, RepositoryPath};
 use specspace_git_adapter::{
     CommitMetadata, CommitRequest, CommitSha, FileEntry, GitError, GitProvider,
+    pull_requests::{
+        PullRequestError, PullRequestLifecycle, PullRequestLifecycleProvider, PullRequestNumber,
+        PullRequestRepositoryScope, PullRequestScope, PullRequestState,
+    },
 };
 use specspace_infrastructure::{
     proposal_worker::{ProposalWorker, ProvisionWork},
@@ -102,6 +108,7 @@ struct Provider {
     revoke: Mutex<Option<(PgPool, Uuid)>>,
     base_update: Mutex<Option<(Uuid, Uuid, CommitSha, CommitSha)>>,
     merge_conflict: AtomicBool,
+    delivery_merged: AtomicBool,
 }
 #[async_trait]
 impl GitProvider for Provider {
@@ -235,8 +242,14 @@ impl GitProvider for Provider {
             theirs_blob: Some(CommitSha::parse(NEW)?),
         }]))
     }
-    async fn is_ancestor(&self, _: &CommitSha, _: &CommitSha) -> Result<bool, GitError> {
-        Ok(false)
+    async fn is_ancestor(
+        &self,
+        ancestor: &CommitSha,
+        descendant: &CommitSha,
+    ) -> Result<bool, GitError> {
+        Ok(self.delivery_merged.load(Ordering::SeqCst)
+            && ancestor.as_str() == MERGED
+            && descendant.as_str() == NEW)
     }
 }
 struct Source {
@@ -265,6 +278,58 @@ impl BoundProviderFactory for Source {
         Ok(self.provider.clone())
     }
 }
+#[async_trait]
+impl PrLifecycleProviderFactory for Source {
+    async fn pr_lifecycle_provider_bound(
+        &self,
+        binding: &RepositoryBinding,
+    ) -> Result<Arc<dyn PullRequestLifecycleProvider>, PrProviderError> {
+        if binding.repository != self.repository
+            || binding.remote_id != 42
+            || binding.installation_id != 7
+        {
+            return Err(PrProviderError::BindingChanged);
+        }
+        Ok(self.provider.clone())
+    }
+}
+#[async_trait]
+impl PullRequestLifecycleProvider for Provider {
+    async fn pull_request_lifecycle(
+        &self,
+        _: &PullRequestScope,
+        number: PullRequestNumber,
+    ) -> Result<PullRequestLifecycle, PullRequestError> {
+        lifecycle(number)
+    }
+    async fn pull_request_lifecycle_in_repository(
+        &self,
+        scope: &PullRequestRepositoryScope,
+        number: PullRequestNumber,
+    ) -> Result<PullRequestLifecycle, PullRequestError> {
+        if scope.repository_id() != 42 {
+            return Err(PullRequestError::InvalidInput);
+        }
+        lifecycle(number)
+    }
+}
+fn lifecycle(number: PullRequestNumber) -> Result<PullRequestLifecycle, PullRequestError> {
+    Ok(PullRequestLifecycle {
+        id: 420,
+        node_id: "PR_SYNTHETIC_42".into(),
+        number,
+        repository_id: 42,
+        branch: BranchName::parse("change/delivery").unwrap(),
+        head: CommitSha::parse(OLD).unwrap(),
+        target: CommitSha::parse(NEW).unwrap(),
+        state: PullRequestState::Merged,
+        draft: false,
+        url: "https://github.com/example/service/pull/42".into(),
+        closed_at: Some("2026-12-04T00:00:00Z".parse().unwrap()),
+        merged_at: Some("2026-12-04T00:00:00Z".parse().unwrap()),
+        merge_commit: Some(CommitSha::parse(MERGED).unwrap()),
+    })
+}
 fn app(pool: &PgPool, user: &User) -> (Router, Arc<Provider>, ProposalWorker) {
     let provider = Arc::new(Provider {
         main: AtomicU8::new(0),
@@ -276,6 +341,7 @@ fn app(pool: &PgPool, user: &User) -> (Router, Arc<Provider>, ProposalWorker) {
         revoke: Mutex::new(None),
         base_update: Mutex::new(None),
         merge_conflict: AtomicBool::new(false),
+        delivery_merged: AtomicBool::new(false),
     });
     let mut state = AppState::new(pool.clone());
     state.cookies = CookiePolicy::new(ORIGIN, true).unwrap();
@@ -284,7 +350,8 @@ fn app(pool: &PgPool, user: &User) -> (Router, Arc<Provider>, ProposalWorker) {
         provider: provider.clone(),
     });
     state.configure_book_source(source.clone());
-    state.configure_comparison_source(source);
+    state.configure_comparison_source(source.clone());
+    state.configure_pr_lifecycle_source(source);
     let worker = state
         .proposal_worker(std::time::Duration::from_secs(30))
         .unwrap();

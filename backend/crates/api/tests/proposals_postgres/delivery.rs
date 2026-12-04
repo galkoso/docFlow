@@ -59,7 +59,7 @@ async fn transition(
 #[sqlx::test(migrations = "../../migrations")]
 async fn delivery_transitions_are_domain_gated_durable_and_idempotent(pool: PgPool) {
     let author = user(&pool, "CONTRIBUTOR").await;
-    let (app, _, worker) = app(&pool, &author);
+    let (app, provider, worker) = app(&pool, &author);
     let (status, ticket) = create(&app, &author, &input(&author), "delivery-create").await;
     assert_eq!(status, StatusCode::ACCEPTED, "{ticket}");
     worker.run_once().await.unwrap();
@@ -72,6 +72,8 @@ async fn delivery_transitions_are_domain_gated_durable_and_idempotent(pool: PgPo
             .unwrap();
     let development = reviewer(&pool, organization, "DEVELOPMENT").await;
     let product = reviewer(&pool, organization, "PRODUCT").await;
+    provider.delivery_merged.store(true, Ordering::SeqCst);
+    provider.main.store(1, Ordering::SeqCst);
 
     let planned = transition(
         &app,

@@ -90,6 +90,16 @@ impl DeliveryTransitionRequest {
         Ok(())
     }
 
+    pub fn development_pull_request_number(&self) -> Option<u64> {
+        self.evidence_reference
+            .as_deref()
+            .and_then(github_pull_number)
+    }
+
+    pub fn evidence_reference(&self) -> Option<&str> {
+        self.evidence_reference.as_deref()
+    }
+
     pub fn fingerprint(&self, organization: Uuid, proposal: Uuid, actor: Uuid) -> String {
         format!(
             "{:x}",
@@ -111,18 +121,26 @@ impl DeliveryTransitionRequest {
 }
 
 fn github_pull_reference(value: &str) -> bool {
+    github_pull_number(value).is_some()
+}
+
+fn github_pull_number(value: &str) -> Option<u64> {
     let Ok(url) = url::Url::parse(value) else {
-        return false;
+        return None;
     };
-    let path = url.path_segments().map(Iterator::collect::<Vec<_>>);
-    url.host_str() == Some("github.com")
-        && path.is_some_and(|segments| {
-            segments.len() == 4
-                && !segments[0].is_empty()
-                && !segments[1].is_empty()
-                && segments[2] == "pull"
-                && segments[3].parse::<u64>().is_ok_and(|number| number > 0)
-        })
+    if url.host_str() != Some("github.com") || url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    let segments = url.path_segments().map(Iterator::collect::<Vec<_>>)?;
+    if segments.len() != 4
+        || segments[0].is_empty()
+        || segments[1].is_empty()
+        || segments[2] != "pull"
+    {
+        return None;
+    }
+    let number = segments[3].parse::<u64>().ok()?;
+    (number > 0).then_some(number)
 }
 
 fn secure_reference(value: &str) -> bool {

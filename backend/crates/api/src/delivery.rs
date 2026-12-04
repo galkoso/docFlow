@@ -6,8 +6,14 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use specspace_application::delivery::DeliveryTransitionRequest;
-use specspace_infrastructure::delivery::{DeliveryError, PgDelivery};
+use specspace_application::{
+    comparison_reader::RepositoryBinding,
+    delivery::{DeliveryStatus, DeliveryTransitionRequest},
+};
+use specspace_git_adapter::pull_requests::{
+    PullRequestNumber, PullRequestRepositoryScope, PullRequestState,
+};
+use specspace_infrastructure::delivery::{DeliveryError, DeliveryProviderContext, PgDelivery};
 use uuid::Uuid;
 
 pub fn routes() -> Router<AppState> {
@@ -37,19 +43,107 @@ pub(crate) async fn transition(
     if let Err(error) = auth::verify_write(&state, &headers, &actor) {
         return error.into_response();
     }
+    // Durable idempotency replay is resolved by the transaction below. Avoid
+    // repeating external provider reads for an already committed request.
+    let store = PgDelivery::new(state.database.clone());
     let Ok(Path(proposal)) = path else {
         return proposals::invalid_query();
     };
     let Ok(Json(body)) = body else {
         return problem(StatusCode::BAD_REQUEST, "INVALID_DELIVERY_TRANSITION");
     };
-    match PgDelivery::new(state.database.clone())
-        .transition(actor.user_id, proposal, body)
+    let replay = match store
+        .request_exists(actor.user_id, proposal, body.request_id)
+        .await
+    {
+        Ok(exists) => exists,
+        Err(error) => return failure(error),
+    };
+    let verified_development_pr = if body.status == DeliveryStatus::Implemented && !replay {
+        let context = match store
+            .implementation_context(actor.user_id, proposal, body.clone())
+            .await
+        {
+            Ok(context) => context,
+            Err(error) => return failure(error),
+        };
+        match verify_merged_development_pr(&state, &context).await {
+            Ok(()) => Some(context),
+            Err(error) => return failure(error),
+        }
+    } else {
+        None
+    };
+    match store
+        .transition(
+            actor.user_id,
+            proposal,
+            body,
+            verified_development_pr.as_ref(),
+        )
         .await
     {
         Ok(result) => Json(result).into_response(),
         Err(error) => failure(error),
     }
+}
+
+async fn verify_merged_development_pr(
+    state: &AppState,
+    context: &DeliveryProviderContext,
+) -> Result<(), DeliveryError> {
+    let (Ok(remote_id), Ok(installation_id), Ok(number)) = (
+        context.remote_id.parse::<u64>(),
+        context.installation_id.parse::<u64>(),
+        PullRequestNumber::new(context.pull_request_number),
+    ) else {
+        return Err(DeliveryError::Unavailable);
+    };
+    let binding = RepositoryBinding {
+        repository: context.repository,
+        remote_id,
+        installation_id,
+    };
+    let provider = state
+        .pr_lifecycle_provider_factory()
+        .pr_lifecycle_provider_bound(&binding)
+        .await
+        .map_err(|_| DeliveryError::Unavailable)?;
+    let scope =
+        PullRequestRepositoryScope::new(remote_id).map_err(|_| DeliveryError::Unavailable)?;
+    let pull_request = provider
+        .pull_request_lifecycle_in_repository(&scope, number)
+        .await
+        .map_err(|_| DeliveryError::Unavailable)?;
+    let Some(merge_commit) = pull_request.merge_commit.as_ref() else {
+        return Err(DeliveryError::Stale);
+    };
+    if pull_request.state != PullRequestState::Merged
+        || pull_request.merged_at.is_none()
+        || pull_request.repository_id != remote_id
+        || !pull_request
+            .url
+            .eq_ignore_ascii_case(&context.evidence_reference)
+    {
+        return Err(DeliveryError::Stale);
+    }
+    let git = state
+        .bound_source()
+        .provider_bound(&binding)
+        .await
+        .map_err(|_| DeliveryError::Unavailable)?;
+    let main = git
+        .main_head()
+        .await
+        .map_err(|_| DeliveryError::Unavailable)?;
+    if !git
+        .is_ancestor(merge_commit, &main)
+        .await
+        .map_err(|_| DeliveryError::Unavailable)?
+    {
+        return Err(DeliveryError::Stale);
+    }
+    Ok(())
 }
 
 fn failure(error: DeliveryError) -> Response {

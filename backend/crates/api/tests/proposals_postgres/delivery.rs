@@ -124,6 +124,23 @@ async fn delivery_transitions_are_domain_gated_durable_and_idempotent(pool: PgPo
     assert_eq!(planned.1["version"], 2);
     assert_eq!(planned.1["changed"], false);
 
+    let foreign_repository_link = transition(
+        &app,
+        &development,
+        proposal,
+        Uuid::new_v4(),
+        2,
+        "IMPLEMENTED",
+        Some("https://github.com/attacker/other-repository/pull/42"),
+        false,
+    )
+    .await;
+    assert_eq!(foreign_repository_link.0, StatusCode::CONFLICT);
+    assert_eq!(
+        foreign_repository_link.1["error"]["code"],
+        "DELIVERY_STATUS_STALE"
+    );
+
     let implemented_request = Uuid::new_v4();
     let implemented = transition(
         &app,

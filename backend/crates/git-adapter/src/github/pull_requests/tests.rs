@@ -229,7 +229,12 @@ async fn squash_merge_is_scoped_to_an_open_non_draft_exact_head_and_checks_the_r
     let expected = CommitSha::parse(HEAD).unwrap();
     let receipt = f
         .adapter
-        .squash_merge(&scope(), PullRequestNumber::new(7).unwrap(), &expected)
+        .squash_merge(
+            &scope(),
+            PullRequestNumber::new(7).unwrap(),
+            &expected,
+            &SquashCommitMessage::new("Merge proposal".into(), "details".into()).unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(receipt.number.get(), 7);
@@ -244,7 +249,8 @@ async fn squash_merge_is_scoped_to_an_open_non_draft_exact_head_and_checks_the_r
             .squash_merge(
                 &scope(),
                 PullRequestNumber::new(7).unwrap(),
-                &CommitSha::parse("3".repeat(40)).unwrap()
+                &CommitSha::parse("3".repeat(40)).unwrap(),
+                &SquashCommitMessage::new("Merge proposal".into(), "details".into()).unwrap()
             )
             .await
             .err()
@@ -256,7 +262,12 @@ async fn squash_merge_is_scoped_to_an_open_non_draft_exact_head_and_checks_the_r
     let f = fixture().await;
     assert_eq!(
         f.adapter
-            .squash_merge(&scope(), PullRequestNumber::new(7).unwrap(), &expected)
+            .squash_merge(
+                &scope(),
+                PullRequestNumber::new(7).unwrap(),
+                &expected,
+                &SquashCommitMessage::new("Merge proposal".into(), "details".into()).unwrap()
+            )
             .await
             .err()
             .unwrap(),
@@ -269,7 +280,12 @@ async fn squash_merge_is_scoped_to_an_open_non_draft_exact_head_and_checks_the_r
     f.state.mode.store(15, Ordering::SeqCst);
     assert_eq!(
         f.adapter
-            .squash_merge(&scope(), PullRequestNumber::new(7).unwrap(), &expected)
+            .squash_merge(
+                &scope(),
+                PullRequestNumber::new(7).unwrap(),
+                &expected,
+                &SquashCommitMessage::new("Merge proposal".into(), "details".into()).unwrap()
+            )
             .await
             .err()
             .unwrap(),
@@ -282,7 +298,12 @@ async fn squash_merge_is_scoped_to_an_open_non_draft_exact_head_and_checks_the_r
     f.state.row.lock().unwrap()["state"] = json!("closed");
     assert_eq!(
         f.adapter
-            .squash_merge(&scope(), PullRequestNumber::new(7).unwrap(), &expected)
+            .squash_merge(
+                &scope(),
+                PullRequestNumber::new(7).unwrap(),
+                &expected,
+                &SquashCommitMessage::new("Merge proposal".into(), "details".into()).unwrap()
+            )
             .await
             .err()
             .unwrap(),
@@ -295,7 +316,12 @@ async fn squash_merge_is_scoped_to_an_open_non_draft_exact_head_and_checks_the_r
     f.state.mode.store(16, Ordering::SeqCst);
     assert_eq!(
         f.adapter
-            .squash_merge(&scope(), PullRequestNumber::new(7).unwrap(), &expected)
+            .squash_merge(
+                &scope(),
+                PullRequestNumber::new(7).unwrap(),
+                &expected,
+                &SquashCommitMessage::new("Merge proposal".into(), "details".into()).unwrap()
+            )
             .await
             .err()
             .unwrap(),

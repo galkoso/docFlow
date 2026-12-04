@@ -32,6 +32,9 @@ pub struct PgReviewReadiness {
 }
 pub(crate) struct CapturedReadiness {
     pub report: ReviewReadiness,
+    pub metadata: ReviewSnapshotMetadata,
+    pub title: String,
+    pub proposal_number: i64,
     pub context: Option<ReadContext>,
     pub merge_base: String,
     pub evidence_digest: String,
@@ -43,6 +46,8 @@ pub(crate) struct CapturedReadiness {
 
 #[derive(FromRow)]
 struct Header {
+    title: String,
+    proposal_number: i64,
     fingerprint: String,
     evidence_digest: String,
     app_id: Option<i64>,
@@ -239,7 +244,7 @@ impl PgReviewReadiness {
                 _ => ReadinessError::Unavailable,
             })?;
         let h = sqlx::query_as::<_, Header>(
-            "SELECT h.fingerprint,h.evidence_digest,r.check_app_id AS app_id,h.plan_fingerprint,h.head_sha,h.target_sha,h.recorded_base_sha,h.merge_base_sha,h.repository_id,h.branch,
+            "SELECT h.title,h.proposal_number,h.fingerprint,h.evidence_digest,r.check_app_id AS app_id,h.plan_fingerprint,h.head_sha,h.target_sha,h.recorded_base_sha,h.merge_base_sha,h.repository_id,h.branch,
                h.policy_version,h.configuration_version,h.metadata,h.file_count,h.media_count,h.media_validation_version,
                (SELECT count(*) FROM review_snapshot_files f WHERE f.organization_id=h.organization_id AND f.proposal_id=h.proposal_id AND f.snapshot_id=h.id) AS actual_files,
                (SELECT count(*) FROM review_snapshot_media m WHERE m.organization_id=h.organization_id AND m.proposal_id=h.proposal_id AND m.snapshot_id=h.id) AS actual_media,
@@ -490,6 +495,9 @@ impl PgReviewReadiness {
             serde_json::from_value(versions).map_err(|_| ReadinessError::Unavailable)?;
         Ok(CapturedReadiness {
             context,
+            metadata: m,
+            title: h.title,
+            proposal_number: h.proposal_number,
             merge_base: h.merge_base_sha,
             evidence_digest: h.evidence_digest,
             authority_digest,

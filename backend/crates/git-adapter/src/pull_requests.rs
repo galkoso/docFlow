@@ -80,6 +80,32 @@ pub struct SquashMergeReceipt {
     pub expected_head: CommitSha,
     pub merge_commit: CommitSha,
 }
+/// Bounded provider-generated squash commit metadata. Callers must construct
+/// this from the immutable approved proposal snapshot, never request fields.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SquashCommitMessage {
+    title: String,
+    body: String,
+}
+impl SquashCommitMessage {
+    pub fn new(title: String, body: String) -> Result<Self, PullRequestError> {
+        if !(3..=120).contains(&title.chars().count())
+            || title.trim().is_empty()
+            || title.chars().any(char::is_control)
+            || body.len() > 16 * 1024
+            || body.contains('\0')
+        {
+            return Err(PullRequestError::InvalidInput);
+        }
+        Ok(Self { title, body })
+    }
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+}
 /// Provider observation. Deliberately no Debug/Serialize/Deserialize: bodies may
 /// contain private proposal context and do not become browser-owned authority.
 pub struct PullRequest {
@@ -198,6 +224,7 @@ pub trait PullRequestMergeProvider: Send + Sync {
         scope: &PullRequestScope,
         number: PullRequestNumber,
         expected_head: &CommitSha,
+        message: &SquashCommitMessage,
     ) -> Result<SquashMergeReceipt, PullRequestError>;
 }
 

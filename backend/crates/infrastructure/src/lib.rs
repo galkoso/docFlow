@@ -11,6 +11,7 @@ pub mod github_source;
 pub mod github_webhooks;
 pub mod index_worker;
 pub mod login_flows;
+pub mod merges;
 pub mod native_enforcement_backoff;
 pub mod official_reviews;
 pub mod oidc;

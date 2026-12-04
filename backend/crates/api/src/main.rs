@@ -151,6 +151,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let check_worker = state
         .review_check_worker(Duration::from_secs(check_timeout))
         .map_err(|_| "REVIEW_CHECK_WORKER_TIMEOUT_SECONDS must be between 30 and 900")?;
+    let merge_timeout = std::env::var("MERGE_WORKER_TIMEOUT_SECONDS")
+        .unwrap_or_else(|_| "120".into())
+        .parse::<u64>()?;
+    let merge_worker = state
+        .merge_worker(Duration::from_secs(merge_timeout))
+        .map_err(|_| "MERGE_WORKER_TIMEOUT_SECONDS must be between 30 and 900")?;
     let mut handles: Vec<_> = workers
         .into_iter()
         .map(|worker| {
@@ -201,6 +207,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }));
     let pr_stopped = stopped.clone();
     handles.push(tokio::spawn(async move { pr_worker.run(pr_stopped).await }));
+    let merge_stopped = stopped.clone();
+    handles.push(tokio::spawn(async move {
+        merge_worker.run(merge_stopped).await
+    }));
     let draft_stopped = stopped.clone();
     let save_stopped = stopped.clone();
     handles.push(tokio::spawn(

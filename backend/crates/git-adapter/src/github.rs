@@ -16,6 +16,8 @@ mod checks;
 mod enforcement;
 mod pull_requests;
 
+pub use crate::pull_requests::SquashCommitMessage;
+
 pub struct GitHub {
     repository_id: Option<u64>,
     client: Client,

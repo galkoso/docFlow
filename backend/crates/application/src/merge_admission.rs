@@ -2,6 +2,27 @@
 //! a capability to invoke a Git provider; durable admission must fence and
 //! recheck every input before and after provider IO.
 
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MergeRequest {
+    pub request_id: Uuid,
+    pub expected_fingerprint: String,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MergeAccepted {
+    pub proposal_id: Uuid,
+    pub snapshot_id: Uuid,
+    pub operation_id: Uuid,
+    pub job_id: Uuid,
+    pub replayed: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MergeGateFacts {
     pub maintainer: bool,

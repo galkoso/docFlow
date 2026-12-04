@@ -5,6 +5,7 @@ pub mod checks;
 pub mod enforcement;
 pub mod github;
 pub mod pull_requests;
+pub use pull_requests::SquashCommitMessage;
 pub mod receipt;
 pub mod webhooks;
 pub use receipt::CommitReceipt;

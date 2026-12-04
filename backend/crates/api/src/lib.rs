@@ -7,6 +7,7 @@ pub mod discussions;
 pub mod drafts;
 pub mod editor;
 mod github_webhooks;
+mod merge;
 mod native_enforcement;
 pub mod official_reviews;
 mod product_questions;
@@ -86,6 +87,7 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct AppState {
     pub database: PgPool,
+    pub merges: Arc<specspace_infrastructure::merges::PgMerges>,
     pub oidc: Option<Arc<Oidc>>,
     pub cookies: auth::CookiePolicy,
     pub books: Arc<BookReader>,
@@ -168,6 +170,9 @@ impl AppState {
         let review_visits = source_visits(database.clone(), review_files.clone());
         let review_preparer =
             review_preparer(database.clone(), comparisons.clone(), source.clone());
+        let merges = Arc::new(specspace_infrastructure::merges::PgMerges::new(
+            database.clone(),
+        ));
         Self {
             comparison_jobs,
             comparison_files,
@@ -201,6 +206,7 @@ impl AppState {
             saves: Arc::new(PgSaves::new(database.clone())),
             drafts: Arc::new(PgDrafts::new(database.clone(), None)),
             database,
+            merges,
             oidc: None,
             cookies: auth::CookiePolicy::unconfigured(),
             books,
@@ -318,6 +324,38 @@ impl AppState {
     }
     pub fn required_check_provider_factory(&self) -> Arc<dyn RequiredCheckProviderFactory> {
         self.required_check_source.clone()
+    }
+    pub fn bound_source(&self) -> Arc<dyn BoundProviderFactory> {
+        self.bound_source.clone()
+    }
+    pub fn pr_merge_read_source(&self) -> Arc<dyn PrProviderFactory> {
+        self.pr_source.clone()
+    }
+    pub fn enforcement_factory(&self) -> Arc<dyn EnforcementProviderFactory> {
+        self.enforcement_source.clone()
+    }
+    pub fn required_check_factory(&self) -> Arc<dyn RequiredCheckProviderFactory> {
+        self.required_check_source.clone()
+    }
+    pub fn merge_worker(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<
+        specspace_infrastructure::merges::MergeWorker,
+        specspace_infrastructure::merges::MergeStoreError,
+    > {
+        specspace_infrastructure::merges::MergeWorker::new(
+            self.merges.clone(),
+            specspace_infrastructure::merges::MergeWorkerProviders {
+                refs: self.bound_source.clone(),
+                prs: self.pr_source.clone(),
+                merge: self.pr_merge_source.clone(),
+                enforcement: self.enforcement_source.clone(),
+                checks: self.required_check_source.clone(),
+                lifecycle: self.pr_lifecycle_source.clone(),
+            },
+            timeout,
+        )
     }
 
     pub fn configure_enforcement_source(&mut self, source: Arc<dyn EnforcementProviderFactory>) {
@@ -475,6 +513,7 @@ pub fn router(state: AppState) -> Router {
         .merge(native_enforcement::routes())
         .merge(official_reviews::routes())
         .merge(review_readiness::routes())
+        .merge(merge::routes())
         .merge(product_questions::routes())
         .merge(review_visits::routes())
         .merge(unit_approvals::routes())

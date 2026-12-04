@@ -1,7 +1,7 @@
 use super::*;
 use crate::pull_requests::{
     PullRequestMergeProvider, PullRequestNumber, PullRequestProvider, PullRequestScope,
-    PullRequestState, SquashMergeReceipt,
+    PullRequestState, SquashCommitMessage, SquashMergeReceipt,
 };
 
 #[async_trait]
@@ -11,6 +11,7 @@ impl PullRequestMergeProvider for GitHub {
         scope: &PullRequestScope,
         number: PullRequestNumber,
         expected_head: &CommitSha,
+        message: &SquashCommitMessage,
     ) -> Result<SquashMergeReceipt, PullRequestError> {
         self.pr_scope(scope)?;
         // Preflight exact provider identity, state, draft bit and head. GitHub's
@@ -35,7 +36,9 @@ impl PullRequestMergeProvider for GitHub {
             ))
             .json(&json!({
                 "sha": expected_head.as_str(),
-                "merge_method": "squash"
+                "merge_method": "squash",
+                "commit_title": message.title(),
+                "commit_message": message.body()
             }))
             .send()
             .await

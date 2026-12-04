@@ -49,6 +49,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   requiring a merged lifecycle record and merge-commit reachability from current
   main; replay remains database-idempotent without another provider read (AC-20
   partial; cross-repository PR links and deployment-policy acceptance remain).
+- [x] AC-20 negative acceptance: provider-open PRs and merged PRs whose merge
+  commit is not reachable from current main are rejected before status changes.
 - [ ] Complete delivery lifecycle acceptance for all deployment policies (AC-20).
 - [ ] Keyboard, RTL, narrow-screen and state-isolation verification (AC-18).
 

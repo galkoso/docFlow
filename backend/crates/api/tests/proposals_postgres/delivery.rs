@@ -72,8 +72,42 @@ async fn delivery_transitions_are_domain_gated_durable_and_idempotent(pool: PgPo
             .unwrap();
     let development = reviewer(&pool, organization, "DEVELOPMENT").await;
     let product = reviewer(&pool, organization, "PRODUCT").await;
-    provider.delivery_merged.store(true, Ordering::SeqCst);
     provider.main.store(1, Ordering::SeqCst);
+
+    let unreachable = transition(
+        &app,
+        &development,
+        proposal,
+        Uuid::new_v4(),
+        1,
+        "IMPLEMENTED",
+        Some("https://github.com/example/service/pull/42"),
+        false,
+    )
+    .await;
+    assert_eq!(unreachable.0, StatusCode::CONFLICT, "{}", unreachable.1);
+    assert_eq!(unreachable.1["error"]["code"], "DELIVERY_STATUS_STALE");
+    provider.delivery_merged.store(true, Ordering::SeqCst);
+    let merged_unreachable = transition(
+        &app,
+        &development,
+        proposal,
+        Uuid::new_v4(),
+        1,
+        "IMPLEMENTED",
+        Some("https://github.com/example/service/pull/42"),
+        false,
+    )
+    .await;
+    assert_eq!(
+        merged_unreachable.0,
+        StatusCode::CONFLICT,
+        "{}",
+        merged_unreachable.1
+    );
+    provider
+        .delivery_merge_reachable
+        .store(true, Ordering::SeqCst);
 
     let planned = transition(
         &app,

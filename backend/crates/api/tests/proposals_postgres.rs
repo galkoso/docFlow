@@ -109,6 +109,7 @@ struct Provider {
     base_update: Mutex<Option<(Uuid, Uuid, CommitSha, CommitSha)>>,
     merge_conflict: AtomicBool,
     delivery_merged: AtomicBool,
+    delivery_merge_reachable: AtomicBool,
 }
 #[async_trait]
 impl GitProvider for Provider {
@@ -248,6 +249,7 @@ impl GitProvider for Provider {
         descendant: &CommitSha,
     ) -> Result<bool, GitError> {
         Ok(self.delivery_merged.load(Ordering::SeqCst)
+            && self.delivery_merge_reachable.load(Ordering::SeqCst)
             && ancestor.as_str() == MERGED
             && descendant.as_str() == NEW)
     }
@@ -300,7 +302,7 @@ impl PullRequestLifecycleProvider for Provider {
         _: &PullRequestScope,
         number: PullRequestNumber,
     ) -> Result<PullRequestLifecycle, PullRequestError> {
-        lifecycle(number)
+        self.lifecycle(number)
     }
     async fn pull_request_lifecycle_in_repository(
         &self,
@@ -310,25 +312,35 @@ impl PullRequestLifecycleProvider for Provider {
         if scope.repository_id() != 42 {
             return Err(PullRequestError::InvalidInput);
         }
-        lifecycle(number)
+        self.lifecycle(number)
     }
 }
-fn lifecycle(number: PullRequestNumber) -> Result<PullRequestLifecycle, PullRequestError> {
-    Ok(PullRequestLifecycle {
-        id: 420,
-        node_id: "PR_SYNTHETIC_42".into(),
-        number,
-        repository_id: 42,
-        branch: BranchName::parse("change/delivery").unwrap(),
-        head: CommitSha::parse(OLD).unwrap(),
-        target: CommitSha::parse(NEW).unwrap(),
-        state: PullRequestState::Merged,
-        draft: false,
-        url: "https://github.com/example/service/pull/42".into(),
-        closed_at: Some("2026-12-04T00:00:00Z".parse().unwrap()),
-        merged_at: Some("2026-12-04T00:00:00Z".parse().unwrap()),
-        merge_commit: Some(CommitSha::parse(MERGED).unwrap()),
-    })
+impl Provider {
+    fn lifecycle(
+        &self,
+        number: PullRequestNumber,
+    ) -> Result<PullRequestLifecycle, PullRequestError> {
+        let merged = self.delivery_merged.load(Ordering::SeqCst);
+        Ok(PullRequestLifecycle {
+            id: 420,
+            node_id: "PR_SYNTHETIC_42".into(),
+            number,
+            repository_id: 42,
+            branch: BranchName::parse("change/delivery").unwrap(),
+            head: CommitSha::parse(OLD).unwrap(),
+            target: CommitSha::parse(NEW).unwrap(),
+            state: if merged {
+                PullRequestState::Merged
+            } else {
+                PullRequestState::Open
+            },
+            draft: false,
+            url: "https://github.com/example/service/pull/42".into(),
+            closed_at: merged.then(|| "2026-12-04T00:00:00Z".parse().unwrap()),
+            merged_at: merged.then(|| "2026-12-04T00:00:00Z".parse().unwrap()),
+            merge_commit: merged.then(|| CommitSha::parse(MERGED).unwrap()),
+        })
+    }
 }
 fn app(pool: &PgPool, user: &User) -> (Router, Arc<Provider>, ProposalWorker) {
     let provider = Arc::new(Provider {
@@ -342,6 +354,7 @@ fn app(pool: &PgPool, user: &User) -> (Router, Arc<Provider>, ProposalWorker) {
         base_update: Mutex::new(None),
         merge_conflict: AtomicBool::new(false),
         delivery_merged: AtomicBool::new(false),
+        delivery_merge_reachable: AtomicBool::new(false),
     });
     let mut state = AppState::new(pool.clone());
     state.cookies = CookiePolicy::new(ORIGIN, true).unwrap();

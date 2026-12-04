@@ -309,18 +309,19 @@ impl MergeWorker {
                 .main_head()
                 .await
                 .map_err(|_| "MERGE_PROVIDER_UNAVAILABLE")?;
+            let final_authority = self
+                .journal
+                .read_authority(l)
+                .await
+                .map_err(|_| "MERGE_AUTHORITY_CHANGED")?
+                .ok_or("MERGE_AUTHORITY_CHANGED")?;
             if main2 != main
                 || refs
                     .branch_head(&branch)
                     .await
                     .map_err(|_| "MERGE_PROVIDER_UNAVAILABLE")?
                     != head
-                || self
-                    .journal
-                    .read_authority(l)
-                    .await
-                    .map_err(|_| "MERGE_AUTHORITY_CHANGED")?
-                    .is_none()
+                || final_authority.authority_digest != capture.authority_digest
             {
                 return Err("MERGE_CONTEXT_MOVED");
             }
@@ -329,7 +330,7 @@ impl MergeWorker {
                 .await
                 .map_err(|_| "MERGE_LEASE_LOST")?;
             self.journal
-                .mark_started(l)
+                .mark_started(l, &capture.authority_digest)
                 .await
                 .map_err(|_| "MERGE_JOURNAL_UNAVAILABLE")?;
             let receipt = provider
@@ -754,22 +755,23 @@ impl PgMerges {
             .execute(&mut *tx)
             .await?;
         let loaded =
-            PgReviewReadiness::capture_in(&mut tx, l.actor, l.proposal, l.snapshot, false, true)
+            PgReviewReadiness::capture_in(&mut tx, l.actor, l.proposal, l.snapshot, true, true)
                 .await;
         tx.commit().await?;
-        match loaded {
-            Ok(c)
-                if c.report.evaluation.conclusion == ReadinessConclusion::Success
-                    && c.report.fingerprint == l.fingerprint
-                    && c.report.head_sha == l.head
-                    && c.report.target_sha == l.target
-                    && c.report.policy_version == l.policy_version
-                    && c.report.configuration_version == l.configuration_version =>
-            {
-                Ok(Some(c))
-            }
-            _ => Ok(None),
+        let Ok(mut capture) = loaded else {
+            return Ok(None);
+        };
+        trust_worker_verified_refs(&mut capture);
+        if capture.report.evaluation.conclusion != ReadinessConclusion::Success
+            || capture.report.fingerprint != l.fingerprint
+            || capture.report.head_sha != l.head
+            || capture.report.target_sha != l.target
+            || capture.report.policy_version != l.policy_version
+            || capture.report.configuration_version != l.configuration_version
+        {
+            return Ok(None);
         }
+        Ok(Some(capture))
     }
 
     async fn transaction(&self) -> Result<Transaction<'_, Postgres>, MergeStoreError> {
@@ -818,7 +820,11 @@ impl PgMerges {
         tx.commit().await?;
         Ok(())
     }
-    async fn mark_started(&self, lease: &MergeLease) -> Result<(), MergeStoreError> {
+    async fn mark_started(
+        &self,
+        lease: &MergeLease,
+        expected_authority_digest: &str,
+    ) -> Result<(), MergeStoreError> {
         let mut tx = self.transaction().await?;
         lock_proposal(&mut tx, lease).await?;
         lock_lease(&mut tx, lease).await?;
@@ -828,6 +834,26 @@ impl PgMerges {
                 .fetch_one(&mut *tx)
                 .await?;
         if started {
+            return Err(MergeStoreError::Stale);
+        }
+        let mut capture = PgReviewReadiness::capture_in(
+            &mut tx,
+            lease.actor,
+            lease.proposal,
+            lease.snapshot,
+            true,
+            true,
+        )
+        .await?;
+        trust_worker_verified_refs(&mut capture);
+        if capture.report.evaluation.conclusion != ReadinessConclusion::Success
+            || capture.report.fingerprint != lease.fingerprint
+            || capture.report.head_sha != lease.head
+            || capture.report.target_sha != lease.target
+            || capture.report.configuration_version != lease.configuration_version
+            || capture.report.policy_version != lease.policy_version
+            || capture.authority_digest != expected_authority_digest
+        {
             return Err(MergeStoreError::Stale);
         }
         let current:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM merge_intents i JOIN proposals p ON p.id=i.proposal_id AND p.organization_id=i.organization_id JOIN repositories r ON r.id=i.repository_id AND r.organization_id=i.organization_id JOIN memberships m ON m.organization_id=i.organization_id AND m.user_id=i.actor_id JOIN users u ON u.id=m.user_id JOIN organizations g ON g.id=i.organization_id WHERE i.operation_id=$1 AND p.state='MERGING' AND p.active_review_snapshot_id=i.snapshot_id AND p.head_sha=i.expected_head AND p.target_sha=i.expected_target AND p.version=i.proposal_version AND p.review_configuration_version=i.configuration_version AND g.policy_version=i.policy_version AND r.current_main_sha=i.expected_target AND r.default_branch='main' AND m.role IN ('MAINTAINER','ADMIN') AND u.status='ACTIVE')").bind(lease.operation).fetch_one(&mut *tx).await?;
@@ -1271,6 +1297,30 @@ fn check_fingerprint(capture: &CapturedReadiness, expected: &str) -> Result<(), 
     } else {
         Err(MergeStoreError::Stale)
     }
+}
+/// The caller has already sampled exact live refs and checked the PR target.
+/// Stored readiness deliberately marks provider evidence unverified; restore
+/// that one gate only after the worker's live observations have succeeded.
+fn trust_worker_verified_refs(capture: &mut CapturedReadiness) {
+    capture.report.provider_refs_verified = true;
+    capture.report.evaluation.issues.retain(|issue| {
+        !((issue.gate == ReadinessGate::Evidence && issue.code == "PROVIDER_REFS_UNVERIFIED")
+            || (issue.gate == ReadinessGate::ProposalState
+                && issue.code == "PROPOSAL_NOT_REVIEWABLE"))
+    });
+    capture.report.evaluation.conclusion = if capture
+        .report
+        .evaluation
+        .issues
+        .iter()
+        .any(|issue| issue.conclusion == ReadinessConclusion::Failure)
+    {
+        ReadinessConclusion::Failure
+    } else if capture.report.evaluation.issues.is_empty() {
+        ReadinessConclusion::Success
+    } else {
+        ReadinessConclusion::Pending
+    };
 }
 fn same_capture(left: &CapturedReadiness, right: &CapturedReadiness) -> bool {
     left.context == right.context

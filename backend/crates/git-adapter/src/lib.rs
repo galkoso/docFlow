@@ -41,6 +41,10 @@ pub enum GitError {
     FileMissing,
     BranchExists,
     HeadMismatch,
+    /// The requested three-way branch merge has content conflicts. The target
+    /// branch was not updated; callers must collect conflict stages before
+    /// asking the user to resolve anything.
+    MergeConflict,
     Unauthorized,
     RateLimited {
         retry_after_seconds: Option<u64>,

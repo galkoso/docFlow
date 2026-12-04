@@ -418,7 +418,7 @@ impl GitProvider for GitHub {
             .json(&json!({"base": branch.as_str(), "head": target.as_str(), "commit_message": "Update proposal branch with main"}))
             .send().await.map_err(|_| GitError::ResultUnknown)?;
         if response.status() == StatusCode::CONFLICT {
-            return Err(GitError::ProviderRejected);
+            return Err(GitError::MergeConflict);
         }
         let data = Self::response(response, true).await?;
         let merged = CommitSha::parse(data["sha"].as_str().ok_or(GitError::ResultUnknown)?)

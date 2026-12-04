@@ -223,4 +223,21 @@ async fn conflict_receipt_exposes_bounded_base_ours_and_theirs_blob_stages(pool:
     assert_eq!(content["base"], "base text\n");
     assert_eq!(content["ours"], "ours text\n");
     assert_eq!(content["theirs"], "theirs text\n");
+    let summary_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/proposals/{proposal}/conflicts"))
+                .header("Cookie", format!("specspace-session={}", user.token))
+                .header("X-Expected-Actor", user.actor.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary_response.status(), StatusCode::OK);
+    let (_, summary) = json(summary_response).await;
+    assert_eq!(summary["proposal_id"], proposal.to_string());
+    assert_eq!(summary["conflict_manifest"]["state"], "CONFLICT");
 }

@@ -19,6 +19,10 @@ pub fn routes() -> Router<AppState> {
             post(request).layer(DefaultBodyLimit::max(4096)),
         )
         .route(
+            "/api/v1/proposals/{proposal}/conflicts",
+            get(conflict_summary),
+        )
+        .route(
             "/api/v1/proposals/{proposal}/conflicts/content",
             get(conflict_content),
         )
@@ -185,6 +189,55 @@ pub struct ConflictContent {
     pub base: Option<String>,
     pub ours: Option<String>,
     pub theirs: Option<String>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ConflictSummary {
+    pub proposal_id: Uuid,
+    pub conflict_manifest: serde_json::Value,
+    pub recorded_at: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/proposals/{proposal}/conflicts",
+    operation_id = "getProposalConflicts",
+    security(("sessionCookie" = [])),
+    params(("proposal" = Uuid, Path), ("X-Expected-Actor" = Uuid, Header)),
+    responses((status = 200, body = ConflictSummary), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody), (status = 404, body = ErrorBody), (status = 503, body = ErrorBody))
+)]
+pub(crate) async fn conflict_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+    query: Result<
+        Query<crate::review_configuration::NoQuery>,
+        axum::extract::rejection::QueryRejection,
+    >,
+) -> Response {
+    let actor = match auth::authenticate(&state, &headers).await {
+        Ok(actor) => actor,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = auth::verify_actor(&headers, &actor) {
+        return error.into_response();
+    }
+    let (Ok(Path(proposal)), Ok(())) = (path, query.map(|_| ())) else {
+        return proposals::invalid_query();
+    };
+    match state
+        .base_updates
+        .conflict_summary(actor.user_id, proposal)
+        .await
+    {
+        Ok(summary) => Json(ConflictSummary {
+            proposal_id: proposal,
+            conflict_manifest: summary.manifest,
+            recorded_at: summary.recorded_at.to_rfc3339(),
+        })
+        .into_response(),
+        Err(error) => store_error(error),
+    }
 }
 
 #[utoipa::path(

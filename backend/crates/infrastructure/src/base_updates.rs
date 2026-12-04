@@ -58,12 +58,24 @@ pub struct BaseConflictContent {
     pub theirs: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct BaseConflictSummary {
+    pub manifest: Value,
+    pub recorded_at: chrono::DateTime<chrono::Utc>,
+}
+
 #[derive(FromRow)]
 struct ConflictContentScope {
     repository: Uuid,
     remote_id: String,
     installation_id: String,
     conflict_manifest: Value,
+}
+
+#[derive(FromRow)]
+struct ConflictSummaryRow {
+    conflict_manifest: Value,
+    recorded_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(FromRow)]
@@ -247,6 +259,20 @@ impl PgBaseUpdates {
             ours,
             theirs,
         })
+    }
+
+    pub async fn conflict_summary(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+    ) -> Result<BaseConflictSummary, BaseUpdateError> {
+        let row: Option<ConflictSummaryRow> = sqlx::query_as("SELECT x.conflict_manifest,x.created_at AS recorded_at FROM proposal_base_update_results x JOIN proposal_base_update_intents i ON i.operation_id=x.operation_id JOIN proposals p ON p.id=i.proposal_id AND p.organization_id=i.organization_id JOIN memberships m ON m.organization_id=i.organization_id AND m.user_id=$1 JOIN users u ON u.id=m.user_id WHERE i.proposal_id=$2 AND x.disposition='CONFLICT' AND u.status='ACTIVE' ORDER BY x.created_at DESC,x.operation_id DESC LIMIT 1")
+            .bind(actor).bind(proposal).fetch_optional(&self.pool).await?;
+        row.map(|row| BaseConflictSummary {
+            manifest: row.conflict_manifest,
+            recorded_at: row.recorded_at,
+        })
+        .ok_or(BaseUpdateError::NotFound)
     }
 
     async fn replay(

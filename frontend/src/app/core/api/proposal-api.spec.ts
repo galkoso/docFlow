@@ -27,4 +27,15 @@ describe('Proposal base update API', () => {
     request.flush({ path: 'docs/overview.md', base: 'base', ours: 'ours', theirs: 'theirs' });
     http.verify();
   });
+
+  it('reloads the latest conflict manifest for an authorized proposal member', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const api = TestBed.inject(ProposalApi), http = TestBed.inject(HttpTestingController);
+    api.conflictSummary('proposal-one', 'actor-one').subscribe();
+    const request = http.expectOne('/api/v1/proposals/proposal-one/conflicts');
+    expect(request.request.method).toBe('GET');
+    expect(request.request.headers.get('X-Expected-Actor')).toBe('actor-one');
+    request.flush({ proposal_id: 'proposal-one', recorded_at: '2026-12-04T00:00:00Z', conflict_manifest: { state: 'CONFLICT' } });
+    http.verify();
+  });
 });

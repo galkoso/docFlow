@@ -26,7 +26,9 @@ describe('Proposal detail Git refresh', () => {
     });
     const harness = await RouterTestingHarness.create();
     const page = await harness.navigateByUrl('/changes/proposal', ProposalDetailPage);
-    const http = TestBed.inject(HttpTestingController); http.expectOne(root).flush(detail); harness.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(`${root}/conflicts`).flush({}, { status: 404, statusText: 'Not Found' });
+    http.expectOne(root).flush(detail); harness.detectChanges();
     const button = () => [...harness.routeNativeElement!.querySelectorAll('button')].find(b => b.textContent?.trim() === 'רענון מ־Git')!;
     return { profile, harness, page, http, button };
   }

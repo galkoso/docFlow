@@ -3407,8 +3407,9 @@ Checkboxes represent verified work only.
   review snapshot. The UI polls the scoped job and displays the recorded result.
   GitHub conflict handling computes a bounded list of conflicting file paths
   and base/ours/theirs blob IDs. An authenticated, membership-scoped API loads
-  each selected stage from its pinned commit, and the UI displays all three
-  text versions. Committing a user-selected conflict resolution remains open.
+  each selected stage from its pinned commit; a scoped summary read restores the
+  manifest after page reload, and the UI displays all three text versions.
+  Committing a user-selected conflict resolution remains open.
   Local proposal API integration tests pass (16 scenarios); focused frontend
   tests pass (4 tests) and the production build succeeds. Conflict-stage unit
   coverage verifies disjoint edits, identical edits and overlapping edits.

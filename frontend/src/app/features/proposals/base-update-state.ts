@@ -41,7 +41,7 @@ export class BaseUpdateState {
 
   scope(actor: string, proposal: string): void {
     if (this.actor === actor && this.proposal === proposal) return;
-    this.clear(); this.actor = actor; this.proposal = proposal;
+    this.clear(); this.actor = actor; this.proposal = proposal; this.loadConflictSummary();
   }
   clear(): void {
     ++this.generation; this.requests.unsubscribe(); this.requests = new Subscription(); clearTimeout(this.timer);
@@ -132,6 +132,18 @@ export class BaseUpdateState {
     return { baseSha: sha(manifest['base_sha']) ? manifest['base_sha'] : null,
       oursSha: sha(manifest['ours_sha']) ? manifest['ours_sha'] : '',
       theirsSha: sha(manifest['theirs_sha']) ? manifest['theirs_sha'] : '', files };
+  }
+  private loadConflictSummary(): void {
+    const generation = this.generation;
+    this.requests.add(this.api.conflictSummary(this.proposal, this.actor).subscribe({
+      next: summary => {
+        if (generation !== this.generation || summary.proposal_id !== this.proposal) return;
+        const manifest = this.parseConflictManifest(summary.conflict_manifest);
+        this.conflictManifest.set(manifest);
+        if (manifest?.files.length) this.selectConflict(manifest.files[0].path);
+      },
+      error: () => {},
+    }));
   }
   private uncertain(): void {
     this.busy.set(false); this.phase.set('UNCERTAIN');

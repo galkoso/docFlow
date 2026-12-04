@@ -30,6 +30,21 @@ pub enum MergeGateFailure {
     NativeProtectionUnproven,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeWritePhase {
+    NotStarted,
+    Started,
+    Resolved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeWriteDecision {
+    StartProviderMerge,
+    ObserveProvider,
+    ReturnStoredResult,
+    Reject(MergeGateFailure),
+}
+
 /// Returns the first failed gate in policy order. Provider writes remain
 /// forbidden until a durable journal records an authorization marker.
 pub fn assess_merge_gate(facts: MergeGateFacts) -> Result<(), MergeGateFailure> {
@@ -67,6 +82,19 @@ pub fn assess_merge_gate(facts: MergeGateFacts) -> Result<(), MergeGateFailure> 
         .into_iter()
         .find_map(|(passed, failure)| (!passed).then_some(failure))
         .map_or(Ok(()), Err)
+}
+
+/// Once a write marker exists, recovery must observe the provider and reconcile
+/// the original outcome. It must never send a second squash request.
+pub fn decide_merge_write(facts: MergeGateFacts, phase: MergeWritePhase) -> MergeWriteDecision {
+    match phase {
+        MergeWritePhase::Started => MergeWriteDecision::ObserveProvider,
+        MergeWritePhase::Resolved => MergeWriteDecision::ReturnStoredResult,
+        MergeWritePhase::NotStarted => match assess_merge_gate(facts) {
+            Ok(()) => MergeWriteDecision::StartProviderMerge,
+            Err(failure) => MergeWriteDecision::Reject(failure),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -184,6 +212,24 @@ mod tests {
         assert_eq!(
             assess_merge_gate(facts),
             Err(MergeGateFailure::MaintainerRequired)
+        );
+    }
+
+    #[test]
+    fn started_and_resolved_writes_are_never_reissued() {
+        let mut facts = all_pass();
+        facts.maintainer = false;
+        assert_eq!(
+            decide_merge_write(facts, MergeWritePhase::Started),
+            MergeWriteDecision::ObserveProvider
+        );
+        assert_eq!(
+            decide_merge_write(facts, MergeWritePhase::Resolved),
+            MergeWriteDecision::ReturnStoredResult
+        );
+        assert_eq!(
+            decide_merge_write(facts, MergeWritePhase::NotStarted),
+            MergeWriteDecision::Reject(MergeGateFailure::MaintainerRequired)
         );
     }
 }

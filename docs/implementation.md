@@ -3368,3 +3368,6 @@ Checkboxes represent verified work only.
   target, no conflict, an open proposal-owned PR, and verified native
   protection. This is a policy contract only; the durable, fenced merge journal
   and provider reconciliation are still required before exposing mutation.
+  The phase policy also makes any started attempt observation-only on retry;
+  only an unstarted operation with all gates passing may cross the provider
+  write boundary.

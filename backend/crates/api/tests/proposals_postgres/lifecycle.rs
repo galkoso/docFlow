@@ -148,3 +148,53 @@ async fn contributor_cannot_close_proposal(pool: PgPool) {
         "DRAFT"
     );
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn merged_proposal_cannot_be_reopened(pool: PgPool) {
+    let maintainer = user(&pool, "MAINTAINER").await;
+    let (app, _, worker) = app(&pool, &maintainer);
+    let (status, ticket) = create(&app, &maintainer, &input(&maintainer), "merged-reopen").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{ticket}");
+    worker.run_once().await.unwrap();
+    let proposal = Uuid::parse_str(ticket["proposal_id"].as_str().unwrap()).unwrap();
+    sqlx::query("ALTER TABLE proposals DISABLE TRIGGER merge_proposal_state")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE proposals SET state='MERGED' WHERE id=$1")
+        .bind(proposal)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE proposals ENABLE TRIGGER merge_proposal_state")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let response = action(
+        &app,
+        &maintainer,
+        &format!("/api/v1/proposals/{proposal}/reopen"),
+        serde_json::json!({"expected_version":2,"expected_head_sha":OLD}),
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::CONFLICT, "{}", response.1);
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT state FROM proposals WHERE id=$1")
+            .bind(proposal)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "MERGED"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM proposal_lifecycle_actions WHERE proposal_id=$1"
+        )
+        .bind(proposal)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        0
+    );
+}

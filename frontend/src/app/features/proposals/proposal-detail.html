@@ -82,6 +82,8 @@
       @if (proposal.head_sha !== conflicts.oursSha || proposal.target_sha !== conflicts.theirsSha) {
         <p role="status">ההצעה השתנתה מאז צילום הקונפליקט. התוכן מוצג כראיה היסטורית לגרסאות המקור.</p>
       }
+      <p>לפתרון, ערכו את הקובץ המתנגש בענף ההצעה ושמרו Commit רגיל. עדכוני main שאינם מתנגשים ימוזגו אוטומטית בניסיון עדכון הבסיס הבא.</p>
+      @if (proposal.head_sha) {<p><a class="button" [routerLink]="['/changes', proposal.proposal_id, 'book']" [queryParams]="{ commit: proposal.head_sha }" target="_blank" rel="noopener noreferrer">פתיחת ענף ההצעה לעריכה</a></p>}
       @if (conflicts.files.length) {
         <ul>@for (file of conflicts.files; track file.path) {
           <li><button type="button" (click)="baseUpdate.selectConflict(file.path)" [attr.aria-pressed]="baseUpdate.selectedConflictPath() === file.path"><bdi>{{ file.path }}</bdi></button>

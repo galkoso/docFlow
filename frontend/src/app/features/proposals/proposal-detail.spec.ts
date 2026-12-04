@@ -18,7 +18,7 @@ const detail: ProposalDetail = {
 };
 describe('Proposal detail Git refresh', () => {
   afterEach(() => vi.useRealTimers());
-  async function create() {
+  async function create(conflictManifest?: unknown) {
     const profile = signal<{ user_id: string } | null>({ user_id: 'actor' });
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(),
       provideRouter([{ path: 'changes/:id', component: ProposalDetailPage }]),
@@ -27,7 +27,11 @@ describe('Proposal detail Git refresh', () => {
     const harness = await RouterTestingHarness.create();
     const page = await harness.navigateByUrl('/changes/proposal', ProposalDetailPage);
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne(`${root}/conflicts`).flush({}, { status: 404, statusText: 'Not Found' });
+    const summary = http.expectOne(`${root}/conflicts`);
+    if (conflictManifest) {
+      summary.flush({ proposal_id: 'proposal', recorded_at: '2026-12-04T00:00:00Z', conflict_manifest: conflictManifest });
+      http.expectOne(`${root}/conflicts/content?path=docs/a.md`).flush({ path: 'docs/a.md', base: 'base', ours: 'proposal', theirs: 'main' });
+    } else summary.flush({}, { status: 404, statusText: 'Not Found' });
     http.expectOne(root).flush(detail); harness.detectChanges();
     const button = () => [...harness.routeNativeElement!.querySelectorAll('button')].find(b => b.textContent?.trim() === 'רענון מ־Git')!;
     return { profile, harness, page, http, button };
@@ -48,6 +52,20 @@ describe('Proposal detail Git refresh', () => {
     http.expectOne(`${root}/ref-refresh`).flush({ proposal_id: 'proposal', request_id: id, state: 'ACCEPTED' });
     http.expectOne(`${root}/ref-refresh/${id}`).flush({}, { status: 404, statusText: 'Not Found' }); harness.detectChanges();
     expect(page.state.detail()).toBeNull(); expect(harness.routeNativeElement!.textContent).not.toContain(detail.title);
+    page.ngOnDestroy(); http.verify();
+  });
+  it('keeps pinned conflict stages visible while opening the proposal editor in another tab', async () => {
+    const { harness, page, http } = await create({ state: 'CONFLICT', base_sha: 'b'.repeat(40),
+      ours_sha: 'a'.repeat(40), theirs_sha: 'c'.repeat(40), files: [{ path: 'docs/a.md',
+        base_blob_sha: 'd'.repeat(40), ours_blob_sha: 'e'.repeat(40), theirs_blob_sha: 'f'.repeat(40) }] });
+    harness.detectChanges();
+    const text = harness.routeNativeElement!.textContent;
+    expect(text).toContain('base'); expect(text).toContain('proposal'); expect(text).toContain('main');
+    expect(text).toContain('ערכו את הקובץ המתנגש');
+    const edit = harness.routeNativeElement!.querySelector<HTMLAnchorElement>('a.button[target="_blank"]');
+    expect(edit?.textContent).toContain('פתיחת ענף ההצעה לעריכה');
+    expect(edit?.getAttribute('target')).toBe('_blank');
+    expect(edit?.getAttribute('rel')).toContain('noopener');
     page.ngOnDestroy(); http.verify();
   });
   it('reloads superseded refresh context and displays external merge provenance', async () => {

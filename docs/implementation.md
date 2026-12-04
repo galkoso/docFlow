@@ -33,8 +33,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] Independent qualified reviewers, section reviews, approval invalidation (AC-05,10,19).
 - [x] Maintainer-only, durable expected-head base refresh with pinned Base/Ours/Theirs
   conflict stages (AC-11, MERGE-07; conflict inspection is complete).
-- [ ] User conflict-resolution commit, reference validation and fresh approval cycle
-  (MERGE-08).
+- [x] User conflict-resolution commit, reference validation and fresh approval cycle
+  (MERGE-08): resolve through the proposal editor's normal validated save, then
+  retry base refresh to merge non-conflicting main changes.
 - [ ] PR/check integration and end-to-end serialized merge acceptance (AC-05,12).
 - [ ] Close/reopen, inverse restoration proposals, provider synchronization (AC-15,16).
 - [ ] Delivery evidence and PLANNED/IMPLEMENTED/RELEASED policy (AC-20).
@@ -3410,7 +3411,14 @@ Checkboxes represent verified work only.
   each selected stage from its pinned commit; a scoped summary read restores the
   latest conflict after page reload, and the UI displays all three text versions.
   Historical stages remain readable after an edit and are labeled when refs move.
-  Committing a user-selected conflict resolution remains open.
+  The conflict panel opens the proposal book in a separate tab so its pinned
+  evidence remains visible. The existing editor commits a user-selected
+  resolution through its atomic expected-head save path, which validates the
+  complete proposal book (including section IDs and references) before writing;
+  a changed head invalidates the active review snapshot. Users can leave the
+  editor without saving, return to the recorded stages later, and retry the
+  base refresh after saving. Focused conflict UI tests cover the pinned content
+  and separate-tab editor path.
   Local proposal API integration tests pass (16 scenarios); focused frontend
   tests pass (4 tests) and the production build succeeds. Conflict-stage unit
   coverage verifies disjoint edits, identical edits and overlapping edits.

@@ -53,6 +53,28 @@
   @if (proposal.capabilities.can_reopen) {<button type="button" (click)="reopenProposal(proposal)" [disabled]="lifecycleBusy()">{{ lifecycleBusy() ? 'מעדכנים…' : 'פתיחת הצעה מחדש' }}</button>}
   @if (lifecycleError(); as error) {<p role="alert">{{ error }}</p>}
   @if (lifecycleMessage(); as message) {<p role="status">{{ message }}</p>}
+  <section aria-label="מצב מסירה"><h2>מצב מסירה</h2>
+    <p>מצב נוכחי: {{ proposal.delivery_status }}</p>
+    <p>מיזוג הצעת התיעוד אינו מוכיח שמימוש או שחרור מוצרי הושלמו.</p>
+    @if (proposal.delivery_evidence) {<p>ראיית ההחלטה האחרונה: <a class="external-link" [href]="proposal.delivery_evidence" target="_blank" rel="noopener noreferrer"><bdi>{{ proposal.delivery_evidence }}</bdi></a></p>}
+    @if (proposal.capabilities.can_attest_development && proposal.delivery_status === 'PLANNED' && ['DRAFT', 'IN_REVIEW', 'CHANGES_REQUESTED', 'APPROVED', 'MERGED'].includes(proposal.state)) {
+      <p>סוקר פיתוח מאשר שהקישור מצביע על PR פיתוח שמוזג.</p>
+      <label for="delivery-development-evidence">קישור ל־PR פיתוח ממוזג</label>
+      <input id="delivery-development-evidence" type="url" [value]="deliveryEvidence()" (input)="deliveryEvidence.set($any($event.target).value)" autocomplete="url">
+      <button type="button" (click)="transitionDelivery(proposal, 'IMPLEMENTED')" [disabled]="deliveryBusy() || !deliveryEvidence().trim()">סימון כממומש</button>
+    }
+    @if (proposal.capabilities.can_attest_product && ['DRAFT', 'IN_REVIEW', 'CHANGES_REQUESTED', 'APPROVED', 'MERGED'].includes(proposal.state)) {
+      @if (proposal.delivery_status === 'PLANNED') {<button type="button" (click)="transitionDelivery(proposal, 'PLANNED')" [disabled]="deliveryBusy()">אישור מפורש להשארת התכולה מתוכננת</button>}
+      @if (proposal.delivery_status === 'IMPLEMENTED') {
+        <p>סוקר מוצר מאשר את ראיית השחרור לפני סימון התכולה כמשוחררת.</p>
+        <label for="delivery-release-evidence">קישור לראיית שחרור</label>
+        <input id="delivery-release-evidence" type="url" [value]="deliveryEvidence()" (input)="deliveryEvidence.set($any($event.target).value)" autocomplete="url">
+        <button type="button" (click)="transitionDelivery(proposal, 'RELEASED')" [disabled]="deliveryBusy() || !deliveryEvidence().trim()">סימון כשוחרר</button>
+      }
+    }
+    @if (deliveryError(); as error) {<p role="alert">{{ error }}</p>}
+    @if (deliveryMessage(); as message) {<p role="status">{{ message }}</p>}
+  </section>
   @switch (proposal.synchronization.state) {
     @case ('provisioning') {
       <div class="notice" role="status">

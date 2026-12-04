@@ -15,6 +15,8 @@ export type RefreshBaseAccepted = components['schemas']['RefreshBaseAccepted'];
 export type BaseUpdateJobStatus = JobStatus;
 export type ConflictContent = components['schemas']['ConflictContent'];
 export type ConflictSummary = components['schemas']['ConflictSummary'];
+export type DeliveryTransitionRequest = components['schemas']['DeliveryTransitionRequest'];
+export type DeliveryTransitionResult = components['schemas']['DeliveryTransitionResult'];
 export interface ProposalLifecycleResult { proposal_id: string; state: string; version: number; head_sha: string; }
 export interface ProposalFilters { repository_id?: string; state?: string; owner_id?: string; team_id?: string; q?: string; cursor?: string; }
 
@@ -66,6 +68,13 @@ export class ProposalApi {
   reopenProposal(id: string, actor: string, expectedVersion: number, expectedHead: string) {
     return this.http.post<ProposalLifecycleResult>(`/api/v1/proposals/${encodeURIComponent(id)}/reopen`,
       { expected_version: expectedVersion, expected_head_sha: expectedHead }, { headers: { 'X-Expected-Actor': actor } });
+  }
+  transitionDelivery(id: string, actor: string, expectedVersion: number, status: DeliveryTransitionRequest['status'], evidenceReference?: string) {
+    return this.http.post<DeliveryTransitionResult>(`/api/v1/proposals/${encodeURIComponent(id)}/delivery`, {
+      request_id: crypto.randomUUID(), expected_version: expectedVersion, status,
+      ...(evidenceReference ? { evidence_reference: evidenceReference } : {}),
+      ...(status === 'PLANNED' ? { planned_explicit: true } : {}),
+    }, { headers: { 'X-Expected-Actor': actor } });
   }
   job(id: string) { return this.http.get<JobStatus>(`/api/v1/jobs/${encodeURIComponent(id)}`); }
 }

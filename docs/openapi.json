@@ -1675,6 +1675,139 @@
         ]
       }
     },
+    "/api/v1/proposals/{proposal}/delivery": {
+      "post": {
+        "tags": [
+          "crate::delivery"
+        ],
+        "operationId": "transitionProposalDeliveryStatus",
+        "parameters": [
+          {
+            "name": "proposal",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Expected-Actor",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-XSRF-TOKEN",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryTransitionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryTransitionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/proposals/{proposal}/diff": {
       "get": {
         "tags": [
@@ -10815,6 +10948,85 @@
           }
         }
       },
+      "DeliveryStatus": {
+        "type": "string",
+        "enum": [
+          "PLANNED",
+          "IMPLEMENTED",
+          "RELEASED"
+        ]
+      },
+      "DeliveryTransitionRequest": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "expected_version",
+          "status"
+        ],
+        "properties": {
+          "evidence_reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "planned_explicit": {
+            "type": "boolean"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeliveryStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DeliveryTransitionResult": {
+        "type": "object",
+        "required": [
+          "proposal_id",
+          "request_id",
+          "status",
+          "version",
+          "changed",
+          "replayed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "evidence_reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proposal_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeliveryStatus"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "DiffFiles": {
         "type": "object",
         "required": [
@@ -13840,9 +14052,17 @@
         "required": [
           "can_edit",
           "can_close",
-          "can_reopen"
+          "can_reopen",
+          "can_attest_development",
+          "can_attest_product"
         ],
         "properties": {
+          "can_attest_development": {
+            "type": "boolean"
+          },
+          "can_attest_product": {
+            "type": "boolean"
+          },
           "can_close": {
             "type": "boolean"
           },
@@ -13995,6 +14215,7 @@
           "team_id",
           "team_name",
           "version",
+          "delivery_status",
           "target_branch",
           "updated_at"
         ],
@@ -14035,6 +14256,15 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "delivery_evidence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delivery_status": {
+            "type": "string"
           },
           "head_sha": {
             "type": [

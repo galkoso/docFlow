@@ -50,8 +50,8 @@ export const detail = (): ReviewDetail => ({ proposal_id: proposal, repository_i
   team_id: '00000000-0000-4000-8000-000000000003', author_id: actor, owner_id: actor, number: 25, title: 'Synthetic review',
   branch: 'change/25-review', target_branch: 'main', head_sha: head, base_sha: base, target_sha: target, state: 'DRAFT', version: 4,
   updated_at: '2026-11-18T00:00:00Z', owner_name: 'Synthetic owner', team_name: 'Synthetic team', description: 'Saved synthetic proposal',
-  initial_mode: 'manual', ui_impact: 'no', ui_impact_reason: 'No UI changes', links: [],
-  capabilities: { can_edit: true, can_close: true, can_reopen: false },
+  initial_mode: 'manual', ui_impact: 'no', ui_impact_reason: 'No UI changes', delivery_status: 'PLANNED', links: [],
+  capabilities: { can_edit: true, can_close: true, can_reopen: false, can_attest_development: false, can_attest_product: false },
   synchronization: { state: 'in_sync', actual_head_sha: head, current_main_sha: target, base_outdated: true } });
 export const ticket: ReviewAccepted = { proposal_id: proposal, job_id: '00000000-0000-4000-8000-000000000040',
   operation_id: '00000000-0000-4000-8000-000000000050' };

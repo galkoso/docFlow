@@ -4,6 +4,7 @@ mod check_operations;
 pub mod comparisons;
 pub mod contract;
 pub mod creation_context;
+mod delivery;
 pub mod discussions;
 pub mod drafts;
 pub mod editor;
@@ -526,6 +527,7 @@ pub fn router(state: AppState) -> Router {
         .merge(specification::routes())
         .merge(proposals::routes())
         .merge(proposal_lifecycle::routes())
+        .merge(delivery::routes())
         .merge(proposal_content::routes())
         .merge(drafts::routes())
         .merge(editor::routes())

@@ -19,7 +19,7 @@ use specspace_application::{
 };
 use specspace_domain::{
     BranchName,
-    policy::{self, Action, Membership, ResourceAccess, Role},
+    policy::{self, Action, Membership, ResourceAccess, ReviewDomain, Role},
 };
 use specspace_git_adapter::GitError;
 use sqlx::{
@@ -38,7 +38,7 @@ const STATES: [&str; 8] = [
     "MERGED",
     "CLOSED",
 ];
-const SUMMARY: &str = r#"SELECT p.id AS proposal_id,p.number,p.repository_id,p.title,p.branch,p.state,p.owner_id,owner.display_name AS owner_name,p.team_id,t.name AS team_name,coalesce(p.base_sha,CASE WHEN p.state='PROVISIONING' THEN co.expected_sha END) AS base_sha,p.head_sha,coalesce(p.target_sha,CASE WHEN p.state='PROVISIONING' THEN co.expected_sha END) AS target_sha,p.version,r.default_branch AS target_branch,to_char(p.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,CASE WHEN p.head_sha=p.base_sha THEN 0::bigint END AS changed_documents,CASE WHEN p.head_sha=p.base_sha THEN 0::bigint END AS changed_sections,cj.id AS creation_job_id,co.error_code AS creation_error_code"#;
+const SUMMARY: &str = r#"SELECT p.id AS proposal_id,p.number,p.repository_id,p.title,p.branch,p.state,p.owner_id,owner.display_name AS owner_name,p.team_id,t.name AS team_name,coalesce(p.base_sha,CASE WHEN p.state='PROVISIONING' THEN co.expected_sha END) AS base_sha,p.head_sha,coalesce(p.target_sha,CASE WHEN p.state='PROVISIONING' THEN co.expected_sha END) AS target_sha,p.version,p.delivery_status,(SELECT a.evidence_reference FROM proposal_delivery_actions a WHERE a.organization_id=p.organization_id AND a.proposal_id=p.id ORDER BY a.created_at DESC,a.id DESC LIMIT 1) AS delivery_evidence,r.default_branch AS target_branch,to_char(p.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,CASE WHEN p.head_sha=p.base_sha THEN 0::bigint END AS changed_documents,CASE WHEN p.head_sha=p.base_sha THEN 0::bigint END AS changed_sections,cj.id AS creation_job_id,co.error_code AS creation_error_code"#;
 const JOINS: &str = " FROM proposals p JOIN repositories r ON r.id=p.repository_id AND r.organization_id=p.organization_id JOIN users owner ON owner.id=p.owner_id JOIN teams t ON t.id=p.team_id AND t.organization_id=p.organization_id JOIN memberships viewer ON viewer.organization_id=p.organization_id JOIN users actor ON actor.id=viewer.user_id LEFT JOIN git_operations co ON co.proposal_id=p.id AND co.organization_id=p.organization_id AND co.kind='CREATE' LEFT JOIN jobs cj ON cj.operation_id=co.id AND cj.organization_id=p.organization_id AND cj.kind='CREATE_PROPOSAL' ";
 
 #[derive(Serialize, FromRow, utoipa::ToSchema)]
@@ -57,6 +57,8 @@ pub struct ProposalSummary {
     pub head_sha: Option<String>,
     pub target_sha: Option<String>,
     pub version: i64,
+    pub delivery_status: String,
+    pub delivery_evidence: Option<String>,
     pub target_branch: String,
     pub updated_at: String,
     /// Unknown until an actual diff has been computed; equal base/head is exactly zero.
@@ -241,6 +243,8 @@ pub struct ProposalCapabilities {
     pub can_edit: bool,
     pub can_close: bool,
     pub can_reopen: bool,
+    pub can_attest_development: bool,
+    pub can_attest_product: bool,
 }
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -315,6 +319,7 @@ struct DetailRow {
     links: sqlx::types::Json<Vec<ProposalLink>>,
     organization_id: Uuid,
     role: String,
+    review_domains: Vec<String>,
     assigned_editor: bool,
     provider_review_blocked: bool,
     provider_transition: Option<sqlx::types::Json<ProviderTransitionView>>,
@@ -325,7 +330,7 @@ async fn detail_row(
     proposal: Uuid,
 ) -> Result<DetailRow, ProposalError> {
     let sql = format!(
-        "{SUMMARY},p.description,p.author_id,p.initial_mode,p.ui_impact,p.ui_impact_reason,p.links,p.organization_id,viewer.role,(p.owner_id=$1 OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=p.organization_id AND c.proposal_id=p.id AND c.user_id=$1 AND c.access='EDIT')) AS assigned_editor,p.provider_review_blocked,
+        "{SUMMARY},p.description,p.author_id,p.initial_mode,p.ui_impact,p.ui_impact_reason,p.links,p.organization_id,viewer.role,viewer.review_domains,(p.owner_id=$1 OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=p.organization_id AND c.proposal_id=p.id AND c.user_id=$1 AND c.access='EDIT')) AS assigned_editor,p.provider_review_blocked,
         (SELECT jsonb_build_object('transition_id',t.id,'observation_id',v.id,'kind',t.kind,'applied_state',t.after_frame->>'state',
           'pr_number',v.scope->>'pr_number','url',b.url,'head_sha',t.after_frame->>'head_sha','merge_commit_sha',v.evidence->>'merge_commit_sha',
           'main_sha',v.evidence->>'main_sha','recorded_at',to_char(t.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))
@@ -409,7 +414,16 @@ pub(crate) async fn detail(
         user_id: actor.user_id,
         active: true,
         role,
-        review_domains: vec![],
+        review_domains: row
+            .review_domains
+            .iter()
+            .filter_map(|domain| match domain.as_str() {
+                "PRODUCT" => Some(ReviewDomain::Product),
+                "DEVELOPMENT" => Some(ReviewDomain::Development),
+                "DESIGN" => Some(ReviewDomain::Design),
+                _ => None,
+            })
+            .collect(),
     };
     let resource = ResourceAccess {
         organization_id: row.organization_id,
@@ -424,6 +438,15 @@ pub(crate) async fn detail(
             && !row.provider_review_blocked
             && matches!(role, Role::Maintainer | Role::Admin)
             && matches!(synchronization.state, SyncState::InSync),
+        can_attest_development: row.author_id != actor.user_id
+            && matches!(role, Role::Reviewer | Role::Maintainer | Role::Admin)
+            && row
+                .review_domains
+                .iter()
+                .any(|domain| domain == "DEVELOPMENT"),
+        can_attest_product: row.author_id != actor.user_id
+            && matches!(role, Role::Reviewer | Role::Maintainer | Role::Admin)
+            && row.review_domains.iter().any(|domain| domain == "PRODUCT"),
     };
     let initial_mode = match row.initial_mode.as_str() {
         "manual" => InitialMode::Manual,

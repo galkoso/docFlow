@@ -296,6 +296,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/proposals/{proposal}/delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["transitionProposalDeliveryStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/proposals/{proposal}/diff": {
         parameters: {
             query?: never;
@@ -1380,6 +1396,29 @@ export interface components {
             /** Format: uuid */
             proposal_id: string;
         };
+        /** @enum {string} */
+        DeliveryStatus: "PLANNED" | "IMPLEMENTED" | "RELEASED";
+        DeliveryTransitionRequest: {
+            evidence_reference?: string | null;
+            /** Format: int64 */
+            expected_version: number;
+            planned_explicit?: boolean;
+            /** Format: uuid */
+            request_id: string;
+            status: components["schemas"]["DeliveryStatus"];
+        };
+        DeliveryTransitionResult: {
+            changed: boolean;
+            evidence_reference?: string | null;
+            /** Format: uuid */
+            proposal_id: string;
+            replayed: boolean;
+            /** Format: uuid */
+            request_id: string;
+            status: components["schemas"]["DeliveryStatus"];
+            /** Format: int64 */
+            version: number;
+        };
         DiffFiles: {
             content_id: string;
             files: components["schemas"]["Change"][];
@@ -2212,6 +2251,8 @@ export interface components {
             review: boolean;
         };
         ProposalCapabilities: {
+            can_attest_development: boolean;
+            can_attest_product: boolean;
             can_close: boolean;
             can_edit: boolean;
             can_reopen: boolean;
@@ -2254,6 +2295,8 @@ export interface components {
             creation_error_code?: string | null;
             /** Format: uuid */
             creation_job_id?: string | null;
+            delivery_evidence?: string | null;
+            delivery_status: string;
             head_sha?: string | null;
             /** Format: int64 */
             number: number;
@@ -4584,6 +4627,91 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    transitionProposalDeliveryStatus: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Expected-Actor": string;
+                Origin: string;
+                "X-XSRF-TOKEN": string;
+            };
+            path: {
+                proposal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryTransitionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryTransitionResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

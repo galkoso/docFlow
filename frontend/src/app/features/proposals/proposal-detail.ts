@@ -22,10 +22,15 @@ export class ProposalDetailPage implements OnDestroy {
   readonly baseUpdate = inject(BaseUpdateState);
   private readonly proposalApi = inject(ProposalApi);
   private lifecycleRequest?: Subscription;
+  private deliveryRequest?: Subscription;
   readonly closeReason = signal('');
   readonly lifecycleBusy = signal(false);
   readonly lifecycleError = signal<string | null>(null);
   readonly lifecycleMessage = signal<string | null>(null);
+  readonly deliveryEvidence = signal('');
+  readonly deliveryBusy = signal(false);
+  readonly deliveryError = signal<string | null>(null);
+  readonly deliveryMessage = signal<string | null>(null);
   private readonly route = inject(ActivatedRoute);
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   readonly stateLabel = stateLabel;
@@ -80,5 +85,23 @@ export class ProposalDetailPage implements OnDestroy {
       error: error => { this.lifecycleBusy.set(false); this.lifecycleError.set(error instanceof HttpErrorResponse ? error.error?.error?.message_he ?? 'לא ניתן לפתוח מחדש את ההצעה.' : 'לא ניתן לפתוח מחדש את ההצעה.'); },
     });
   }
-  ngOnDestroy(): void { this.lifecycleRequest?.unsubscribe(); this.refRefresh.clear(); this.baseUpdate.clear(); this.state.clear(); }
+  transitionDelivery(proposal: ProposalDetail, status: 'PLANNED' | 'IMPLEMENTED' | 'RELEASED'): void {
+    const actor = this.session.profile()?.user_id;
+    const evidence = this.deliveryEvidence().trim();
+    const canAttest = status === 'IMPLEMENTED' ? proposal.capabilities.can_attest_development : proposal.capabilities.can_attest_product;
+    if (!actor || !canAttest || this.deliveryBusy() || (status !== 'PLANNED' && !evidence)) return;
+    this.deliveryRequest?.unsubscribe(); this.deliveryBusy.set(true); this.deliveryError.set(null); this.deliveryMessage.set(null);
+    this.deliveryRequest = this.proposalApi.transitionDelivery(proposal.proposal_id, actor, proposal.version, status, status === 'PLANNED' ? undefined : evidence).subscribe({
+      next: result => {
+        this.deliveryBusy.set(false);
+        const expectedVersion = proposal.version + (proposal.delivery_status === status ? 0 : 1);
+        if (result.proposal_id !== proposal.proposal_id || result.status !== status || result.version !== expectedVersion || result.changed !== (proposal.delivery_status !== status)) {
+          this.deliveryError.set('תוצאת שינוי המסירה אינה תואמת לגרסת ההצעה. יש לבדוק את המצב מחדש.'); return;
+        }
+        this.deliveryEvidence.set(''); this.deliveryMessage.set('החלטת המסירה נשמרה עם ראייתה. אישור סקירה קודם בוטל אם היה פעיל.'); this.refresh();
+      },
+      error: error => { this.deliveryBusy.set(false); this.deliveryError.set(error instanceof HttpErrorResponse ? error.error?.error?.message_he ?? 'לא ניתן לשנות את מצב המסירה.' : 'לא ניתן לשנות את מצב המסירה.'); },
+    });
+  }
+  ngOnDestroy(): void { this.lifecycleRequest?.unsubscribe(); this.deliveryRequest?.unsubscribe(); this.refRefresh.clear(); this.baseUpdate.clear(); this.state.clear(); }
 }

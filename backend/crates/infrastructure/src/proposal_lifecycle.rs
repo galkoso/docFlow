@@ -233,6 +233,7 @@ impl PgProposalLifecycle {
         ).bind(actor).bind(proposal).fetch_optional(&mut **tx).await?.ok_or(ProposalLifecycleError::NotFound)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn record(
         &self,
         tx: &mut Transaction<'_, Postgres>,
@@ -300,7 +301,7 @@ fn require_role(role: &str) -> Result<(), ProposalLifecycleError> {
 }
 fn valid_sha(value: &str) -> bool {
     (40..=128).contains(&value.len())
-        && value.len() % 2 == 0
+        && value.len().is_multiple_of(2)
         && value
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())

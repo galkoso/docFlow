@@ -28,6 +28,19 @@ describe('Proposal base update API', () => {
     http.verify();
   });
 
+  it('submits a delivery status decision with evidence and actor binding', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const api = TestBed.inject(ProposalApi), http = TestBed.inject(HttpTestingController);
+    api.transitionDelivery('proposal-one', 'actor-one', 12, 'RELEASED', 'https://releases.example.test/1.2.3').subscribe();
+    const request = http.expectOne('/api/v1/proposals/proposal-one/delivery');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Expected-Actor')).toBe('actor-one');
+    expect(request.request.body).toMatchObject({ expected_version: 12, status: 'RELEASED', evidence_reference: 'https://releases.example.test/1.2.3' });
+    expect(request.request.body.request_id).toMatch(/^[0-9a-f-]{36}$/);
+    request.flush({ proposal_id: 'proposal-one', request_id: request.request.body.request_id, status: 'RELEASED', version: 13, changed: true, replayed: false });
+    http.verify();
+  });
+
   it('sends captured proposal refs with actor and idempotency authority', () => {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     const api = TestBed.inject(ProposalApi), http = TestBed.inject(HttpTestingController);

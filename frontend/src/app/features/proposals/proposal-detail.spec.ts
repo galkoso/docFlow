@@ -13,7 +13,7 @@ const detail: ProposalDetail = {
   proposal_id: 'proposal', repository_id: 'repo', number: 1, title: 'הצעה לבדיקת רענון', branch: 'change/refresh', state: 'DRAFT',
   owner_id: 'actor', owner_name: 'בעלים', team_id: 'team', team_name: 'צוות', version: 1, target_branch: 'main', updated_at: '2026-12-01T00:00:00Z',
   base_sha: 'a'.repeat(40), head_sha: 'a'.repeat(40), target_sha: 'a'.repeat(40), description: 'תיאור פרטי של הצעת השינוי', author_id: 'actor',
-  initial_mode: 'manual', ui_impact: 'undecided', links: [], capabilities: { can_edit: true, can_close: false, can_reopen: false },
+  initial_mode: 'manual', ui_impact: 'undecided', delivery_status: 'PLANNED', links: [], capabilities: { can_edit: true, can_close: false, can_reopen: false, can_attest_development: false, can_attest_product: false },
   synchronization: { state: 'in_sync' },
 };
 describe('Proposal detail Git refresh', () => {
@@ -68,6 +68,20 @@ describe('Proposal detail Git refresh', () => {
     const reload = http.expectOne(root); reload.flush({ ...editable, state: 'CLOSED', version: editable.version + 1,
       capabilities: { ...editable.capabilities, can_close: false } });
     harness.detectChanges(); expect(harness.routeNativeElement!.textContent).toContain('ההצעה נסגרה');
+    page.ngOnDestroy(); http.verify();
+  });
+  it('records a product release reference and reloads the delivery status', async () => {
+    const implemented = { ...detail, state: 'MERGED', delivery_status: 'IMPLEMENTED', capabilities: { ...detail.capabilities, can_attest_product: true } };
+    const { harness, page, http } = await create(undefined, implemented);
+    const input = harness.routeNativeElement!.querySelector<HTMLInputElement>('#delivery-release-evidence')!;
+    input.value = 'https://releases.example.test/1.2.3'; input.dispatchEvent(new Event('input')); harness.detectChanges();
+    const button = [...harness.routeNativeElement!.querySelectorAll('button')].find(item => item.textContent?.trim() === 'סימון כשוחרר')!;
+    expect(button.disabled).toBe(false); button.click();
+    const request = http.expectOne('/api/v1/proposals/proposal/delivery');
+    expect(request.request.body).toMatchObject({ expected_version: implemented.version, status: 'RELEASED', evidence_reference: input.value });
+    request.flush({ proposal_id: 'proposal', request_id: request.request.body.request_id, status: 'RELEASED', version: implemented.version + 1, changed: true, replayed: false });
+    http.expectOne(root).flush({ ...implemented, delivery_status: 'RELEASED', version: implemented.version + 1 });
+    harness.detectChanges(); expect(harness.routeNativeElement!.textContent).toContain('RELEASED');
     page.ngOnDestroy(); http.verify();
   });
   it('keeps pinned conflict stages visible while opening the proposal editor in another tab', async () => {

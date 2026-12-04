@@ -1,8 +1,15 @@
 //! Delivery state is evidence about implementation and release, not a synonym
-//! for proposal merge. Provider and product-review evidence must be supplied by
-//! server-side readers before this policy can authorize a transition.
+//! for proposal merge. The persistence layer constructs these evidence facts
+//! from authorized reviewer attestations and validated references; client
+//! booleans must never be trusted directly.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum DeliveryStatus {
     Planned,
     Implemented,
@@ -17,6 +24,127 @@ impl DeliveryStatus {
             Self::Released => "RELEASED",
         }
     }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "PLANNED" => Some(Self::Planned),
+            "IMPLEMENTED" => Some(Self::Implemented),
+            "RELEASED" => Some(Self::Released),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DeliveryTransitionRequest {
+    pub request_id: Uuid,
+    pub expected_version: i64,
+    pub status: DeliveryStatus,
+    pub evidence_reference: Option<String>,
+    #[serde(default)]
+    pub planned_explicit: bool,
+}
+
+impl DeliveryTransitionRequest {
+    pub fn normalize(&mut self) -> Result<(), &'static str> {
+        if self.request_id.is_nil() || self.expected_version < 1 {
+            return Err("INVALID_DELIVERY_TRANSITION");
+        }
+        self.evidence_reference = self
+            .evidence_reference
+            .take()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        if self
+            .evidence_reference
+            .as_ref()
+            .is_some_and(|value| value.len() > 2000 || !secure_reference(value))
+        {
+            return Err("INVALID_DELIVERY_EVIDENCE");
+        }
+        match self.status {
+            DeliveryStatus::Planned => {
+                if !self.planned_explicit || self.evidence_reference.is_some() {
+                    return Err("INVALID_PLANNED_DECISION");
+                }
+            }
+            DeliveryStatus::Implemented | DeliveryStatus::Released => {
+                if self.evidence_reference.is_none() {
+                    return Err("DELIVERY_EVIDENCE_REQUIRED");
+                }
+                if self.planned_explicit {
+                    return Err("INVALID_DELIVERY_TRANSITION");
+                }
+                if self.status == DeliveryStatus::Implemented
+                    && !self
+                        .evidence_reference
+                        .as_deref()
+                        .is_some_and(github_pull_reference)
+                {
+                    return Err("DEVELOPMENT_PULL_REQUEST_REQUIRED");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn fingerprint(&self, organization: Uuid, proposal: Uuid, actor: Uuid) -> String {
+        format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&(
+                    "specspace-delivery-transition-v1",
+                    organization,
+                    proposal,
+                    actor,
+                    self.expected_version,
+                    self.status,
+                    &self.evidence_reference,
+                    self.planned_explicit,
+                ))
+                .expect("bounded delivery transition serializes")
+            )
+        )
+    }
+}
+
+fn github_pull_reference(value: &str) -> bool {
+    let Ok(url) = url::Url::parse(value) else {
+        return false;
+    };
+    let path = url.path_segments().map(Iterator::collect::<Vec<_>>);
+    url.host_str() == Some("github.com")
+        && path.is_some_and(|segments| {
+            segments.len() == 4
+                && !segments[0].is_empty()
+                && !segments[1].is_empty()
+                && segments[2] == "pull"
+                && segments[3].parse::<u64>().is_ok_and(|number| number > 0)
+        })
+}
+
+fn secure_reference(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none()
+    })
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DeliveryTransitionResult {
+    pub proposal_id: Uuid,
+    pub request_id: Uuid,
+    pub status: DeliveryStatus,
+    pub evidence_reference: Option<String>,
+    pub version: i64,
+    pub changed: bool,
+    pub replayed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +178,14 @@ pub fn assess_delivery_transition(
     evidence: DeliveryEvidence,
 ) -> DeliveryDecision {
     if current == requested {
-        return DeliveryDecision::InvalidTransition;
+        return if current == DeliveryStatus::Planned
+            && evidence.planned_explicit
+            && evidence.product_approval
+        {
+            DeliveryDecision::Allowed
+        } else {
+            DeliveryDecision::InvalidTransition
+        };
     }
     match requested {
         DeliveryStatus::Planned => {
@@ -214,5 +349,22 @@ mod tests {
             ),
             DeliveryDecision::InvalidTransition
         );
+    }
+
+    #[test]
+    fn implementation_evidence_must_be_a_github_pull_request_url() {
+        let mut request = DeliveryTransitionRequest {
+            request_id: Uuid::new_v4(),
+            expected_version: 1,
+            status: DeliveryStatus::Implemented,
+            evidence_reference: Some("https://example.test/not-a-pull-request".into()),
+            planned_explicit: false,
+        };
+        assert_eq!(
+            request.normalize(),
+            Err("DEVELOPMENT_PULL_REQUEST_REQUIRED")
+        );
+        request.evidence_reference = Some("https://github.com/example/service/pull/42".into());
+        assert_eq!(request.normalize(), Ok(()));
     }
 }

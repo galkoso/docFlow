@@ -42,7 +42,11 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] Close/reopen with durable actor/reason history, branch retention, exact-head
   reopening and a fresh review cycle (AC-15; inverse restoration proposals remain open).
 - [ ] Inverse restoration proposals and remaining provider synchronization (AC-15,16).
-- [ ] Delivery evidence and PLANNED/IMPLEMENTED/RELEASED policy (AC-20).
+- [x] Durable PLANNED/IMPLEMENTED/RELEASED decisions with domain-qualified
+  Product/Development reviewer attestations, HTTPS evidence references, replay
+  protection, audit/outbox and stale-snapshot invalidation (AC-20 partial).
+- [ ] Verify linked development PR state from its provider and complete delivery
+  lifecycle acceptance for all deployment policies (AC-20).
 - [ ] Keyboard, RTL, narrow-screen and state-isolation verification (AC-18).
 
 ## Stage 3 — external AI bundles

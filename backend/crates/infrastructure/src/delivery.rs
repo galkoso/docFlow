@@ -1,0 +1,206 @@
+//! Durable delivery-status decisions, separate from proposal merge state.
+use specspace_application::delivery::{
+    DeliveryDecision, DeliveryEvidence, DeliveryStatus, DeliveryTransitionRequest,
+    DeliveryTransitionResult, assess_delivery_transition,
+};
+use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use uuid::Uuid;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeliveryError {
+    Invalid(&'static str),
+    NotFound,
+    Forbidden,
+    Stale,
+    StateChanged,
+    Conflict,
+    Unavailable,
+}
+impl From<sqlx::Error> for DeliveryError {
+    fn from(error: sqlx::Error) -> Self {
+        match error.as_database_error().and_then(|e| e.constraint()) {
+            Some("proposal_delivery_actions_organization_id_request_id_key") => Self::Conflict,
+            _ => Self::Unavailable,
+        }
+    }
+}
+
+#[derive(FromRow)]
+struct Current {
+    organization: Uuid,
+    author: Uuid,
+    role: String,
+    domains: Vec<String>,
+    state: String,
+    status: String,
+    version: i64,
+}
+
+#[derive(FromRow)]
+struct Replay {
+    actor_id: Uuid,
+    request_hash: String,
+    from_status: String,
+    to_status: String,
+    resulting_version: i64,
+    evidence_reference: Option<String>,
+}
+
+pub struct PgDelivery {
+    pool: PgPool,
+}
+impl PgDelivery {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    pub async fn transition(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+        mut request: DeliveryTransitionRequest,
+    ) -> Result<DeliveryTransitionResult, DeliveryError> {
+        if actor.is_nil() || proposal.is_nil() {
+            return Err(DeliveryError::Invalid("INVALID_DELIVERY_TRANSITION"));
+        }
+        request.normalize().map_err(DeliveryError::Invalid)?;
+        let mut tx = self.transaction().await?;
+        let current = self.current(&mut tx, actor, proposal).await?;
+        let fingerprint = request.fingerprint(current.organization, proposal, actor);
+        if let Some(replay) = sqlx::query_as::<_, Replay>(
+            "SELECT actor_id,request_hash,from_status,to_status,resulting_version,evidence_reference FROM proposal_delivery_actions
+             WHERE organization_id=$1 AND request_id=$2",
+        )
+        .bind(current.organization)
+        .bind(request.request_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            if replay.actor_id != actor || replay.request_hash != fingerprint {
+                return Err(DeliveryError::Conflict);
+            }
+            let status = DeliveryStatus::parse(&replay.to_status)
+                .ok_or(DeliveryError::Unavailable)?;
+            tx.commit().await?;
+            return Ok(DeliveryTransitionResult {
+                proposal_id: proposal,
+                request_id: request.request_id,
+                status,
+                evidence_reference: replay.evidence_reference,
+                version: replay.resulting_version,
+                changed: replay.from_status != replay.to_status,
+                replayed: true,
+            });
+        }
+        if !matches!(
+            current.state.as_str(),
+            "DRAFT" | "IN_REVIEW" | "CHANGES_REQUESTED" | "APPROVED" | "MERGED"
+        ) {
+            return Err(DeliveryError::StateChanged);
+        }
+        if current.version != request.expected_version || current.version == i64::MAX {
+            return Err(DeliveryError::Stale);
+        }
+        if current.author == actor
+            || !matches!(current.role.as_str(), "REVIEWER" | "MAINTAINER" | "ADMIN")
+        {
+            return Err(DeliveryError::Forbidden);
+        }
+        let product_approval = current.domains.iter().any(|domain| domain == "PRODUCT");
+        let development_attestation = current.domains.iter().any(|domain| domain == "DEVELOPMENT");
+        let next = request.status;
+        let previous = DeliveryStatus::parse(&current.status).ok_or(DeliveryError::Unavailable)?;
+        let evidence = DeliveryEvidence {
+            // A qualified Development reviewer attests that the supplied link
+            // identifies a merged implementation PR. The documentation PR's
+            // own merged state is deliberately not consulted here.
+            merged_development_pr: development_attestation && request.evidence_reference.is_some(),
+            release_reference: request.evidence_reference.is_some(),
+            product_approval,
+            planned_explicit: request.planned_explicit,
+        };
+        match assess_delivery_transition(previous, next, evidence) {
+            DeliveryDecision::Allowed => {}
+            DeliveryDecision::ProductApprovalRequired => return Err(DeliveryError::Forbidden),
+            DeliveryDecision::PlannedMustBeExplicit => {
+                return Err(DeliveryError::Invalid("PLANNED_MUST_BE_EXPLICIT"));
+            }
+            DeliveryDecision::MergedDevelopmentPrRequired => return Err(DeliveryError::Forbidden),
+            DeliveryDecision::ReleaseEvidenceRequired => {
+                return Err(DeliveryError::Invalid("DELIVERY_EVIDENCE_REQUIRED"));
+            }
+            DeliveryDecision::InvalidTransition => return Err(DeliveryError::Stale),
+        }
+
+        let changed = previous != next;
+        let next_version = if changed {
+            current.version + 1
+        } else {
+            current.version
+        };
+        let action_id = Uuid::new_v4();
+        let audit_id = Uuid::new_v4();
+        let event_id = Uuid::new_v4();
+        let payload = serde_json::json!({
+            "action_id": action_id,
+            "from_status": previous.as_str(),
+            "to_status": next.as_str(),
+            "evidence_reference": request.evidence_reference,
+            "resulting_version": next_version,
+        });
+        sqlx::query("INSERT INTO proposal_delivery_actions(id,organization_id,proposal_id,actor_id,request_id,request_hash,from_status,to_status,expected_version,resulting_version,evidence_reference,planned_explicit,audit_id,event_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)")
+            .bind(action_id).bind(current.organization).bind(proposal).bind(actor).bind(request.request_id).bind(&fingerprint)
+            .bind(previous.as_str()).bind(next.as_str()).bind(current.version).bind(next_version)
+            .bind(&request.evidence_reference).bind(request.planned_explicit).bind(audit_id).bind(event_id)
+            .execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,before_ref,after_ref,result) VALUES($1,$2,$3,'PROPOSAL_DELIVERY_CHANGED',$4,$5,$6,'ACCEPTED')")
+            .bind(audit_id).bind(current.organization).bind(actor).bind(proposal).bind(previous.as_str()).bind(next.as_str()).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'PROPOSAL_DELIVERY_CHANGED',$3,$4)")
+            .bind(event_id).bind(current.organization).bind(proposal).bind(payload).execute(&mut *tx).await?;
+        if changed {
+            sqlx::query("UPDATE proposals SET delivery_status=$2,version=$3,updated_at=clock_timestamp() WHERE organization_id=$1 AND id=$4")
+                .bind(current.organization).bind(next.as_str()).bind(next_version).bind(proposal).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(DeliveryTransitionResult {
+            proposal_id: proposal,
+            request_id: request.request_id,
+            status: next,
+            evidence_reference: request.evidence_reference,
+            version: next_version,
+            changed,
+            replayed: false,
+        })
+    }
+
+    async fn current(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        actor: Uuid,
+        proposal: Uuid,
+    ) -> Result<Current, DeliveryError> {
+        sqlx::query_as::<_, Current>(
+            "SELECT p.organization_id AS organization,p.author_id AS author,m.role,m.review_domains AS domains,
+                    p.state,p.delivery_status AS status,p.version
+             FROM proposals p JOIN memberships m ON m.organization_id=p.organization_id AND m.user_id=$1
+             JOIN users u ON u.id=m.user_id AND u.status='ACTIVE'
+             WHERE p.id=$2 FOR UPDATE OF p FOR SHARE OF m,u",
+        )
+        .bind(actor)
+        .bind(proposal)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(DeliveryError::NotFound)
+    }
+
+    async fn transaction(&self) -> Result<Transaction<'_, Postgres>, DeliveryError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET LOCAL lock_timeout='5s'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SET LOCAL statement_timeout='10s'")
+            .execute(&mut *tx)
+            .await?;
+        Ok(tx)
+    }
+}

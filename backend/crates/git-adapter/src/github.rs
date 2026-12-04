@@ -499,8 +499,9 @@ impl GitProvider for GitHub {
                 (None, Some(_), Some(_)) => true,
                 (Some(_), None, Some(_)) | (Some(_), Some(_), None) => true,
                 (Some(base_file), Some(ours_file), Some(theirs_file)) => {
-                    if base_file.2 != ours_file.2
-                        || base_file.2 != theirs_file.2
+                    let ours_mode_changed = base_file.2 != ours_file.2;
+                    let theirs_mode_changed = base_file.2 != theirs_file.2;
+                    if ours_mode_changed && theirs_mode_changed && ours_file.2 != theirs_file.2
                         || [base_file.1, ours_file.1, theirs_file.1]
                             .into_iter()
                             .any(|size| size > 2 * 1024 * 1024)

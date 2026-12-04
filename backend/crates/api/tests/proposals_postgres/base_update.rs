@@ -10,9 +10,22 @@ async fn maintainer_base_update_is_durable_and_publishes_job_result(pool: PgPool
     provisioner.run_once().await.unwrap();
     let proposal = ticket["proposal_id"].as_str().unwrap();
     provider.main.store(1, Ordering::SeqCst);
+    sqlx::query("ALTER TABLE proposals DISABLE TRIGGER merge_proposal_state")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE proposals SET target_sha=$2,version=version+1 WHERE id=$1")
         .bind(Uuid::parse_str(proposal).unwrap())
         .bind(NEW)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE proposals SET state='APPROVED' WHERE id=$1")
+        .bind(Uuid::parse_str(proposal).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE proposals ENABLE TRIGGER merge_proposal_state")
         .execute(&pool)
         .await
         .unwrap();
@@ -65,7 +78,7 @@ async fn maintainer_base_update_is_durable_and_publishes_job_result(pool: PgPool
     assert_eq!(head, MERGED);
     assert_eq!(base, NEW);
     assert_eq!(target, NEW);
-    assert_eq!(state, "DRAFT");
+    assert_eq!(state, "IN_REVIEW");
     assert!(active_snapshot.is_none());
     let write_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM proposal_base_update_writes WHERE operation_id=$1",

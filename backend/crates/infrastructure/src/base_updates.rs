@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use specspace_application::comparison_reader::{BoundProviderFactory, RepositoryBinding};
 use specspace_domain::BranchName;
-use specspace_git_adapter::{CommitSha, GitError};
+use specspace_git_adapter::{CommitSha, GitError, GitProvider};
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::watch;
@@ -20,6 +20,8 @@ pub enum BaseUpdateError {
     Busy,
     IdempotencyMismatch,
     Unavailable,
+    ConflictStageMissing,
+    ConflictStageUnsupported,
     LeaseLost,
 }
 impl From<sqlx::Error> for BaseUpdateError {
@@ -46,6 +48,22 @@ pub struct BaseUpdateAccepted {
 pub struct BaseUpdateRequest {
     pub expected_head: String,
     pub expected_target: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct BaseConflictContent {
+    pub path: String,
+    pub base: Option<String>,
+    pub ours: Option<String>,
+    pub theirs: Option<String>,
+}
+
+#[derive(FromRow)]
+struct ConflictContentScope {
+    repository: Uuid,
+    remote_id: String,
+    installation_id: String,
+    conflict_manifest: Value,
 }
 
 #[derive(FromRow)]
@@ -158,6 +176,77 @@ impl PgBaseUpdates {
                 .ok_or(BaseUpdateError::IdempotencyMismatch),
             result => result,
         }
+    }
+
+    pub async fn conflict_content(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+        path: &str,
+        providers: Arc<dyn BoundProviderFactory>,
+    ) -> Result<BaseConflictContent, BaseUpdateError> {
+        if actor.is_nil() || proposal.is_nil() {
+            return Err(BaseUpdateError::Invalid);
+        }
+        let path = specspace_domain::RepositoryPath::parse(path.to_owned())
+            .map_err(|_| BaseUpdateError::Invalid)?;
+        let scope: ConflictContentScope = sqlx::query_as("SELECT i.repository_id AS repository,i.remote_id,i.installation_id,x.conflict_manifest FROM proposal_base_update_intents i JOIN proposal_base_update_results x ON x.operation_id=i.operation_id JOIN proposals p ON p.id=i.proposal_id AND p.organization_id=i.organization_id JOIN repositories r ON r.id=i.repository_id AND r.organization_id=i.organization_id JOIN memberships m ON m.organization_id=i.organization_id AND m.user_id=$1 JOIN users u ON u.id=m.user_id WHERE i.proposal_id=$2 AND x.disposition='CONFLICT' AND u.status='ACTIVE' AND r.provider='GITHUB' AND r.default_branch='main' ORDER BY x.created_at DESC LIMIT 1")
+            .bind(actor).bind(proposal).fetch_optional(&self.pool).await?.ok_or(BaseUpdateError::NotFound)?;
+        let manifest = scope.conflict_manifest;
+        let file = manifest
+            .get("files")
+            .and_then(Value::as_array)
+            .and_then(|files| {
+                files
+                    .iter()
+                    .find(|file| file.get("path").and_then(Value::as_str) == Some(path.as_str()))
+            })
+            .ok_or(BaseUpdateError::ConflictStageMissing)?;
+        let commit = |key: &str| -> Result<CommitSha, BaseUpdateError> {
+            manifest
+                .get(key)
+                .and_then(Value::as_str)
+                .ok_or(BaseUpdateError::ConflictStageMissing)
+                .and_then(|sha| {
+                    CommitSha::parse(sha.to_owned()).map_err(|_| BaseUpdateError::Unavailable)
+                })
+        };
+        let binding = RepositoryBinding {
+            repository: scope.repository,
+            remote_id: scope
+                .remote_id
+                .parse()
+                .map_err(|_| BaseUpdateError::Unavailable)?,
+            installation_id: scope
+                .installation_id
+                .parse()
+                .map_err(|_| BaseUpdateError::Unavailable)?,
+        };
+        let provider = providers
+            .provider_bound(&binding)
+            .await
+            .map_err(|_| BaseUpdateError::Unavailable)?;
+        let base_sha = commit("base_sha")?;
+        let ours_sha = commit("ours_sha")?;
+        let theirs_sha = commit("theirs_sha")?;
+        let base =
+            read_conflict_stage(provider.as_ref(), &path, &base_sha, file, "base_blob_sha").await?;
+        let ours =
+            read_conflict_stage(provider.as_ref(), &path, &ours_sha, file, "ours_blob_sha").await?;
+        let theirs = read_conflict_stage(
+            provider.as_ref(),
+            &path,
+            &theirs_sha,
+            file,
+            "theirs_blob_sha",
+        )
+        .await?;
+        Ok(BaseConflictContent {
+            path: path.as_str().to_owned(),
+            base,
+            ours,
+            theirs,
+        })
     }
 
     async fn replay(
@@ -646,6 +735,28 @@ fn request_hash(actor: Uuid, proposal: Uuid, request: &BaseUpdateRequest) -> Str
     }
     format!("{:x}", h.finalize())
 }
+
+async fn read_conflict_stage(
+    provider: &dyn GitProvider,
+    path: &specspace_domain::RepositoryPath,
+    commit: &CommitSha,
+    file: &Value,
+    blob_key: &str,
+) -> Result<Option<String>, BaseUpdateError> {
+    match file.get(blob_key) {
+        Some(Value::Null) => return Ok(None),
+        Some(Value::String(sha)) if CommitSha::parse(sha.clone()).is_ok() => {}
+        _ => return Err(BaseUpdateError::ConflictStageMissing),
+    }
+    let bytes = provider
+        .read_bytes(commit, path, 2 * 1024 * 1024)
+        .await
+        .map_err(|_| BaseUpdateError::Unavailable)?;
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| BaseUpdateError::ConflictStageUnsupported)
+}
+
 fn provider_error(_: GitError) -> BaseUpdateError {
     BaseUpdateError::Unavailable
 }

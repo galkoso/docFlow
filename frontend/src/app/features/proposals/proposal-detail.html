@@ -81,13 +81,23 @@
       <p>הענף: <bdi>{{ conflicts.oursSha }}</bdi> · main: <bdi>{{ conflicts.theirsSha }}</bdi></p>
       @if (conflicts.files.length) {
         <ul>@for (file of conflicts.files; track file.path) {
-          <li><bdi>{{ file.path }}</bdi>
+          <li><button type="button" (click)="baseUpdate.selectConflict(file.path)" [attr.aria-pressed]="baseUpdate.selectedConflictPath() === file.path"><bdi>{{ file.path }}</bdi></button>
             <dl><dt>Base blob</dt><dd><code>{{ file.baseBlobSha ?? 'הקובץ לא קיים בבסיס' }}</code></dd>
               <dt>Ours blob</dt><dd><code>{{ file.oursBlobSha ?? 'הקובץ נמחק בענף' }}</code></dd>
               <dt>Theirs blob</dt><dd><code>{{ file.theirsBlobSha ?? 'הקובץ נמחק ב־main' }}</code></dd></dl>
           </li>
         }</ul>
       } @else {<p>הספק אישר קונפליקט, אך פרטי הקבצים לא זמינים כרגע.</p>}
+      @if (baseUpdate.conflictContentLoading()) {<p role="status">טוענים את שלושת שלבי הקובץ מהגרסאות השמורות…</p>}
+      @if (baseUpdate.conflictContentError(); as error) {<p role="alert">{{ error }}</p>}
+      @if (baseUpdate.conflictContent(); as content) {
+        <h3><bdi>{{ content.path }}</bdi></h3>
+        <div class="conflict-stages" aria-label="תוכן שלושת שלבי הקונפליקט">
+          <article><h4>Base — הבסיס המשותף</h4><pre>{{ content.base ?? 'הקובץ לא קיים בבסיס' }}</pre></article>
+          <article><h4>Ours — ענף ההצעה</h4><pre>{{ content.ours ?? 'הקובץ נמחק בענף' }}</pre></article>
+          <article><h4>Theirs — main</h4><pre>{{ content.theirs ?? 'הקובץ נמחק ב־main' }}</pre></article>
+        </div>
+      }
     </section>
   }
   @if (proposal.synchronization.main_error_code) {<p class="notice" role="status">לא ניתן לבדוק כרגע את הגרסה העדכנית של <bdi>main</bdi>.</p>}

@@ -16,4 +16,15 @@ describe('Proposal base update API', () => {
     request.flush({ job_id: 'job', operation_id: 'operation', proposal_id: 'proposal', replayed: false });
     http.verify();
   });
+
+  it('reads conflict stages by canonical path under the expected actor', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const api = TestBed.inject(ProposalApi), http = TestBed.inject(HttpTestingController);
+    api.conflictContent('proposal-one', 'actor-one', 'docs/overview.md').subscribe();
+    const request = http.expectOne('/api/v1/proposals/proposal-one/conflicts/content?path=docs/overview.md');
+    expect(request.request.method).toBe('GET');
+    expect(request.request.headers.get('X-Expected-Actor')).toBe('actor-one');
+    request.flush({ path: 'docs/overview.md', base: 'base', ours: 'ours', theirs: 'theirs' });
+    http.verify();
+  });
 });

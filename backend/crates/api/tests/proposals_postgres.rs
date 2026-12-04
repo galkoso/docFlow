@@ -152,11 +152,16 @@ impl GitProvider for Provider {
     }
     async fn read_bytes(
         &self,
-        _: &CommitSha,
+        commit: &CommitSha,
         _: &RepositoryPath,
         _: usize,
     ) -> Result<Vec<u8>, GitError> {
-        panic!("creation must not load assets")
+        match commit.as_str() {
+            OLD => Ok(b"ours text\n".to_vec()),
+            NEW => Ok(b"theirs text\n".to_vec()),
+            MERGED => Ok(b"base text\n".to_vec()),
+            _ => panic!("unexpected conflict stage commit"),
+        }
     }
     async fn list_files(&self, _: &CommitSha) -> Result<Vec<FileEntry>, GitError> {
         panic!("creation must not load the tree")
@@ -211,7 +216,7 @@ impl GitProvider for Provider {
         })
     }
     async fn merge_base(&self, _: &CommitSha, _: &CommitSha) -> Result<CommitSha, GitError> {
-        CommitSha::parse(OLD)
+        CommitSha::parse(MERGED)
     }
     async fn merge_conflict_stages(
         &self,
@@ -221,9 +226,9 @@ impl GitProvider for Provider {
     ) -> Result<Option<Vec<specspace_git_adapter::MergeConflictEntry>>, GitError> {
         Ok(Some(vec![specspace_git_adapter::MergeConflictEntry {
             path: RepositoryPath::parse("docs/overview.md").unwrap(),
-            base_blob: Some(CommitSha::parse(OLD)?),
-            ours_blob: Some(CommitSha::parse(NEW)?),
-            theirs_blob: Some(CommitSha::parse(MERGED)?),
+            base_blob: Some(CommitSha::parse(MERGED)?),
+            ours_blob: Some(CommitSha::parse(OLD)?),
+            theirs_blob: Some(CommitSha::parse(NEW)?),
         }]))
     }
     async fn is_ancestor(&self, _: &CommitSha, _: &CommitSha) -> Result<bool, GitError> {

@@ -10,4 +10,9 @@ section { margin-block: 2rem; } h2 { font-size: 1.15rem; }
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .75rem 1rem; }
 dd { margin: 0; overflow-wrap: anywhere; } dt { color: #697586; }
 .external-link { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.conflict-stages { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.conflict-stages article { min-width: 0; border: 1px solid #cdd7df; border-radius: 6px; padding: .75rem; background: #fff; }
+.conflict-stages pre { max-height: 32rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; direction: ltr; text-align: left; }
+code { overflow-wrap: anywhere; }
 @media (max-width: 500px) { dl { grid-template-columns: 1fr; gap: .25rem; } dd { margin-bottom: .75rem; } }
+@media (max-width: 800px) { .conflict-stages { grid-template-columns: 1fr; } }

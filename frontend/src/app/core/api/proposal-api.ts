@@ -13,6 +13,7 @@ export type CreationAccepted = components['schemas']['CreationAccepted'];
 export type RefRefreshResult = components['schemas']['RefRefreshResult'];
 export type RefreshBaseAccepted = components['schemas']['RefreshBaseAccepted'];
 export type BaseUpdateJobStatus = JobStatus;
+export type ConflictContent = components['schemas']['ConflictContent'];
 export interface ProposalFilters { repository_id?: string; state?: string; owner_id?: string; team_id?: string; q?: string; cursor?: string; }
 
 @Injectable({ providedIn: 'root' })
@@ -46,6 +47,11 @@ export class ProposalApi {
   }
   baseUpdateJob(id: string) {
     return this.http.get<BaseUpdateJobStatus>(`/api/v1/jobs/${encodeURIComponent(id)}`);
+  }
+  conflictContent(id: string, actor: string, path: string) {
+    const params = new HttpParams().set('path', path);
+    return this.http.get<ConflictContent>(`/api/v1/proposals/${encodeURIComponent(id)}/conflicts/content`,
+      { params, headers: { 'X-Expected-Actor': actor } });
   }
   job(id: string) { return this.http.get<JobStatus>(`/api/v1/jobs/${encodeURIComponent(id)}`); }
 }

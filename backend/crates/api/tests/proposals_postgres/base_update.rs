@@ -170,7 +170,7 @@ async fn conflict_receipt_exposes_bounded_base_ours_and_theirs_blob_stages(pool:
     worker.run_once().await.unwrap();
     let (_, job) = get(&app, &user, &location).await;
     assert_eq!(job["base_update"]["disposition"], "CONFLICT");
-    assert_eq!(job["base_update"]["conflict_manifest"]["base_sha"], OLD);
+    assert_eq!(job["base_update"]["conflict_manifest"]["base_sha"], MERGED);
     assert_eq!(job["base_update"]["conflict_manifest"]["ours_sha"], OLD);
     assert_eq!(job["base_update"]["conflict_manifest"]["theirs_sha"], NEW);
     assert_eq!(
@@ -179,14 +179,35 @@ async fn conflict_receipt_exposes_bounded_base_ours_and_theirs_blob_stages(pool:
     );
     assert_eq!(
         job["base_update"]["conflict_manifest"]["files"][0]["base_blob_sha"],
-        OLD
+        MERGED
     );
     assert_eq!(
         job["base_update"]["conflict_manifest"]["files"][0]["ours_blob_sha"],
-        NEW
+        OLD
     );
     assert_eq!(
         job["base_update"]["conflict_manifest"]["files"][0]["theirs_blob_sha"],
-        MERGED
+        NEW
     );
+    let content_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/conflicts/content?path=docs%2Foverview.md"
+                ))
+                .header("Cookie", format!("specspace-session={}", user.token))
+                .header("X-Expected-Actor", user.actor.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(content_response.status(), StatusCode::OK);
+    let (_, content) = json(content_response).await;
+    assert_eq!(content["path"], "docs/overview.md");
+    assert_eq!(content["base"], "base text\n");
+    assert_eq!(content["ours"], "ours text\n");
+    assert_eq!(content["theirs"], "theirs text\n");
 }

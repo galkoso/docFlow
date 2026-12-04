@@ -1,10 +1,10 @@
 use crate::{ApiError, AppState, ErrorBody, auth, proposals};
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use specspace_infrastructure::base_updates::{
@@ -13,10 +13,15 @@ use specspace_infrastructure::base_updates::{
 use uuid::Uuid;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route(
-        "/api/v1/proposals/{proposal}/refresh-base",
-        post(request).layer(DefaultBodyLimit::max(4096)),
-    )
+    Router::new()
+        .route(
+            "/api/v1/proposals/{proposal}/refresh-base",
+            post(request).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/api/v1/proposals/{proposal}/conflicts/content",
+            get(conflict_content),
+        )
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -133,6 +138,12 @@ fn store_error(error: BaseUpdateError) -> Response {
             "BASE_UPDATE_UNAVAILABLE",
             true,
         ),
+        BaseUpdateError::ConflictStageMissing => {
+            (StatusCode::NOT_FOUND, "CONFLICT_STAGE_NOT_FOUND", false)
+        }
+        BaseUpdateError::ConflictStageUnsupported => {
+            (StatusCode::CONFLICT, "CONFLICT_STAGE_UNSUPPORTED", false)
+        }
     };
     problem(status, code, retryable)
 }
@@ -160,6 +171,60 @@ pub struct BaseUpdateResult {
     pub new_head_sha: Option<String>,
     pub observed_main_sha: Option<String>,
     pub conflict_manifest: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConflictContentQuery {
+    path: String,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ConflictContent {
+    pub path: String,
+    pub base: Option<String>,
+    pub ours: Option<String>,
+    pub theirs: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/proposals/{proposal}/conflicts/content",
+    operation_id = "getProposalConflictContent",
+    security(("sessionCookie" = [])),
+    params(("proposal" = Uuid, Path), ("path" = String, Query), ("X-Expected-Actor" = Uuid, Header)),
+    responses((status = 200, body = ConflictContent), (status = 400, body = ErrorBody), (status = 401, body = ErrorBody), (status = 403, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody), (status = 503, body = ErrorBody))
+)]
+pub(crate) async fn conflict_content(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+    query: Result<Query<ConflictContentQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let actor = match auth::authenticate(&state, &headers).await {
+        Ok(actor) => actor,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = auth::verify_actor(&headers, &actor) {
+        return error.into_response();
+    }
+    let (Ok(Path(proposal)), Ok(Query(query))) = (path, query) else {
+        return proposals::invalid_query();
+    };
+    match state
+        .base_updates
+        .conflict_content(actor.user_id, proposal, &query.path, state.bound_source())
+        .await
+    {
+        Ok(content) => Json(ConflictContent {
+            path: content.path,
+            base: content.base,
+            ours: content.ours,
+            theirs: content.theirs,
+        })
+        .into_response(),
+        Err(error) => store_error(error),
+    }
 }
 
 #[derive(sqlx::FromRow)]

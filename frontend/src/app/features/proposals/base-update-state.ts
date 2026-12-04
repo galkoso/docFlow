@@ -1,7 +1,7 @@
 import { inject, Injectable, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Subscription } from 'rxjs';
-import { BaseUpdateJobStatus, ProposalApi, RefreshBaseAccepted } from '../../core/api/proposal-api';
+import { BaseUpdateJobStatus, ConflictContent, ProposalApi, RefreshBaseAccepted } from '../../core/api/proposal-api';
 
 export interface ConflictStageFile {
   path: string;
@@ -34,6 +34,10 @@ export class BaseUpdateState {
   readonly completed = signal(false);
   readonly authRequired = signal(false);
   readonly conflictManifest = signal<BaseConflictManifest | null>(null);
+  readonly selectedConflictPath = signal<string | null>(null);
+  readonly conflictContent = signal<ConflictContent | null>(null);
+  readonly conflictContentLoading = signal(false);
+  readonly conflictContentError = signal<string | null>(null);
 
   scope(actor: string, proposal: string): void {
     if (this.actor === actor && this.proposal === proposal) return;
@@ -45,11 +49,14 @@ export class BaseUpdateState {
     this.key = null; this.jobId = null; this.busy.set(false); this.phase.set(''); this.error.set(null);
     this.completed.set(false); this.authRequired.set(false);
     this.conflictManifest.set(null);
+    this.selectedConflictPath.set(null); this.conflictContent.set(null);
+    this.conflictContentLoading.set(false); this.conflictContentError.set(null);
   }
   update(expectedHead: string, expectedTarget: string): void {
     if (!this.actor || !this.proposal || this.busy()) return;
     this.expectedHead = expectedHead; this.expectedTarget = expectedTarget;
-    this.busy.set(true); this.error.set(null); this.conflictManifest.set(null); clearTimeout(this.timer);
+    this.busy.set(true); this.error.set(null); this.conflictManifest.set(null);
+    this.selectedConflictPath.set(null); this.conflictContent.set(null); clearTimeout(this.timer);
     const generation = this.generation;
     if (this.jobId) { this.poll(generation, 0); return; }
     this.key ??= crypto.randomUUID(); this.phase.set('SENDING');
@@ -74,7 +81,9 @@ export class BaseUpdateState {
         if (!this.validStatus(result)) { this.uncertain(); return; }
         this.phase.set(result.phase);
         if (result.state === 'SUCCEEDED' || result.state === 'FAILED') {
-          this.conflictManifest.set(this.parseConflictManifest(result.base_update?.conflict_manifest));
+          const manifest = this.parseConflictManifest(result.base_update?.conflict_manifest);
+          this.conflictManifest.set(manifest);
+          if (manifest?.files.length) this.selectConflict(manifest.files[0].path);
           this.busy.set(false); this.completed.set(true); this.key = null; this.jobId = null; return;
         }
         if (checks >= 90) { this.busy.set(false); return; }
@@ -88,6 +97,23 @@ export class BaseUpdateState {
     return value?.job_id === this.jobId && typeof value.proposal_id === 'string'
       && typeof value.state === 'string' && ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED'].includes(value.state)
       && typeof value.phase === 'string';
+  }
+  selectConflict(path: string): void {
+    if (!this.actor || !this.proposal || !this.conflictManifest()?.files.some(file => file.path === path)) return;
+    this.selectedConflictPath.set(path); this.conflictContent.set(null);
+    this.conflictContentLoading.set(true); this.conflictContentError.set(null);
+    const generation = this.generation;
+    this.requests.add(this.api.conflictContent(this.proposal, this.actor, path).subscribe({
+      next: content => {
+        if (generation !== this.generation || content.path !== this.selectedConflictPath()) return;
+        this.conflictContent.set(content); this.conflictContentLoading.set(false);
+      },
+      error: () => {
+        if (generation !== this.generation) return;
+        this.conflictContentLoading.set(false);
+        this.conflictContentError.set('לא ניתן לטעון את שלבי הקובץ. אפשר לבחור שוב את הקובץ.');
+      },
+    }));
   }
   private parseConflictManifest(value: unknown): BaseConflictManifest | null {
     if (!value || typeof value !== 'object') return null;

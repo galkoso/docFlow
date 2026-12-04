@@ -13,8 +13,8 @@ use specspace_domain::BranchName;
 use specspace_git_adapter::{
     CommitSha,
     pull_requests::{
-        PullRequest, PullRequestContent, PullRequestNumber, PullRequestProvider, PullRequestScope,
-        PullRequestState,
+        PullRequest, PullRequestContent, PullRequestMergeProvider, PullRequestNumber,
+        PullRequestProvider, PullRequestScope, PullRequestState,
     },
 };
 use std::sync::Arc;
@@ -36,6 +36,16 @@ pub trait PrProviderFactory: Send + Sync {
         &self,
         binding: &RepositoryBinding,
     ) -> Result<Arc<dyn PullRequestProvider>, PrProviderError>;
+}
+
+/// Server-bound squash-merge capability. This factory only resolves a provider;
+/// it does not authorize or journal a merge operation.
+#[async_trait]
+pub trait PrMergeProviderFactory: Send + Sync {
+    async fn pr_merge_provider_bound(
+        &self,
+        binding: &RepositoryBinding,
+    ) -> Result<Arc<dyn PullRequestMergeProvider>, PrProviderError>;
 }
 
 #[derive(Clone, PartialEq, Eq)]

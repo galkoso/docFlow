@@ -4,7 +4,7 @@ use specspace_application::{
     comparison_reader::{BoundProviderFactory, ComparisonReadError, RepositoryBinding},
     native_enforcement::{EnforcementProviderError, EnforcementProviderFactory},
     pr_lifecycle::PrLifecycleProviderFactory,
-    pr_sync::{PrProviderError, PrProviderFactory},
+    pr_sync::{PrMergeProviderFactory, PrProviderError, PrProviderFactory},
     reader::BookProviderFactory,
     review_check_publication::{CheckProviderError, CheckProviderFactory},
 };
@@ -14,7 +14,7 @@ use specspace_git_adapter::{
     checks::ReviewCheckProvider,
     enforcement::NativeEnforcementProvider,
     github::GitHub,
-    pull_requests::{PullRequestLifecycleProvider, PullRequestProvider},
+    pull_requests::{PullRequestLifecycleProvider, PullRequestMergeProvider, PullRequestProvider},
 };
 use sqlx::{FromRow, PgPool};
 use std::{
@@ -194,6 +194,16 @@ impl PrProviderFactory for PgGitHubSource {
     ) -> Result<Arc<dyn PullRequestProvider>, PrProviderError> {
         let provider = self.connect_bound(binding).await?;
         Ok(provider)
+    }
+}
+
+#[async_trait]
+impl PrMergeProviderFactory for PgGitHubSource {
+    async fn pr_merge_provider_bound(
+        &self,
+        binding: &RepositoryBinding,
+    ) -> Result<Arc<dyn PullRequestMergeProvider>, PrProviderError> {
+        Ok(self.connect_bound(binding).await?)
     }
 }
 

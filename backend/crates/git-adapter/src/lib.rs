@@ -96,6 +96,21 @@ pub enum FileMode {
     Executable,
 }
 
+/// Result of merging an exact target commit into an exact branch head. Conflict
+/// entries expose bounded stage identifiers so the application can show base,
+/// ours, and theirs without treating provider bytes as user-approved content.
+pub struct MergeIntoBranchResult {
+    pub head: CommitSha,
+    pub conflicts: Vec<MergeConflictEntry>,
+}
+
+pub struct MergeConflictEntry {
+    pub path: RepositoryPath,
+    pub base_blob: Option<CommitSha>,
+    pub ours_blob: Option<CommitSha>,
+    pub theirs_blob: Option<CommitSha>,
+}
+
 pub struct FileEntry {
     pub path: RepositoryPath,
     pub blob_sha: CommitSha,
@@ -129,6 +144,15 @@ pub trait GitProvider: Send + Sync {
         source: &CommitSha,
     ) -> Result<CommitSha, GitError>;
     async fn commit(&self, request: CommitRequest<'_>) -> Result<CommitSha, GitError>;
+    /// Merge `target` into `branch` only when it is still at `expected_head`.
+    /// Implementations must never force-update the ref and must verify a
+    /// successful write before returning a new head.
+    async fn merge_into_branch(
+        &self,
+        branch: &BranchName,
+        expected_head: &CommitSha,
+        target: &CommitSha,
+    ) -> Result<MergeIntoBranchResult, GitError>;
     async fn read_text(
         &self,
         commit: &CommitSha,

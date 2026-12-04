@@ -1,6 +1,6 @@
 use crate::{
     CommitMetadata, CommitReceipt, CommitRequest, CommitSha, FileChange, FileEntry, GitError,
-    GitProvider,
+    GitProvider, MergeIntoBranchResult,
 };
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -403,6 +403,37 @@ impl GitProvider for GitHub {
             return Err(GitError::ResultUnknown);
         }
         Ok(committed)
+    }
+
+    async fn merge_into_branch(
+        &self,
+        branch: &BranchName,
+        expected_head: &CommitSha,
+        target: &CommitSha,
+    ) -> Result<MergeIntoBranchResult, GitError> {
+        if self.branch_head(branch).await? != *expected_head {
+            return Err(GitError::HeadMismatch);
+        }
+        let response = self.client.post(format!("{}/repos/{}/merges", self.rest_base, self.repository))
+            .json(&json!({"base": branch.as_str(), "head": target.as_str(), "commit_message": "Update proposal branch with main"}))
+            .send().await.map_err(|_| GitError::ResultUnknown)?;
+        if response.status() == StatusCode::CONFLICT {
+            return Err(GitError::ProviderRejected);
+        }
+        let data = Self::response(response, true).await?;
+        let merged = CommitSha::parse(data["sha"].as_str().ok_or(GitError::ResultUnknown)?)
+            .map_err(|_| GitError::ResultUnknown)?;
+        let actual = self
+            .branch_head(branch)
+            .await
+            .map_err(GitError::uncertain_readback)?;
+        if actual != merged {
+            return Err(GitError::ResultUnknown);
+        }
+        Ok(MergeIntoBranchResult {
+            head: merged,
+            conflicts: Vec::new(),
+        })
     }
 
     async fn read_text(

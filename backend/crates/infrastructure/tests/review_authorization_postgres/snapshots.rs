@@ -122,6 +122,14 @@ impl GitProvider for Source {
     async fn commit_receipt(&self, _: &CommitSha) -> Result<CommitReceipt, GitError> {
         panic!("no write receipts needed")
     }
+    async fn merge_into_branch(
+        &self,
+        _: &BranchName,
+        _: &CommitSha,
+        _: &CommitSha,
+    ) -> Result<specspace_git_adapter::MergeIntoBranchResult, GitError> {
+        Err(GitError::ProviderRejected)
+    }
     async fn merge_base(&self, left: &CommitSha, right: &CommitSha) -> Result<CommitSha, GitError> {
         assert_eq!(left, &sha(2));
         assert_eq!(right, &sha(1));

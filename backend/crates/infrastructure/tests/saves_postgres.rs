@@ -315,6 +315,14 @@ impl GitProvider for Provider {
             ),
         })
     }
+    async fn merge_into_branch(
+        &self,
+        _: &BranchName,
+        _: &CommitSha,
+        _: &CommitSha,
+    ) -> Result<specspace_git_adapter::MergeIntoBranchResult, GitError> {
+        Err(GitError::ProviderRejected)
+    }
     async fn merge_base(&self, _: &CommitSha, _: &CommitSha) -> Result<CommitSha, GitError> {
         Err(GitError::ProviderRejected)
     }

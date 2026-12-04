@@ -31,7 +31,11 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] Atomic commits with expected head/version and no-op detection.
 - [ ] Raw/readable diff, snapshot discussions and outdated anchors (AC-14).
 - [ ] Independent qualified reviewers, section reviews, approval invalidation (AC-05,10,19).
-- [ ] PR/check integration, base updates, three-way conflicts and serialized merge (AC-11,12).
+- [x] Maintainer-only, durable expected-head base refresh with pinned Base/Ours/Theirs
+  conflict stages (AC-11, MERGE-07; conflict inspection is complete).
+- [ ] User conflict-resolution commit, reference validation and fresh approval cycle
+  (MERGE-08).
+- [ ] PR/check integration and end-to-end serialized merge acceptance (AC-05,12).
 - [ ] Close/reopen, inverse restoration proposals, provider synchronization (AC-15,16).
 - [ ] Delivery evidence and PLANNED/IMPLEMENTED/RELEASED policy (AC-20).
 - [ ] Keyboard, RTL, narrow-screen and state-isolation verification (AC-18).

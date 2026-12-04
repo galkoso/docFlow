@@ -9,6 +9,7 @@ use axum::{
 use specspace_application::{
     comparison_reader::RepositoryBinding,
     delivery::{DeliveryStatus, DeliveryTransitionRequest},
+    pr_sync::PrProviderError,
 };
 use specspace_git_adapter::pull_requests::{
     PullRequestNumber, PullRequestRepositoryScope, PullRequestState,
@@ -67,7 +68,31 @@ pub(crate) async fn transition(
             Ok(context) => context,
             Err(error) => return failure(error),
         };
-        match verify_merged_development_pr(&state, &context).await {
+        let Some((owner, repository)) = body.development_pull_request_repository() else {
+            return failure(DeliveryError::Invalid("DEVELOPMENT_PULL_REQUEST_REQUIRED"));
+        };
+        let installation_id = match context.installation_id.parse::<u64>() {
+            Ok(id) => id,
+            Err(_) => return failure(DeliveryError::Unavailable),
+        };
+        let binding = match state
+            .development_repository_resolver()
+            .resolve(context.organization, installation_id, &owner, &repository)
+            .await
+        {
+            Ok(binding) => binding,
+            Err(PrProviderError::BindingChanged) => return failure(DeliveryError::Stale),
+            Err(PrProviderError::Source(_)) => return failure(DeliveryError::Unavailable),
+        };
+        if binding.repository.is_nil()
+            || binding.remote_id == 0
+            || binding.installation_id != installation_id
+        {
+            return failure(DeliveryError::Stale);
+        }
+        let mut context = context;
+        context.development_repository = Some(binding.clone());
+        match verify_merged_development_pr(&state, &binding, &context).await {
             Ok(()) => Some(context),
             Err(error) => return failure(error),
         }
@@ -90,27 +115,19 @@ pub(crate) async fn transition(
 
 async fn verify_merged_development_pr(
     state: &AppState,
+    binding: &RepositoryBinding,
     context: &DeliveryProviderContext,
 ) -> Result<(), DeliveryError> {
-    let (Ok(remote_id), Ok(installation_id), Ok(number)) = (
-        context.remote_id.parse::<u64>(),
-        context.installation_id.parse::<u64>(),
-        PullRequestNumber::new(context.pull_request_number),
-    ) else {
+    let Ok(number) = PullRequestNumber::new(context.pull_request_number) else {
         return Err(DeliveryError::Unavailable);
-    };
-    let binding = RepositoryBinding {
-        repository: context.repository,
-        remote_id,
-        installation_id,
     };
     let provider = state
         .pr_lifecycle_provider_factory()
-        .pr_lifecycle_provider_bound(&binding)
+        .pr_lifecycle_provider_bound(binding)
         .await
         .map_err(|_| DeliveryError::Unavailable)?;
-    let scope =
-        PullRequestRepositoryScope::new(remote_id).map_err(|_| DeliveryError::Unavailable)?;
+    let scope = PullRequestRepositoryScope::new(binding.remote_id)
+        .map_err(|_| DeliveryError::Unavailable)?;
     let pull_request = provider
         .pull_request_lifecycle_in_repository(&scope, number)
         .await
@@ -120,7 +137,7 @@ async fn verify_merged_development_pr(
     };
     if pull_request.state != PullRequestState::Merged
         || pull_request.merged_at.is_none()
-        || pull_request.repository_id != remote_id
+        || pull_request.repository_id != binding.remote_id
         || !pull_request
             .url
             .eq_ignore_ascii_case(&context.evidence_reference)
@@ -129,7 +146,7 @@ async fn verify_merged_development_pr(
     }
     let git = state
         .bound_source()
-        .provider_bound(&binding)
+        .provider_bound(binding)
         .await
         .map_err(|_| DeliveryError::Unavailable)?;
     let main = git

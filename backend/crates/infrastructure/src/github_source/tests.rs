@@ -130,6 +130,31 @@ async fn frozen_binding_is_rechecked_before_credential_selection(pool: PgPool) {
             BookError::RepositoryNotConfigured
         ))
     ));
+    let development_repository = Uuid::new_v4();
+    sqlx::query("INSERT INTO development_repositories(id,organization_id,provider,remote_id,installation_id,github_full_name) VALUES($1,$2,'GITHUB','43','7','example/service')")
+        .bind(development_repository).bind(org).execute(&pool).await.unwrap();
+    let development_binding = RepositoryBinding {
+        repository: development_repository,
+        remote_id: 43,
+        installation_id: 7,
+    };
+    assert!(matches!(
+        source
+            .pr_lifecycle_provider_bound(&development_binding)
+            .await,
+        Err(PrProviderError::Source(BookError::RepositoryNotConfigured))
+    ));
+    sqlx::query("UPDATE development_repositories SET remote_id='44' WHERE id=$1")
+        .bind(development_repository)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        source
+            .pr_lifecycle_provider_bound(&development_binding)
+            .await,
+        Err(PrProviderError::BindingChanged)
+    ));
     for (remote, installation, branch) in [
         ("43", "7", "main"),
         ("42", "8", "main"),
@@ -186,5 +211,54 @@ async fn frozen_binding_is_rechecked_before_credential_selection(pool: PgPool) {
     assert!(matches!(
         source.enforcement_provider_bound(&binding).await,
         Err(EnforcementProviderError::Source(BookError::NotFound))
+    ));
+}
+
+#[cfg(feature = "postgres-tests")]
+#[sqlx::test(migrations = "../../migrations")]
+async fn delivery_repository_resolution_is_scoped_to_registered_org_and_installation(pool: PgPool) {
+    let organization = Uuid::new_v4();
+    let other_organization = Uuid::new_v4();
+    let docs = Uuid::new_v4();
+    let code = Uuid::new_v4();
+    let foreign_code = Uuid::new_v4();
+    for (id, name) in [
+        (organization, "Delivery source"),
+        (other_organization, "Other org"),
+    ] {
+        sqlx::query("INSERT INTO organizations(id,name) VALUES($1,$2)")
+            .bind(id)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO repositories(id,organization_id,provider,remote_id,installation_id,github_full_name) VALUES($1,$2,'GITHUB','42','7','example/specs')")
+        .bind(docs).bind(organization).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO development_repositories(id,organization_id,provider,remote_id,installation_id,github_full_name) VALUES($1,$2,'GITHUB','43','7','example/service'),($3,$4,'GITHUB','44','7','example/service')")
+        .bind(code).bind(organization).bind(foreign_code).bind(other_organization)
+        .execute(&pool).await.unwrap();
+    let source = PgGitHubSource::new(pool, None);
+    let binding = source
+        .resolve(organization, 7, "Example", "Service")
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            binding.repository,
+            binding.remote_id,
+            binding.installation_id
+        ),
+        (code, 43, 7)
+    );
+    assert!(matches!(
+        source.resolve(organization, 8, "example", "service").await,
+        Err(PrProviderError::BindingChanged)
+    ));
+    assert!(matches!(
+        source
+            .resolve(Uuid::new_v4(), 7, "example", "service")
+            .await,
+        Err(PrProviderError::BindingChanged)
     ));
 }

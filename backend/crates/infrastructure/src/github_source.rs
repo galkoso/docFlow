@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use specspace_application::{
     book::BookError,
     comparison_reader::{BoundProviderFactory, ComparisonReadError, RepositoryBinding},
+    delivery::DevelopmentRepositoryResolver,
     native_enforcement::{EnforcementProviderError, EnforcementProviderFactory},
     pr_lifecycle::PrLifecycleProviderFactory,
     pr_sync::{PrMergeProviderFactory, PrProviderError, PrProviderFactory},
@@ -85,6 +86,26 @@ impl PgGitHubSource {
         sqlx::query_as::<_,RepositoryConnection>("SELECT remote_id,installation_id,default_branch FROM repositories WHERE id=$1 AND provider='GITHUB'")
             .bind(repository).fetch_optional(&self.pool).await.map_err(|_|BookError::AuthorizationUnavailable)?.ok_or(BookError::NotFound)
     }
+    async fn bound_settings(&self, repository: Uuid) -> Result<RepositoryConnection, BookError> {
+        let rows = sqlx::query_as::<_, RepositoryConnection>(
+            "SELECT remote_id,installation_id,default_branch FROM repositories WHERE id=$1 AND provider='GITHUB' UNION ALL SELECT remote_id,installation_id,default_branch FROM development_repositories WHERE id=$1 AND provider='GITHUB'",
+        )
+        .bind(repository)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| BookError::AuthorizationUnavailable)?;
+        if rows.len() != 1 {
+            return Err(if rows.is_empty() {
+                BookError::NotFound
+            } else {
+                BookError::InvalidRepositoryConfiguration
+            });
+        }
+        Ok(rows
+            .into_iter()
+            .next()
+            .expect("exactly one repository setting"))
+    }
     async fn connect(
         &self,
         repository: Uuid,
@@ -123,6 +144,40 @@ impl PgGitHubSource {
             .connect_repository()
             .await
             .map_err(BookError::Provider)?;
+        let full_name = provider.full_name();
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| BookError::AuthorizationUnavailable)?;
+        let recorded = sqlx::query(
+            "UPDATE repositories SET github_full_name=$2 WHERE id=$1 AND (github_full_name IS NULL OR lower(github_full_name)=lower($2))",
+        )
+        .bind(repository)
+        .bind(&full_name)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| BookError::AuthorizationUnavailable)?;
+        let affected = if recorded.rows_affected() == 1 {
+            1
+        } else {
+            sqlx::query("UPDATE development_repositories SET github_full_name=$2 WHERE id=$1 AND lower(github_full_name)=lower($2)")
+                .bind(repository)
+                .bind(&full_name)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| BookError::AuthorizationUnavailable)?
+                .rows_affected()
+        };
+        if affected != 1 {
+            tx.rollback()
+                .await
+                .map_err(|_| BookError::AuthorizationUnavailable)?;
+            return Err(BookError::InvalidRepositoryConfiguration);
+        }
+        tx.commit()
+            .await
+            .map_err(|_| BookError::AuthorizationUnavailable)?;
         let provider = Arc::new(provider);
         let mut connections = self.connections.lock().await;
         connections.push_back(Connection {
@@ -146,7 +201,7 @@ impl PgGitHubSource {
             return Err(PrProviderError::BindingChanged);
         }
         let settings = self
-            .settings(binding.repository)
+            .bound_settings(binding.repository)
             .await
             .map_err(PrProviderError::Source)?;
         if settings.remote_id.parse::<u64>().ok() != Some(binding.remote_id)
@@ -185,6 +240,49 @@ impl BoundProviderFactory for PgGitHubSource {
                 PrProviderError::Source(error) => ComparisonReadError::Source(error),
             })?;
         Ok(provider)
+    }
+}
+
+#[async_trait]
+impl DevelopmentRepositoryResolver for PgGitHubSource {
+    async fn resolve(
+        &self,
+        organization: Uuid,
+        installation_id: u64,
+        owner: &str,
+        repository_name: &str,
+    ) -> Result<RepositoryBinding, PrProviderError> {
+        if organization.is_nil() || installation_id == 0 {
+            return Err(PrProviderError::BindingChanged);
+        }
+        let full_name = format!("{owner}/{repository_name}");
+        let row = sqlx::query_as::<_, (Uuid, String, String)>(
+            "SELECT id,remote_id,installation_id FROM development_repositories WHERE organization_id=$1 AND provider='GITHUB' AND installation_id=$2 AND lower(github_full_name)=lower($3)",
+        )
+        .bind(organization)
+        .bind(installation_id.to_string())
+        .bind(full_name)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| PrProviderError::Source(BookError::AuthorizationUnavailable))?
+        .ok_or(PrProviderError::BindingChanged)?;
+        let remote_id = row
+            .1
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or(PrProviderError::BindingChanged)?;
+        let recorded_installation = row
+            .2
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id == installation_id)
+            .ok_or(PrProviderError::BindingChanged)?;
+        Ok(RepositoryBinding {
+            repository: row.0,
+            remote_id,
+            installation_id: recorded_installation,
+        })
     }
 }
 

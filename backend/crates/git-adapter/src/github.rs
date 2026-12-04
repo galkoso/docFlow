@@ -34,6 +34,12 @@ pub struct GitHub {
 }
 
 impl GitHub {
+    /// Provider-reported canonical repository name, after App installation
+    /// metadata has matched the configured numeric repository ID.
+    pub fn full_name(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+
     /// Supply a short-lived GitHub App installation token, issued for this repo.
     /// A new adapter is constructed when the installation token is refreshed.
     pub fn new(repository: &str, installation_token: &str) -> Result<Self, GitError> {

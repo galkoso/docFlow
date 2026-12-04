@@ -3,9 +3,24 @@
 //! from authorized reviewer attestations and validated references; client
 //! booleans must never be trusted directly.
 
+use crate::{comparison_reader::RepositoryBinding, pr_sync::PrProviderError};
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
+
+/// Resolves an external PR URL only to a GitHub repository already registered
+/// in the same organization and installation as the proposal.
+#[async_trait]
+pub trait DevelopmentRepositoryResolver: Send + Sync {
+    async fn resolve(
+        &self,
+        organization: Uuid,
+        installation_id: u64,
+        owner: &str,
+        repository: &str,
+    ) -> Result<RepositoryBinding, PrProviderError>;
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -96,6 +111,12 @@ impl DeliveryTransitionRequest {
             .and_then(github_pull_number)
     }
 
+    pub fn development_pull_request_repository(&self) -> Option<(String, String)> {
+        self.evidence_reference
+            .as_deref()
+            .and_then(github_pull_repository)
+    }
+
     pub fn evidence_reference(&self) -> Option<&str> {
         self.evidence_reference.as_deref()
     }
@@ -141,6 +162,22 @@ fn github_pull_number(value: &str) -> Option<u64> {
     }
     let number = segments[3].parse::<u64>().ok()?;
     (number > 0).then_some(number)
+}
+
+fn github_pull_repository(value: &str) -> Option<(String, String)> {
+    let url = url::Url::parse(value).ok()?;
+    if url.host_str() != Some("github.com") || url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    let segments = url.path_segments().map(Iterator::collect::<Vec<_>>)?;
+    if segments.len() != 4
+        || segments[2] != "pull"
+        || segments[0].is_empty()
+        || segments[1].is_empty()
+    {
+        return None;
+    }
+    Some((segments[0].to_owned(), segments[1].to_owned()))
 }
 
 fn secure_reference(value: &str) -> bool {

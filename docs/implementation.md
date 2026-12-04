@@ -48,11 +48,16 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] Verify linked Development PRs against the repository-bound GitHub provider,
   requiring a merged lifecycle record and merge-commit reachability from current
   main; replay remains database-idempotent without another provider read (AC-20
-  partial; cross-repository PR links and deployment-policy acceptance remain).
+  partial).
 - [x] AC-20 negative acceptance: provider-open PRs and merged PRs whose merge
   commit is not reachable from current main are rejected before status changes;
   a URL naming a different repository is rejected even when the PR number matches.
-- [ ] Complete delivery lifecycle acceptance for all deployment policies (AC-20).
+- [x] Resolve cross-repository Development PR links only to provider-verified,
+  registered repositories in the same organization and GitHub App installation;
+  use that repository's bound provider for PR lifecycle and main ancestry (AC-20
+  partial; registration UI and deployment-policy acceptance remain).
+- [ ] Complete delivery lifecycle acceptance for all deployment policies and
+  expose the server-verified repository registration flow (AC-20).
 - [ ] Keyboard, RTL, narrow-screen and state-isolation verification (AC-18).
 
 ## Stage 3 — external AI bundles

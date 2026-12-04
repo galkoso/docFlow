@@ -13,6 +13,7 @@ async fn reviewer(pool: &PgPool, organization: Uuid, domain: &str) -> User {
     User {
         actor,
         repository,
+        development_repository: Uuid::nil(),
         team,
         token: credentials.session_cookie_value().into(),
         csrf: credentials.csrf_cookie_value().into(),
@@ -58,18 +59,28 @@ async fn transition(
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn delivery_transitions_are_domain_gated_durable_and_idempotent(pool: PgPool) {
-    let author = user(&pool, "CONTRIBUTOR").await;
-    let (app, provider, worker) = app(&pool, &author);
-    let (status, ticket) = create(&app, &author, &input(&author), "delivery-create").await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{ticket}");
-    worker.run_once().await.unwrap();
-    let proposal = Uuid::parse_str(ticket["proposal_id"].as_str().unwrap()).unwrap();
+    let mut author = user(&pool, "CONTRIBUTOR").await;
+    let development_repository = Uuid::new_v4();
     let organization: Uuid =
         sqlx::query_scalar("SELECT organization_id FROM repositories WHERE id=$1")
             .bind(author.repository)
             .fetch_one(&pool)
             .await
             .unwrap();
+    sqlx::query("INSERT INTO development_repositories(id,organization_id,provider,remote_id,installation_id,github_full_name) VALUES($1,$2,'GITHUB','43','7','example/service')")
+        .bind(development_repository).bind(organization).execute(&pool).await.unwrap();
+    author.development_repository = development_repository;
+    let (app, provider, worker) = app(&pool, &author);
+    let (_, options) = get(&app, &author, "/api/v1/proposals/options").await;
+    assert_eq!(options["repositories"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        options["repositories"][0]["repository_id"],
+        author.repository.to_string()
+    );
+    let (status, ticket) = create(&app, &author, &input(&author), "delivery-create").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{ticket}");
+    worker.run_once().await.unwrap();
+    let proposal = Uuid::parse_str(ticket["proposal_id"].as_str().unwrap()).unwrap();
     let development = reviewer(&pool, organization, "DEVELOPMENT").await;
     let product = reviewer(&pool, organization, "PRODUCT").await;
     provider.main.store(1, Ordering::SeqCst);

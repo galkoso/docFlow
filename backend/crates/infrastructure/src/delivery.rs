@@ -1,4 +1,5 @@
 //! Durable delivery-status decisions, separate from proposal merge state.
+use specspace_application::comparison_reader::RepositoryBinding;
 use specspace_application::delivery::{
     DeliveryDecision, DeliveryEvidence, DeliveryStatus, DeliveryTransitionRequest,
     DeliveryTransitionResult, assess_delivery_transition,
@@ -40,14 +41,17 @@ struct Current {
     version: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeliveryProviderContext {
     pub repository: Uuid,
+    pub organization: Uuid,
     pub remote_id: String,
     pub installation_id: String,
     pub ref_configuration_version: i64,
     pub pull_request_number: u64,
     pub evidence_reference: String,
+    pub development_repository: Option<RepositoryBinding>,
+    pub development_repository_full_name: String,
 }
 
 #[derive(FromRow)]
@@ -89,6 +93,7 @@ impl PgDelivery {
         authorize_implementation(actor, &current, request.expected_version)?;
         let context = DeliveryProviderContext {
             repository: current.repository,
+            organization: current.organization,
             remote_id: current.remote_id,
             installation_id: current.installation_id,
             ref_configuration_version: current.ref_configuration_version,
@@ -99,6 +104,11 @@ impl PgDelivery {
                 .evidence_reference()
                 .ok_or(DeliveryError::Invalid("DELIVERY_EVIDENCE_REQUIRED"))?
                 .to_owned(),
+            development_repository: None,
+            development_repository_full_name: request
+                .development_pull_request_repository()
+                .map(|(owner, repository)| format!("{owner}/{repository}"))
+                .ok_or(DeliveryError::Invalid("DEVELOPMENT_PULL_REQUEST_REQUIRED"))?,
         };
         tx.commit().await?;
         Ok(context)
@@ -180,7 +190,32 @@ impl PgDelivery {
                 || context.ref_configuration_version != current.ref_configuration_version
                 || Some(context.evidence_reference.as_str()) != request.evidence_reference()
                 || Some(context.pull_request_number) != request.development_pull_request_number()
+                || context
+                    .development_repository
+                    .as_ref()
+                    .is_none_or(|binding| {
+                        binding.repository.is_nil()
+                            || binding.remote_id == 0
+                            || binding.installation_id == 0
+                    })
             {
+                return Err(DeliveryError::Stale);
+            }
+            let binding = context
+                .development_repository
+                .as_ref()
+                .expect("checked above");
+            let registered = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM development_repositories r WHERE r.id=$1 AND r.organization_id=$2 AND r.provider='GITHUB' AND r.remote_id=$3 AND r.installation_id=$4 AND lower(r.github_full_name)=lower($5))",
+            )
+            .bind(binding.repository)
+            .bind(current.organization)
+            .bind(binding.remote_id.to_string())
+            .bind(binding.installation_id.to_string())
+            .bind(&context.development_repository_full_name)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !registered {
                 return Err(DeliveryError::Stale);
             }
             true

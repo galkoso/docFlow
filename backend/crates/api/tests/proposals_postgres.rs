@@ -51,6 +51,7 @@ mod ref_refresh;
 struct User {
     actor: Uuid,
     repository: Uuid,
+    development_repository: Uuid,
     team: Uuid,
     token: String,
     csrf: String,
@@ -75,7 +76,8 @@ async fn user(pool: &PgPool, role: &str) -> User {
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO repositories(id,organization_id,provider,remote_id,installation_id) VALUES($1,$2,'GITHUB','42','7')").bind(repository).bind(organization).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO repositories(id,organization_id,provider,remote_id,installation_id) VALUES($1,$2,'GITHUB','42','7')")
+        .bind(repository).bind(organization).execute(pool).await.unwrap();
     sqlx::query("INSERT INTO teams(id,organization_id,name) VALUES($1,$2,'Synthetic team')")
         .bind(team)
         .bind(organization)
@@ -89,6 +91,7 @@ async fn user(pool: &PgPool, role: &str) -> User {
     User {
         actor,
         repository,
+        development_repository: Uuid::nil(),
         team,
         token: credentials.session_cookie_value().into(),
         csrf: credentials.csrf_cookie_value().into(),
@@ -256,6 +259,8 @@ impl GitProvider for Provider {
 }
 struct Source {
     repository: Uuid,
+    development_repository: Uuid,
+    pool: PgPool,
     provider: Arc<Provider>,
 }
 #[async_trait]
@@ -274,7 +279,9 @@ impl BoundProviderFactory for Source {
         &self,
         binding: &RepositoryBinding,
     ) -> Result<Arc<dyn GitProvider>, ComparisonReadError> {
-        if binding.repository != self.repository {
+        if binding.repository != self.repository
+            && binding.repository != self.development_repository
+        {
             return Err(ComparisonReadError::NotFound);
         }
         Ok(self.provider.clone())
@@ -286,13 +293,46 @@ impl PrLifecycleProviderFactory for Source {
         &self,
         binding: &RepositoryBinding,
     ) -> Result<Arc<dyn PullRequestLifecycleProvider>, PrProviderError> {
-        if binding.repository != self.repository
-            || binding.remote_id != 42
+        if binding.repository != self.development_repository
+            || binding.remote_id != 43
             || binding.installation_id != 7
         {
             return Err(PrProviderError::BindingChanged);
         }
         Ok(self.provider.clone())
+    }
+}
+#[async_trait]
+impl specspace_application::delivery::DevelopmentRepositoryResolver for Source {
+    async fn resolve(
+        &self,
+        organization: Uuid,
+        installation_id: u64,
+        owner: &str,
+        repository: &str,
+    ) -> Result<RepositoryBinding, PrProviderError> {
+        if !owner.eq_ignore_ascii_case("example")
+            || !repository.eq_ignore_ascii_case("service")
+            || installation_id != 7
+        {
+            return Err(PrProviderError::BindingChanged);
+        }
+        let (registered_org, remote_id, recorded_installation): (Uuid, String, String) =
+            sqlx::query_as("SELECT organization_id,remote_id,installation_id FROM development_repositories WHERE id=$1 AND github_full_name='example/service'")
+                .bind(self.development_repository).fetch_one(&self.pool).await
+                .map_err(|_| PrProviderError::BindingChanged)?;
+        if registered_org != organization {
+            return Err(PrProviderError::BindingChanged);
+        }
+        Ok(RepositoryBinding {
+            repository: self.development_repository,
+            remote_id: remote_id
+                .parse()
+                .map_err(|_| PrProviderError::BindingChanged)?,
+            installation_id: recorded_installation
+                .parse()
+                .map_err(|_| PrProviderError::BindingChanged)?,
+        })
     }
 }
 #[async_trait]
@@ -309,7 +349,7 @@ impl PullRequestLifecycleProvider for Provider {
         scope: &PullRequestRepositoryScope,
         number: PullRequestNumber,
     ) -> Result<PullRequestLifecycle, PullRequestError> {
-        if scope.repository_id() != 42 {
+        if scope.repository_id() != 43 {
             return Err(PullRequestError::InvalidInput);
         }
         self.lifecycle(number)
@@ -325,7 +365,7 @@ impl Provider {
             id: 420,
             node_id: "PR_SYNTHETIC_42".into(),
             number,
-            repository_id: 42,
+            repository_id: 43,
             branch: BranchName::parse("change/delivery").unwrap(),
             head: CommitSha::parse(OLD).unwrap(),
             target: CommitSha::parse(NEW).unwrap(),
@@ -360,11 +400,14 @@ fn app(pool: &PgPool, user: &User) -> (Router, Arc<Provider>, ProposalWorker) {
     state.cookies = CookiePolicy::new(ORIGIN, true).unwrap();
     let source = Arc::new(Source {
         repository: user.repository,
+        development_repository: user.development_repository,
+        pool: pool.clone(),
         provider: provider.clone(),
     });
     state.configure_book_source(source.clone());
     state.configure_comparison_source(source.clone());
-    state.configure_pr_lifecycle_source(source);
+    state.configure_pr_lifecycle_source(source.clone());
+    state.configure_development_repository_resolver(source);
     let worker = state
         .proposal_worker(std::time::Duration::from_secs(30))
         .unwrap();
@@ -712,6 +755,7 @@ async fn colleague(pool: &PgPool, existing: &User, role: &str) -> User {
     User {
         actor,
         repository: existing.repository,
+        development_repository: existing.development_repository,
         team: existing.team,
         token: credentials.session_cookie_value().into(),
         csrf: credentials.csrf_cookie_value().into(),
@@ -935,16 +979,41 @@ async fn proposal_detail_keeps_recorded_versions_while_reporting_provider_change
         get(&app, &actor, &uri).await.1["synchronization"]["state"],
         "provider_missing"
     );
-    sqlx::query("UPDATE proposals SET state='CLOSED' WHERE id=$1")
-        .bind(Uuid::parse_str(id).unwrap())
-        .execute(&pool)
-        .await
-        .unwrap();
     sqlx::query("UPDATE memberships SET role='MAINTAINER' WHERE user_id=$1")
         .bind(actor.actor)
         .execute(&pool)
         .await
         .unwrap();
+    let close_version: i64 = sqlx::query_scalar("SELECT version FROM proposals WHERE id=$1")
+        .bind(Uuid::parse_str(id).unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let closed_action = json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/proposals/{id}/close"))
+                    .header("Cookie", format!("specspace-session={}", actor.token))
+                    .header("X-Expected-Actor", actor.actor.to_string())
+                    .header("Origin", ORIGIN)
+                    .header("X-XSRF-TOKEN", &actor.csrf)
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "expected_version": close_version,
+                            "reason": "Provider state was inspected"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(closed_action.0, StatusCode::OK, "{}", closed_action.1);
     let (_, closed) = get(&app, &actor, &uri).await;
     assert_eq!(closed["capabilities"]["can_edit"], false);
     assert_eq!(closed["capabilities"]["can_reopen"], false);

@@ -32,6 +32,8 @@ async fn maintainer_base_update_is_durable_and_publishes_job_result(pool: PgPool
     let mut worker_state = AppState::new(pool.clone());
     worker_state.configure_comparison_source(Arc::new(Source {
         repository: user.repository,
+        development_repository: user.development_repository,
+        pool: pool.clone(),
         provider: provider.clone(),
     }));
     let worker = worker_state
@@ -155,6 +157,8 @@ async fn conflict_receipt_exposes_bounded_base_ours_and_theirs_blob_stages(pool:
     let mut worker_state = AppState::new(pool.clone());
     worker_state.configure_comparison_source(Arc::new(Source {
         repository: user.repository,
+        development_repository: user.development_repository,
+        pool: pool.clone(),
         provider,
     }));
     let worker = worker_state

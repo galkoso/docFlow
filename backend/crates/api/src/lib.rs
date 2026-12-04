@@ -111,6 +111,8 @@ pub struct AppState {
     pr_source: Arc<dyn PrProviderFactory>,
     pr_merge_source: Arc<dyn PrMergeProviderFactory>,
     pr_lifecycle_source: Arc<dyn PrLifecycleProviderFactory>,
+    development_repository_resolver:
+        Arc<dyn specspace_application::delivery::DevelopmentRepositoryResolver>,
     check_source: Arc<dyn CheckProviderFactory>,
     required_check_source: Arc<dyn RequiredCheckProviderFactory>,
     enforcement_source: Arc<dyn EnforcementProviderFactory>,
@@ -209,6 +211,7 @@ impl AppState {
             pr_source: source.clone(),
             pr_merge_source: source.clone(),
             pr_lifecycle_source: source.clone(),
+            development_repository_resolver: source.clone(),
             bound_source: source.clone(),
             saves: Arc::new(PgSaves::new(database.clone())),
             drafts: Arc::new(PgDrafts::new(database.clone(), None)),
@@ -236,6 +239,7 @@ impl AppState {
         self.configure_pr_source(source.clone());
         self.configure_pr_merge_source(source.clone());
         self.configure_pr_lifecycle_source(source.clone());
+        self.configure_development_repository_resolver(source.clone());
         self.configure_check_source(source.clone());
         self.configure_required_check_source(source.clone());
         self.configure_enforcement_source(source.clone());
@@ -413,6 +417,17 @@ impl AppState {
     }
     pub fn pr_lifecycle_provider_factory(&self) -> Arc<dyn PrLifecycleProviderFactory> {
         self.pr_lifecycle_source.clone()
+    }
+    pub fn configure_development_repository_resolver(
+        &mut self,
+        source: Arc<dyn specspace_application::delivery::DevelopmentRepositoryResolver>,
+    ) {
+        self.development_repository_resolver = source;
+    }
+    pub fn development_repository_resolver(
+        &self,
+    ) -> Arc<dyn specspace_application::delivery::DevelopmentRepositoryResolver> {
+        self.development_repository_resolver.clone()
     }
     pub fn pr_lifecycle_observer(
         &self,

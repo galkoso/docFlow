@@ -32,7 +32,7 @@ impl Drop for Fixture {
     }
 }
 fn row(number: u64) -> Value {
-    json!({"id":100+number,"node_id":format!("PR_SYNTHETIC_{number}"),"number":number,"state":"open","merged_at":null,"draft":true,
+    json!({"id":100+number,"node_id":format!("PR_SYNTHETIC_{number}"),"number":number,"state":"open","merged_at":null,"draft":true,"mergeable":null,
         "title":"Original title","body":"Original body","html_url":format!("https://github.com/synthetic/specs/pull/{number}"),
         "head":{"ref":"change/42-review","sha":HEAD,"repo":{"id":42,"full_name":"synthetic/specs"}},
         "base":{"ref":"main","sha":BASE,"repo":{"id":42,"full_name":"synthetic/specs"}}})
@@ -317,7 +317,32 @@ async fn reads_pin_repository_branch_main_and_full_provider_state_without_return
     assert_eq!(pr.target.as_str(), BASE);
     assert_eq!(pr.state, PullRequestState::Open);
     assert!(pr.draft);
+    assert_eq!(pr.mergeable, None);
     assert_eq!(pr.url, "https://github.com/synthetic/specs/pull/7");
+    f.state.row.lock().unwrap()["mergeable"] = json!(true);
+    assert_eq!(
+        f.adapter
+            .pull_request(&scope(), pr.number)
+            .await
+            .unwrap()
+            .mergeable,
+        Some(true)
+    );
+    f.state.row.lock().unwrap()["mergeable"] = json!(false);
+    assert_eq!(
+        f.adapter
+            .pull_request(&scope(), pr.number)
+            .await
+            .unwrap()
+            .mergeable,
+        Some(false)
+    );
+    f.state.row.lock().unwrap()["mergeable"] = json!("unknown");
+    assert!(matches!(
+        f.adapter.pull_request(&scope(), pr.number).await,
+        Err(PullRequestError::InvalidResponse)
+    ));
+    f.state.row.lock().unwrap()["mergeable"] = Value::Null;
     f.state.row.lock().unwrap()["state"] = json!("closed");
     assert_eq!(
         f.adapter

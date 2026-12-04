@@ -92,6 +92,9 @@ pub struct PullRequest {
     pub target: CommitSha,
     pub state: PullRequestState,
     pub draft: bool,
+    /// GitHub may return null while computing mergeability. Unknown is never
+    /// treated as conflict-free by merge admission.
+    pub mergeable: Option<bool>,
     pub title: String,
     pub body: String,
     pub url: String,

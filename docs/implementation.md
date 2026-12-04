@@ -3381,3 +3381,9 @@ Checkboxes represent verified work only.
   lock. The migration applies in the PostgreSQL integration harness. The
   admission API, worker, provider recheck, and result publication code remain
   unimplemented, so no merge route is exposed.
+
+- PR mergeability evidence: GitHub PR reads preserve its tri-state
+  `mergeable` value and reject malformed provider data. A pending/null value
+  remains unknown and cannot satisfy the conflict-free merge gate. Adapter
+  tests cover true, false and malformed values; PR synchronization tests and
+  workspace Clippy pass.

@@ -57,6 +57,7 @@ fn observed(intent: &PrSyncIntent) -> PullRequest {
         target: s.target.clone(),
         state: PullRequestState::Open,
         draft: true,
+        mergeable: None,
         title: intent.content().title().into(),
         body: intent.content().body().into(),
         url: "https://github.com/synthetic/specs/pull/7".into(),

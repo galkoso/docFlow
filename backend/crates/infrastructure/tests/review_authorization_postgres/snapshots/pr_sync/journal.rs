@@ -30,6 +30,7 @@ fn observed(lease: &PrSyncLease) -> PullRequest {
         target: s.target.clone(),
         state: PullRequestState::Open,
         draft: true,
+        mergeable: None,
         title: lease.intent().content().title().into(),
         body: lease.intent().content().body().into(),
         url: "https://github.com/synthetic/specs/pull/9".into(),

@@ -145,6 +145,11 @@ impl GitHub {
             }
             _ => return Err(PullRequestError::InvalidResponse),
         };
+        let mergeable = match value.get("mergeable") {
+            Some(Value::Null) | None => None,
+            Some(Value::Bool(value)) => Some(*value),
+            _ => return Err(PullRequestError::InvalidResponse),
+        };
         Ok(PullRequest {
             id: identity.id,
             node_id: identity.node_id,
@@ -155,6 +160,7 @@ impl GitHub {
             target: identity.target,
             state: identity.state,
             draft: identity.draft,
+            mergeable,
             url: identity.url,
             title: title.to_owned(),
             body: body.to_owned(),

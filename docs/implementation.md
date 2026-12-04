@@ -3345,3 +3345,10 @@ Checkboxes represent verified work only.
   into a user workflow: durable operation admission, current main/check/native
   verification, authority checks and merge reconciliation still need to precede
   any product invocation.
+
+- Server binding for squash merge: introduced a distinct application factory and
+  resolved it through `PgGitHubSource`'s frozen repository/installation/main
+  checks. API state now owns the factory behind server configuration so a later
+  journal worker can use it; no HTTP route exposes this capability yet. Binding
+  tests cover malformed and changed repository settings. Workspace Clippy with
+  warnings denied and formatting pass.

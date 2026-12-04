@@ -40,7 +40,9 @@ Canonical PR URLs are reconstructed from the configured repository and validated
 positive PR number. Responses include provider ID/node identity, observed commits,
 draft flag and distinct open/closed/merged state.
 
-`PrProviderFactory` resolves the PR capability separately from content providers.
+`PrProviderFactory` and `PrMergeProviderFactory` resolve PR projection and
+squash-merge capabilities separately from content providers. API state exposes
+the merge factory only to server workflows; no merge HTTP route is registered.
 The PostgreSQL GitHub source checks the frozen repository UUID, numeric repository,
 installation and main target before selecting a connection. Content and PR
 capabilities share the same verified adapter/token cache, keyed by all three

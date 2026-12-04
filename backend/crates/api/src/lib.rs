@@ -34,7 +34,7 @@ use serde::Serialize;
 use specspace_application::draft::DraftRetention;
 use specspace_application::native_enforcement::EnforcementProviderFactory;
 use specspace_application::pr_lifecycle::PrLifecycleProviderFactory;
-use specspace_application::pr_sync::PrProviderFactory;
+use specspace_application::pr_sync::{PrMergeProviderFactory, PrProviderFactory};
 use specspace_application::proposal_reader::ProposalReader;
 use specspace_application::reader::{BookProviderFactory, BookReader};
 use specspace_application::review_check_publication::CheckProviderFactory;
@@ -101,6 +101,7 @@ pub struct AppState {
     pub unit_approvals: Arc<specspace_infrastructure::unit_approvals::PgUnitApprovals>,
     pub discussions: Arc<specspace_infrastructure::discussions::PgDiscussions>,
     pr_source: Arc<dyn PrProviderFactory>,
+    pr_merge_source: Arc<dyn PrMergeProviderFactory>,
     pr_lifecycle_source: Arc<dyn PrLifecycleProviderFactory>,
     check_source: Arc<dyn CheckProviderFactory>,
     enforcement_source: Arc<dyn EnforcementProviderFactory>,
@@ -190,6 +191,7 @@ impl AppState {
                 specspace_infrastructure::unit_approvals::PgUnitApprovals::new(database.clone()),
             ),
             pr_source: source.clone(),
+            pr_merge_source: source.clone(),
             pr_lifecycle_source: source.clone(),
             bound_source: source.clone(),
             saves: Arc::new(PgSaves::new(database.clone())),
@@ -214,6 +216,7 @@ impl AppState {
             Some(Arc::new(key)),
         ));
         self.configure_pr_source(source.clone());
+        self.configure_pr_merge_source(source.clone());
         self.configure_pr_lifecycle_source(source.clone());
         self.configure_check_source(source.clone());
         self.configure_enforcement_source(source.clone());
@@ -324,6 +327,12 @@ impl AppState {
     }
     pub fn configure_pr_source(&mut self, source: Arc<dyn PrProviderFactory>) {
         self.pr_source = source;
+    }
+    pub fn configure_pr_merge_source(&mut self, source: Arc<dyn PrMergeProviderFactory>) {
+        self.pr_merge_source = source;
+    }
+    pub fn pr_merge_provider_factory(&self) -> Arc<dyn PrMergeProviderFactory> {
+        self.pr_merge_source.clone()
     }
     pub fn configure_pr_lifecycle_source(&mut self, source: Arc<dyn PrLifecycleProviderFactory>) {
         self.pr_lifecycle_source = source;

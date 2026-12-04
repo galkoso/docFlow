@@ -3361,3 +3361,10 @@ Checkboxes represent verified work only.
   cannot pass. Three adapter scenarios and nine application native-enforcement
   tests pass. This is not yet tied to serialized merge admission or its final
   authorization/reconciliation checks.
+
+- Merge policy gate: a pure application decision now requires Maintainer
+  authority, an approved snapshot with current reviewer authority, no blocking
+  threads or product questions, successful required checks on the reviewed
+  target, no conflict, an open proposal-owned PR, and verified native
+  protection. This is a policy contract only; the durable, fenced merge journal
+  and provider reconciliation are still required before exposing mutation.

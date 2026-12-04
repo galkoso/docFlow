@@ -1,6 +1,7 @@
 pub mod book;
 pub mod discussion;
 pub mod draft;
+pub mod merge_admission;
 pub mod native_enforcement;
 pub mod product_question;
 pub mod proposal;

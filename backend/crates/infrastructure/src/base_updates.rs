@@ -564,7 +564,39 @@ impl BaseUpdateWorker {
                 Ok("UPDATED".into())
             }
             Err(GitError::MergeConflict) => {
-                let manifest = json!({"state":"CONFLICT","details_available":false,"files":[]});
+                let stages = match provider.merge_base(&target, &head).await {
+                    Ok(base) => provider
+                        .merge_conflict_stages(&base, &head, &target)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|files| (base, files)),
+                    Err(_) => None,
+                };
+                let files = stages
+                    .as_ref()
+                    .map(|(_, files)| {
+                        files
+                            .iter()
+                            .map(|file| {
+                                json!({
+                                    "path": file.path.as_str(),
+                                    "base_blob_sha": file.base_blob.as_ref().map(CommitSha::as_str),
+                                    "ours_blob_sha": file.ours_blob.as_ref().map(CommitSha::as_str),
+                                    "theirs_blob_sha": file.theirs_blob.as_ref().map(CommitSha::as_str),
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let manifest = json!({
+                    "state":"CONFLICT",
+                    "details_available":!files.is_empty(),
+                    "base_sha":stages.as_ref().map(|(base, _)| base.as_str()),
+                    "ours_sha":head.as_str(),
+                    "theirs_sha":target.as_str(),
+                    "files":files,
+                });
                 self.journal
                     .resolve(
                         l,

@@ -74,6 +74,22 @@
     @case ('UNCERTAIN') {<p role="status">תוצאת בקשת עדכון הבסיס אינה ידועה. ניסיון נוסף יבדוק את אותה פעולה.</p>}
   }
   @if (baseUpdate.error(); as error) {<p role="alert">{{ error }}</p>}
+  @if (baseUpdate.conflictManifest(); as conflicts) {
+    <section class="notice" aria-label="שלבי קובצי ההתנגשות">
+      <h2>קובצי ההתנגשות וגרסאות המקור</h2>
+      <p>בסיס משותף: <bdi>{{ conflicts.baseSha ?? 'לא זמין' }}</bdi></p>
+      <p>הענף: <bdi>{{ conflicts.oursSha }}</bdi> · main: <bdi>{{ conflicts.theirsSha }}</bdi></p>
+      @if (conflicts.files.length) {
+        <ul>@for (file of conflicts.files; track file.path) {
+          <li><bdi>{{ file.path }}</bdi>
+            <dl><dt>Base blob</dt><dd><code>{{ file.baseBlobSha ?? 'הקובץ לא קיים בבסיס' }}</code></dd>
+              <dt>Ours blob</dt><dd><code>{{ file.oursBlobSha ?? 'הקובץ נמחק בענף' }}</code></dd>
+              <dt>Theirs blob</dt><dd><code>{{ file.theirsBlobSha ?? 'הקובץ נמחק ב־main' }}</code></dd></dl>
+          </li>
+        }</ul>
+      } @else {<p>הספק אישר קונפליקט, אך פרטי הקבצים לא זמינים כרגע.</p>}
+    </section>
+  }
   @if (proposal.synchronization.main_error_code) {<p class="notice" role="status">לא ניתן לבדוק כרגע את הגרסה העדכנית של <bdi>main</bdi>.</p>}
   <section class="proposal-description" aria-label="תיאור השינוי"><h2>תיאור השינוי</h2><p>{{ proposal.description }}</p>
     <p>השפעת UI: {{ proposal.ui_impact === 'yes' ? 'כן' : proposal.ui_impact === 'no' ? 'לא' : 'טרם הוכרעה' }}</p>

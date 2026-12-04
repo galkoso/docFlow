@@ -159,6 +159,17 @@ pub trait GitProvider: Send + Sync {
         expected_head: &CommitSha,
         target: &CommitSha,
     ) -> Result<MergeIntoBranchResult, GitError>;
+    /// Returns bounded base/ours/theirs blob identifiers for a rejected
+    /// three-way merge. Implementations without this evidence return `None`.
+    async fn merge_conflict_stages(
+        &self,
+        base: &CommitSha,
+        ours: &CommitSha,
+        theirs: &CommitSha,
+    ) -> Result<Option<Vec<MergeConflictEntry>>, GitError> {
+        let _ = (base, ours, theirs);
+        Ok(None)
+    }
     async fn read_text(
         &self,
         commit: &CommitSha,

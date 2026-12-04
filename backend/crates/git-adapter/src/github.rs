@@ -1,6 +1,6 @@
 use crate::{
     CommitMetadata, CommitReceipt, CommitRequest, CommitSha, FileChange, FileEntry, GitError,
-    GitProvider, MergeIntoBranchResult,
+    GitProvider, MergeConflictEntry, MergeIntoBranchResult,
 };
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -9,8 +9,12 @@ use reqwest::{
     header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT},
 };
 use serde_json::{Value, json};
+use similar::{DiffTag, TextDiff};
 use specspace_domain::{BranchName, RepositoryPath};
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    time::Duration,
+};
 use uuid::Uuid;
 
 mod checks;
@@ -452,6 +456,101 @@ impl GitProvider for GitHub {
         })
     }
 
+    async fn merge_conflict_stages(
+        &self,
+        base: &CommitSha,
+        ours: &CommitSha,
+        theirs: &CommitSha,
+    ) -> Result<Option<Vec<MergeConflictEntry>>, GitError> {
+        let base_files = self.list_files(base).await?;
+        let ours_files = self.list_files(ours).await?;
+        let theirs_files = self.list_files(theirs).await?;
+        let index = |files: Vec<FileEntry>| {
+            files
+                .into_iter()
+                .map(|file| {
+                    (
+                        file.path.as_str().to_owned(),
+                        (file.blob_sha, file.size, file.mode),
+                    )
+                })
+                .collect::<HashMap<_, _>>()
+        };
+        let base_files = index(base_files);
+        let ours_files = index(ours_files);
+        let theirs_files = index(theirs_files);
+        let paths = base_files
+            .keys()
+            .chain(ours_files.keys())
+            .chain(theirs_files.keys())
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let mut conflicts = Vec::new();
+        for path in paths {
+            let base_file = base_files.get(&path);
+            let ours_file = ours_files.get(&path);
+            let theirs_file = theirs_files.get(&path);
+            let ours_changed = !same_file(base_file, ours_file);
+            let theirs_changed = !same_file(base_file, theirs_file);
+            if !ours_changed || !theirs_changed || same_file(ours_file, theirs_file) {
+                continue;
+            }
+            let conflict = match (base_file, ours_file, theirs_file) {
+                (None, Some(_), Some(_)) => true,
+                (Some(_), None, Some(_)) | (Some(_), Some(_), None) => true,
+                (Some(base_file), Some(ours_file), Some(theirs_file)) => {
+                    if base_file.2 != ours_file.2
+                        || base_file.2 != theirs_file.2
+                        || [base_file.1, ours_file.1, theirs_file.1]
+                            .into_iter()
+                            .any(|size| size > 2 * 1024 * 1024)
+                    {
+                        true
+                    } else {
+                        let repository_path = RepositoryPath::parse(path.clone())
+                            .map_err(|_| GitError::InvalidResponse)?;
+                        let base_bytes = self
+                            .read_bytes(base, &repository_path, 2 * 1024 * 1024)
+                            .await?;
+                        let ours_bytes = self
+                            .read_bytes(ours, &repository_path, 2 * 1024 * 1024)
+                            .await?;
+                        let theirs_bytes = self
+                            .read_bytes(theirs, &repository_path, 2 * 1024 * 1024)
+                            .await?;
+                        match (
+                            std::str::from_utf8(&base_bytes),
+                            std::str::from_utf8(&ours_bytes),
+                            std::str::from_utf8(&theirs_bytes),
+                        ) {
+                            (Ok(base), Ok(ours), Ok(theirs))
+                                if !base_bytes.contains(&0)
+                                    && !ours_bytes.contains(&0)
+                                    && !theirs_bytes.contains(&0) =>
+                            {
+                                has_overlapping_edits(base, ours, theirs)
+                            }
+                            _ => true,
+                        }
+                    }
+                }
+                _ => false,
+            };
+            if conflict {
+                conflicts.push(MergeConflictEntry {
+                    path: RepositoryPath::parse(path).map_err(|_| GitError::InvalidResponse)?,
+                    base_blob: base_file.map(|file| file.0.clone()),
+                    ours_blob: ours_file.map(|file| file.0.clone()),
+                    theirs_blob: theirs_file.map(|file| file.0.clone()),
+                });
+                if conflicts.len() > 500 {
+                    return Err(GitError::ResponseTooLarge);
+                }
+            }
+        }
+        Ok(Some(conflicts))
+    }
+
     async fn read_text(
         &self,
         commit: &CommitSha,
@@ -685,6 +784,56 @@ impl GitProvider for GitHub {
     }
 }
 
+fn same_file(
+    left: Option<&(CommitSha, u64, crate::FileMode)>,
+    right: Option<&(CommitSha, u64, crate::FileMode)>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left.0 == right.0 && left.2 == right.2,
+        _ => false,
+    }
+}
+
+fn has_overlapping_edits(base: &str, ours: &str, theirs: &str) -> bool {
+    let ours_lines = ours.lines().collect::<Vec<_>>();
+    let theirs_lines = theirs.lines().collect::<Vec<_>>();
+    let edits = |side: &str, side_lines: &[&str]| {
+        TextDiff::from_lines(base, side)
+            .ops()
+            .iter()
+            .filter(|op| op.tag() != DiffTag::Equal)
+            .map(|op| {
+                let old = op.old_range();
+                let new = op.new_range();
+                (old.clone(), side_lines[new].join("\n"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let ours_edits = edits(ours, &ours_lines);
+    let theirs_edits = edits(theirs, &theirs_lines);
+    for (ours_range, ours_text) in &ours_edits {
+        for (theirs_range, theirs_text) in &theirs_edits {
+            let overlap = match (ours_range.is_empty(), theirs_range.is_empty()) {
+                (true, true) => ours_range.start == theirs_range.start,
+                (true, false) => {
+                    ours_range.start >= theirs_range.start && ours_range.start < theirs_range.end
+                }
+                (false, true) => {
+                    theirs_range.start >= ours_range.start && theirs_range.start < ours_range.end
+                }
+                (false, false) => {
+                    ours_range.start < theirs_range.end && theirs_range.start < ours_range.end
+                }
+            };
+            if overlap && (ours_range != theirs_range || ours_text != theirs_text) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -704,6 +853,26 @@ mod tests {
     const OLD: &str = "1111111111111111111111111111111111111111";
     const NEW: &str = "2222222222222222222222222222222222222222";
     const COMMON: &str = "3333333333333333333333333333333333333333";
+
+    #[test]
+    fn merge_conflict_detector_keeps_disjoint_and_identical_edits_mergeable() {
+        let base = "one\ntwo\nthree\n";
+        assert!(!has_overlapping_edits(
+            base,
+            "ONE\ntwo\nthree\n",
+            "one\ntwo\nTHREE\n"
+        ));
+        assert!(!has_overlapping_edits(
+            base,
+            "one\nTWO\nthree\n",
+            "one\nTWO\nthree\n"
+        ));
+        assert!(has_overlapping_edits(
+            base,
+            "one\nOURS\nthree\n",
+            "one\nTHEIRS\nthree\n"
+        ));
+    }
 
     struct ProviderState {
         head: Mutex<String>,

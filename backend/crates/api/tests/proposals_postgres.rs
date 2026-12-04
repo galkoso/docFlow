@@ -97,6 +97,7 @@ struct Provider {
     unknown: AtomicBool,
     revoke: Mutex<Option<(PgPool, Uuid)>>,
     base_update: Mutex<Option<(Uuid, Uuid, CommitSha, CommitSha)>>,
+    merge_conflict: AtomicBool,
 }
 #[async_trait]
 impl GitProvider for Provider {
@@ -195,6 +196,9 @@ impl GitProvider for Provider {
         if self.branch_head(branch).await? != *expected_head {
             return Err(GitError::HeadMismatch);
         }
+        if self.merge_conflict.load(Ordering::SeqCst) {
+            return Err(GitError::MergeConflict);
+        }
         *self.base_update.lock().unwrap() =
             Some((operation, actor, expected_head.clone(), target.clone()));
         self.refs
@@ -207,7 +211,20 @@ impl GitProvider for Provider {
         })
     }
     async fn merge_base(&self, _: &CommitSha, _: &CommitSha) -> Result<CommitSha, GitError> {
-        Err(GitError::ProviderRejected)
+        CommitSha::parse(OLD)
+    }
+    async fn merge_conflict_stages(
+        &self,
+        _: &CommitSha,
+        _: &CommitSha,
+        _: &CommitSha,
+    ) -> Result<Option<Vec<specspace_git_adapter::MergeConflictEntry>>, GitError> {
+        Ok(Some(vec![specspace_git_adapter::MergeConflictEntry {
+            path: RepositoryPath::parse("docs/overview.md").unwrap(),
+            base_blob: Some(CommitSha::parse(OLD)?),
+            ours_blob: Some(CommitSha::parse(NEW)?),
+            theirs_blob: Some(CommitSha::parse(MERGED)?),
+        }]))
     }
     async fn is_ancestor(&self, _: &CommitSha, _: &CommitSha) -> Result<bool, GitError> {
         Ok(false)
@@ -249,6 +266,7 @@ fn app(pool: &PgPool, user: &User) -> (Router, Arc<Provider>, ProposalWorker) {
         unknown: AtomicBool::new(false),
         revoke: Mutex::new(None),
         base_update: Mutex::new(None),
+        merge_conflict: AtomicBool::new(false),
     });
     let mut state = AppState::new(pool.clone());
     state.cookies = CookiePolicy::new(ORIGIN, true).unwrap();

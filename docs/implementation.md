@@ -3393,3 +3393,17 @@ Checkboxes represent verified work only.
   source and exposed to server workflows. It remains distinct from the site's
   check publication capability. Workspace Clippy passes; merge admission does
   not consume this seam yet.
+
+- Proposal base refresh: a Maintainer-only, expected-head endpoint records an
+  idempotent operation, durable job, immutable intent/write/result evidence,
+  audit and outbox event before a worker performs a no-rebase merge of current
+  main into the proposal branch. A started write is observation-only on retry;
+  only an exact operation/actor receipt can reconcile the new head. Successful
+  refresh updates the proposal base/head/target and invalidates the active
+  review snapshot. The UI polls the scoped job and displays the recorded result.
+  GitHub conflict handling computes a bounded list of conflicting file paths
+  and base/ours/theirs blob IDs, and the UI exposes those pinned identifiers;
+  it does not yet load stage text or support committing a conflict resolution.
+  Local proposal API integration tests pass (16 scenarios); focused frontend
+  tests pass (4 tests) and the production build succeeds. Conflict-stage unit
+  coverage verifies disjoint edits, identical edits and overlapping edits.

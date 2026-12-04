@@ -10,14 +10,12 @@ async fn maintainer_base_update_is_durable_and_publishes_job_result(pool: PgPool
     provisioner.run_once().await.unwrap();
     let proposal = ticket["proposal_id"].as_str().unwrap();
     provider.main.store(1, Ordering::SeqCst);
-    sqlx::query(
-        "UPDATE proposals SET target_sha=$2,version=version+1 WHERE id=$1",
-    )
-    .bind(Uuid::parse_str(proposal).unwrap())
-    .bind(NEW)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE proposals SET target_sha=$2,version=version+1 WHERE id=$1")
+        .bind(Uuid::parse_str(proposal).unwrap())
+        .bind(NEW)
+        .execute(&pool)
+        .await
+        .unwrap();
     let mut worker_state = AppState::new(pool.clone());
     worker_state.configure_comparison_source(Arc::new(Source {
         repository: user.repository,
@@ -123,4 +121,72 @@ async fn contributor_cannot_reserve_base_update_or_trigger_provider_reads(pool: 
     .await
     .unwrap();
     assert_eq!(operations, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn conflict_receipt_exposes_bounded_base_ours_and_theirs_blob_stages(pool: PgPool) {
+    let user = user(&pool, "MAINTAINER").await;
+    let (app, provider, provisioner) = app(&pool, &user);
+    let (status, ticket) = create(&app, &user, &input(&user), "conflicting-base").await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    provisioner.run_once().await.unwrap();
+    provider.main.store(1, Ordering::SeqCst);
+    provider.merge_conflict.store(true, Ordering::SeqCst);
+    let proposal = Uuid::parse_str(ticket["proposal_id"].as_str().unwrap()).unwrap();
+    sqlx::query("UPDATE proposals SET target_sha=$2,version=version+1 WHERE id=$1")
+        .bind(proposal)
+        .bind(NEW)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut worker_state = AppState::new(pool.clone());
+    worker_state.configure_comparison_source(Arc::new(Source {
+        repository: user.repository,
+        provider,
+    }));
+    let worker = worker_state
+        .base_update_worker(std::time::Duration::from_secs(30))
+        .unwrap();
+    let body = serde_json::json!({"expected_head_sha":OLD,"expected_target_sha":NEW});
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/proposals/{proposal}/refresh-base"))
+                .header("Cookie", format!("specspace-session={}", user.token))
+                .header("X-Expected-Actor", user.actor.to_string())
+                .header("Origin", ORIGIN)
+                .header("X-XSRF-TOKEN", &user.csrf)
+                .header("Idempotency-Key", "conflicting-update")
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let location = response.headers()["location"].to_str().unwrap().to_owned();
+    worker.run_once().await.unwrap();
+    let (_, job) = get(&app, &user, &location).await;
+    assert_eq!(job["base_update"]["disposition"], "CONFLICT");
+    assert_eq!(job["base_update"]["conflict_manifest"]["base_sha"], OLD);
+    assert_eq!(job["base_update"]["conflict_manifest"]["ours_sha"], OLD);
+    assert_eq!(job["base_update"]["conflict_manifest"]["theirs_sha"], NEW);
+    assert_eq!(
+        job["base_update"]["conflict_manifest"]["files"][0]["path"],
+        "docs/overview.md"
+    );
+    assert_eq!(
+        job["base_update"]["conflict_manifest"]["files"][0]["base_blob_sha"],
+        OLD
+    );
+    assert_eq!(
+        job["base_update"]["conflict_manifest"]["files"][0]["ours_blob_sha"],
+        NEW
+    );
+    assert_eq!(
+        job["base_update"]["conflict_manifest"]["files"][0]["theirs_blob_sha"],
+        MERGED
+    );
 }

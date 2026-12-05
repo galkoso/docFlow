@@ -73,6 +73,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
 ## Stage 3 — external AI bundles
 
 - [x] Versioned export instructions, manifests, full/restricted context and retention (AC-07 partial).
+- [x] Admin-controlled external export policy; disabling export advances the organization
+  policy version and blocks new exports, renewals, downloads, staged imports and worker
+  completion (SEC-06/AC-17 partial; internal hosting and production policy choice remain).
 - [ ] Private staging, ZIP/schema/path/hash/ID/catalog/link validation (AC-17).
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).

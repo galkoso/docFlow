@@ -26,9 +26,16 @@ describe('Settings native enforcement report', () => {
 
   afterEach(() => http.verify());
 
+  function loadPolicy() {
+    const request = http.expectOne('/api/v1/organizations/org-1/external-ai-export-policy');
+    expect(request.request.headers.get('X-Expected-Actor')).toBe('admin-1');
+    request.flush({ enabled: true });
+  }
+
   it('loads repositories and renders only the server report evidence', () => {
     const fixture = TestBed.createComponent(Settings);
     fixture.detectChanges();
+    loadPolicy();
     http.expectOne('/api/v1/repositories').flush({ repositories: [{ repository_id: 'repo-1', can_create: false, default_branch: 'main' }] });
     fixture.detectChanges();
     const button = [...fixture.nativeElement.querySelectorAll('button')].find((item: HTMLButtonElement) => item.textContent?.includes('בדיקת מדיניות')) as HTMLButtonElement;
@@ -53,6 +60,7 @@ describe('Settings native enforcement report', () => {
   it('clears the report when Admin membership is lost', () => {
     const fixture = TestBed.createComponent(Settings);
     fixture.detectChanges();
+    loadPolicy();
     http.expectOne('/api/v1/repositories').flush({ repositories: [{ repository_id: 'repo-1', can_create: false, default_branch: 'main' }] });
     fixture.detectChanges();
     session.profile.set({ user_id: 'admin-1', memberships: [{ role: 'CONTRIBUTOR', organization_id: 'org-1', review_domains: [] }] });
@@ -65,6 +73,7 @@ describe('Settings native enforcement report', () => {
   it('registers a GitHub repository from the Admin settings form', () => {
     const fixture = TestBed.createComponent(Settings);
     fixture.detectChanges();
+    loadPolicy();
     http.expectOne('/api/v1/repositories').flush({ repositories: [] });
     const fill = (id: string, value: string) => {
       const input: HTMLInputElement = fixture.nativeElement.querySelector(`#${id}`);
@@ -85,6 +94,24 @@ describe('Settings native enforcement report', () => {
     request.flush({ id: 'registered-1', github_full_name: 'example/service', remote_id: 43, installation_id: 7 });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('אומת ונרשם');
+    fixture.destroy();
+  });
+
+  it('updates external export policy from the Admin control', () => {
+    const fixture = TestBed.createComponent(Settings);
+    fixture.detectChanges();
+    loadPolicy();
+    http.expectOne('/api/v1/repositories').flush({ repositories: [] });
+    const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#export-policy-title + p + label input');
+    checkbox.checked = false;
+    checkbox.dispatchEvent(new Event('change'));
+    const request = http.expectOne('/api/v1/organizations/org-1/external-ai-export-policy');
+    expect(request.request.method).toBe('PUT');
+    expect(request.request.headers.get('X-Expected-Actor')).toBe('admin-1');
+    expect(request.request.body).toEqual({ enabled: false });
+    request.flush({ enabled: false });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('המדיניות נשמרה');
     fixture.destroy();
   });
 });

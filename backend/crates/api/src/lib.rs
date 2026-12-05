@@ -11,6 +11,7 @@ mod development_repositories;
 pub mod discussions;
 pub mod drafts;
 pub mod editor;
+mod external_export_policy;
 mod github_webhooks;
 mod merge;
 mod merge_history;
@@ -633,6 +634,7 @@ pub fn router(state: AppState) -> Router {
         .merge(base_update::routes())
         .merge(github_webhooks::routes())
         .merge(development_repositories::routes())
+        .merge(external_export_policy::routes())
         .merge(ref_refresh::routes())
         .merge(specification::routes())
         .merge(proposals::routes())

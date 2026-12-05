@@ -97,6 +97,27 @@ async fn export_reservation_is_atomic_idempotent_and_head_pinned(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn disabled_external_export_policy_blocks_preview_and_reservation(pool: PgPool) {
+    let f = fixture(&pool).await;
+    sqlx::query("UPDATE organizations SET external_ai_export_enabled=false WHERE id=(SELECT organization_id FROM proposals WHERE id=$1)")
+        .bind(f.proposal)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let store = PgAiBundles::new(pool);
+    let request = request(&f, vec![]);
+    assert!(matches!(
+        store.preview_export(&request).await,
+        Err(BundleExportError::Forbidden)
+    ));
+    let key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
+    assert_eq!(
+        store.reserve(&request, &key).await,
+        Err(BundleExportError::Forbidden)
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn related_group_export_pins_the_same_coverage_index_in_preview_and_worker_lease(
     pool: PgPool,
 ) {

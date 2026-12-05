@@ -39,6 +39,14 @@ import { SessionState } from '../../core/auth/session-state';
         @if (registrationError()) { <p role="alert">{{ registrationError() }}</p> }
         @if (registered(); as repository) { <p role="status">המאגר {{ repository.github_full_name }} אומת ונרשם. <bdi>{{ repository.id }}</bdi></p> }
       </section>
+      <section class="registration" aria-labelledby="export-policy-title">
+        <h2 id="export-policy-title">מדיניות ייצוא למודל חיצוני</h2>
+        <p>המדיניות חלה על ייצוא חבילות וייבוא מתוכן חיצוני. שינוי המדיניות מבטל חבילות קיימות ומבטל תצוגות ייבוא פתוחות.</p>
+        <label><input type="checkbox" [checked]="externalExportEnabled()" [disabled]="exportPolicyLoading() || exportPolicySaving()" (change)="setExternalExportPolicy($event)"> לאפשר ייצוא מידע למודל חיצוני</label>
+        @if (exportPolicyLoading()) { <p role="status">טוענים מדיניות…</p> }
+        @if (exportPolicyError()) { <p role="alert">{{ exportPolicyError() }}</p> }
+        @if (exportPolicySaved()) { <p role="status">המדיניות נשמרה.</p> }
+      </section>
       <section class="enforcement" aria-labelledby="enforcement-title">
         <h2 id="enforcement-title">אימות הגנת המאגר</h2>
         <p>קוראים את כללי GitHub פעמיים ומשווים את התוצאות. הבדיקה אינה משנה הגדרות ואינה מאשרת הצעה או מיזוג.</p>
@@ -108,6 +116,11 @@ export class Settings implements OnDestroy {
   protected readonly registrationLoading = signal(false);
   protected readonly registrationError = signal('');
   protected readonly registered = signal<RegisteredDevelopmentRepository | null>(null);
+  protected readonly externalExportEnabled = signal(true);
+  protected readonly exportPolicyLoading = signal(false);
+  protected readonly exportPolicySaving = signal(false);
+  protected readonly exportPolicyError = signal('');
+  protected readonly exportPolicySaved = signal(false);
   protected readonly canRegister = computed(() => !!this.registrationOrganization() && /^\d{1,16}$/.test(this.remoteId()) && Number.isSafeInteger(Number(this.remoteId())) && /^\d{1,16}$/.test(this.installationId()) && Number.isSafeInteger(Number(this.installationId())) && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(this.fullName().trim()));
   protected readonly isAdmin = computed(() => this.session.profile()?.memberships.some(member => member.role === 'ADMIN') ?? false);
   protected readonly repositories = signal<RepositoryList['repositories']>([]);
@@ -126,12 +139,36 @@ export class Settings implements OnDestroy {
     if (authenticated) {
       const memberships = this.adminMemberships();
       this.registrationOrganization.set(memberships[0]?.organization_id ?? '');
+      if (memberships[0]) this.loadExternalExportPolicy(memberships[0].organization_id);
       this.loadRepositories();
     }
   });
 
   inputValue(event: Event): string { return event.target instanceof HTMLInputElement ? event.target.value : ''; }
-  organizationChanged(event: Event): void { if (event.target instanceof HTMLSelectElement) this.registrationOrganization.set(event.target.value); }
+  organizationChanged(event: Event): void { if (event.target instanceof HTMLSelectElement) { this.registrationOrganization.set(event.target.value); this.loadExternalExportPolicy(event.target.value); } }
+
+  private loadExternalExportPolicy(organization: string): void {
+    const actor = this.session.profile()?.user_id;
+    if (!actor) return;
+    this.exportPolicyLoading.set(true); this.exportPolicyError.set('');
+    this.developmentRepositoryApi.externalExportPolicy(organization, actor).subscribe({
+      next: policy => { this.externalExportEnabled.set(policy.enabled); this.exportPolicyLoading.set(false); },
+      error: () => { this.exportPolicyError.set('טעינת מדיניות הייצוא נכשלה.'); this.exportPolicyLoading.set(false); },
+    });
+  }
+
+  setExternalExportPolicy(event: Event): void {
+    const input = event.target;
+    const actor = this.session.profile()?.user_id;
+    const organization = this.registrationOrganization();
+    if (!(input instanceof HTMLInputElement) || !actor || !organization || !this.isAdmin() || this.exportPolicySaving()) return;
+    const enabled = input.checked;
+    this.exportPolicySaving.set(true); this.exportPolicySaved.set(false); this.exportPolicyError.set('');
+    this.developmentRepositoryApi.updateExternalExportPolicy(organization, enabled, actor).subscribe({
+      next: policy => { this.externalExportEnabled.set(policy.enabled); this.exportPolicySaving.set(false); this.exportPolicySaved.set(true); },
+      error: (error: HttpErrorResponse) => { this.exportPolicyError.set(error.status === 403 ? 'נדרשת הרשאת מנהל עדכנית בארגון שנבחר.' : 'שמירת מדיניות הייצוא נכשלה.'); this.exportPolicySaving.set(false); input.checked = this.externalExportEnabled(); },
+    });
+  }
 
   registerDevelopmentRepository(): void {
     const actor = this.session.profile()?.user_id;
@@ -223,6 +260,11 @@ export class Settings implements OnDestroy {
     this.registrationLoading.set(false);
     this.registrationError.set('');
     this.registered.set(null);
+    this.externalExportEnabled.set(true);
+    this.exportPolicyLoading.set(false);
+    this.exportPolicySaving.set(false);
+    this.exportPolicyError.set('');
+    this.exportPolicySaved.set(false);
   }
 
   ngOnDestroy(): void {

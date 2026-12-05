@@ -202,7 +202,11 @@ pub fn plan(
         return Err(ImportError::TooLarge);
     }
     let mut exported = HashMap::new();
+    let mut exported_ids = HashSet::new();
     for file in &bundle.files {
+        if !exported_ids.insert(file.document_id.to_lowercase()) {
+            return Err(ImportError::InvalidIdentity);
+        }
         exported.insert(file.document_id.as_str(), file);
     }
     let mut acknowledged = HashSet::new();
@@ -217,6 +221,9 @@ pub fn plan(
         {
             return Err(ImportError::InvalidIdentity);
         }
+    }
+    if acknowledged != exported_ids {
+        return Err(ImportError::InvalidIdentity);
     }
     let mut live_by_id = HashMap::new();
     let mut live_paths = HashMap::new();
@@ -853,6 +860,38 @@ mod tests {
             run(changes("docs/a.md"), files),
             Err(ImportError::ExtraFile(_))
         ));
+    }
+
+    #[test]
+    fn requires_reviewed_and_unreviewed_ids_to_partition_exported_documents() {
+        let current = vec![CurrentDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: "d".repeat(64),
+            markdown: markdown("DOC-A", "A"),
+        }];
+        let exported_content = vec![ExportedDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: "d".repeat(64),
+            markdown: markdown("DOC-A", "A"),
+        }];
+        let exported_catalog = HashMap::from([("DOC-A".into(), "docs/a.md".into())]);
+        let mut manifest: serde_json::Value = serde_json::from_slice(result()).unwrap();
+        manifest["reviewed_document_ids"] = serde_json::json!([]);
+        assert_eq!(
+            plan(
+                &bundle(),
+                &serde_json::to_vec(&manifest).unwrap(),
+                br#"{"operations":[]}"#,
+                &HashMap::new(),
+                &current,
+                &exported_content,
+                &exported_catalog,
+            )
+            .unwrap_err(),
+            ImportError::InvalidIdentity
+        );
     }
     #[test]
     fn validates_open_questions_as_pending_import_suggestions() {

@@ -3643,7 +3643,7 @@ Checkboxes represent verified work only.
 
 - Export version pinning: new and renewed export records now use the same schema and
   instruction version constants as the generated archive. A forward migration permits
-  existing immutable 1.0 records and new 1.3 instruction records. A PostgreSQL
+  existing immutable 1.0/1.3 records and new 1.4 instruction records. A PostgreSQL
   integration test verifies both initial reservation and snapshot renewal carry the
   current versions.
 - Import staging now checks the bundle's organization policy version and proposal
@@ -3654,6 +3654,11 @@ Checkboxes represent verified work only.
   actual symlink entries, high compression ratios and excessive entry counts, in
   addition to traversal and unsupported-file rejection. All four focused decoder
   tests pass; provider-level and complete AC-17 acceptance remain open.
+- AI import result validation now requires reviewed and unreviewed document IDs to
+  partition every document in the server-owned export manifest exactly once. A
+  focused application test verifies an omitted document is rejected.
+  Version 1.4 external-review instructions state this requirement; a forward database
+  migration keeps earlier immutable instruction records valid.
 
 - AI import question and decision suggestions: schema 1.0 open-question files are
   checked for proposal/export identity, bounded text, supported pending states and

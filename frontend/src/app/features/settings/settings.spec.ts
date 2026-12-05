@@ -114,4 +114,24 @@ describe('Settings native enforcement report', () => {
     expect(fixture.nativeElement.textContent).toContain('המדיניות נשמרה');
     fixture.destroy();
   });
+
+  it('cancels a policy read when the selected organization changes', () => {
+    session.profile.set({ user_id: 'admin-1', memberships: [
+      { role: 'ADMIN', organization_id: 'org-1', review_domains: [] },
+      { role: 'ADMIN', organization_id: 'org-2', review_domains: [] },
+    ] });
+    const fixture = TestBed.createComponent(Settings);
+    fixture.detectChanges();
+    const first = http.expectOne('/api/v1/organizations/org-1/external-ai-export-policy');
+    http.expectOne('/api/v1/repositories').flush({ repositories: [] });
+    const select: HTMLSelectElement = fixture.nativeElement.querySelector('#registration-organization');
+    select.value = 'org-2';
+    select.dispatchEvent(new Event('change'));
+    expect(first.cancelled).toBe(true);
+    http.expectOne('/api/v1/organizations/org-2/external-ai-export-policy').flush({ enabled: false });
+    fixture.detectChanges();
+    const checkbox: HTMLInputElement = fixture.nativeElement.querySelector('#export-policy-title + p + label input');
+    expect(checkbox.checked).toBe(false);
+    fixture.destroy();
+  });
 });

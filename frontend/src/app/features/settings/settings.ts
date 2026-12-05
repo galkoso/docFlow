@@ -131,6 +131,8 @@ export class Settings implements OnDestroy {
   protected readonly checkError = signal('');
   protected readonly report = signal<NativeEnforcementReport | null>(null);
   private request = new Subscription();
+  private exportPolicyRequest = new Subscription();
+  private exportPolicyGeneration = 0;
   private generation = 0;
   private readonly sessionEffect = effect(() => {
     const authenticated = this.session.status() === 'authenticated' && this.isAdmin();
@@ -150,10 +152,19 @@ export class Settings implements OnDestroy {
   private loadExternalExportPolicy(organization: string): void {
     const actor = this.session.profile()?.user_id;
     if (!actor) return;
-    this.exportPolicyLoading.set(true); this.exportPolicyError.set('');
-    this.developmentRepositoryApi.externalExportPolicy(organization, actor).subscribe({
-      next: policy => { this.externalExportEnabled.set(policy.enabled); this.exportPolicyLoading.set(false); },
-      error: () => { this.exportPolicyError.set('טעינת מדיניות הייצוא נכשלה.'); this.exportPolicyLoading.set(false); },
+    const generation = ++this.exportPolicyGeneration;
+    this.exportPolicyRequest.unsubscribe();
+    this.exportPolicyRequest = new Subscription();
+    this.exportPolicyLoading.set(true); this.exportPolicySaving.set(false); this.exportPolicyError.set(''); this.exportPolicySaved.set(false);
+    this.exportPolicyRequest = this.developmentRepositoryApi.externalExportPolicy(organization, actor).subscribe({
+      next: policy => {
+        if (generation !== this.exportPolicyGeneration || organization !== this.registrationOrganization()) return;
+        this.externalExportEnabled.set(policy.enabled); this.exportPolicyLoading.set(false);
+      },
+      error: () => {
+        if (generation !== this.exportPolicyGeneration) return;
+        this.exportPolicyError.set('טעינת מדיניות הייצוא נכשלה.'); this.exportPolicyLoading.set(false);
+      },
     });
   }
 
@@ -162,11 +173,18 @@ export class Settings implements OnDestroy {
     const actor = this.session.profile()?.user_id;
     const organization = this.registrationOrganization();
     if (!(input instanceof HTMLInputElement) || !actor || !organization || !this.isAdmin() || this.exportPolicySaving()) return;
+    const generation = this.exportPolicyGeneration;
     const enabled = input.checked;
     this.exportPolicySaving.set(true); this.exportPolicySaved.set(false); this.exportPolicyError.set('');
     this.developmentRepositoryApi.updateExternalExportPolicy(organization, enabled, actor).subscribe({
-      next: policy => { this.externalExportEnabled.set(policy.enabled); this.exportPolicySaving.set(false); this.exportPolicySaved.set(true); },
-      error: (error: HttpErrorResponse) => { this.exportPolicyError.set(error.status === 403 ? 'נדרשת הרשאת מנהל עדכנית בארגון שנבחר.' : 'שמירת מדיניות הייצוא נכשלה.'); this.exportPolicySaving.set(false); input.checked = this.externalExportEnabled(); },
+      next: policy => {
+        if (generation !== this.exportPolicyGeneration || organization !== this.registrationOrganization()) return;
+        this.externalExportEnabled.set(policy.enabled); this.exportPolicySaving.set(false); this.exportPolicySaved.set(true);
+      },
+      error: (error: HttpErrorResponse) => {
+        if (generation !== this.exportPolicyGeneration || organization !== this.registrationOrganization()) return;
+        this.exportPolicyError.set(error.status === 403 ? 'נדרשת הרשאת מנהל עדכנית בארגון שנבחר.' : 'שמירת מדיניות הייצוא נכשלה.'); this.exportPolicySaving.set(false); input.checked = this.externalExportEnabled();
+      },
     });
   }
 
@@ -248,8 +266,11 @@ export class Settings implements OnDestroy {
 
   private reset(): void {
     ++this.generation;
+    ++this.exportPolicyGeneration;
     this.request.unsubscribe();
     this.request = new Subscription();
+    this.exportPolicyRequest.unsubscribe();
+    this.exportPolicyRequest = new Subscription();
     this.repositories.set([]);
     this.selectedRepository.set('');
     this.repositoriesLoading.set(false);
@@ -270,5 +291,6 @@ export class Settings implements OnDestroy {
   ngOnDestroy(): void {
     this.sessionEffect.destroy();
     this.request.unsubscribe();
+    this.exportPolicyRequest.unsubscribe();
   }
 }

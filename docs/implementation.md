@@ -3569,7 +3569,10 @@ Checkboxes represent verified work only.
   before updating the proposal, audit record, and outbox. A provider timeout now
   attempts a read-only receipt/tree reconciliation before reporting an unknown
   result. Expired staged objects are deleted by a service worker. Unsupported
-  result schema errors report supported version 1.0. A durable apply intent stores
+  result schema errors report supported version 1.0. Validation failures return
+  concise Hebrew repair guidance with the error category and corrective step;
+  untrusted file contents are not echoed, and malformed JSON is not auto-repaired. A durable
+  apply intent stores
   the expected proposal version and complete expected Git tree before the write;
   retries reconcile an exact provider operation receipt and tree before finalizing
   PostgreSQL, without repeating the write. If later commits advance the branch, recovery

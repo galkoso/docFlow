@@ -1743,25 +1743,49 @@ fn result_hash(result: &[u8], changes: &[u8], files: &HashMap<String, Vec<u8>>) 
 }
 
 fn import_error(error: ai_import::ImportError) -> Response {
-    match error {
-        ai_import::ImportError::UnsupportedSchema => proposals::problem(
-            StatusCode::UNPROCESSABLE_ENTITY,
+    let (code, message) = match error {
+        ai_import::ImportError::UnsupportedSchema => (
             "UNSUPPORTED_RESULT_SCHEMA",
-            "גרסת התוצאה אינה נתמכת. הגרסאות הנתמכות כעת: 1.0.",
-            false,
-            None,
+            "גרסת התוצאה אינה נתמכת. הגרסאות הנתמכות כעת: 1.0. אפשר לבקש מהכלי להפיק את התוצאה מחדש לפי קובץ result.json שבחבילת הייצוא.",
         ),
-        error => problem(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            match error {
-                ai_import::ImportError::TooLarge => "IMPORT_TOO_LARGE",
-                ai_import::ImportError::MissingFile(_) => "IMPORT_FILE_MISSING",
-                ai_import::ImportError::ExtraFile(_) => "IMPORT_FILE_EXTRA",
-                ai_import::ImportError::Conflict(_) => "IMPORT_CONFLICT",
-                _ => "INVALID_IMPORT_RESULT",
-            },
+        ai_import::ImportError::TooLarge => (
+            "IMPORT_TOO_LARGE",
+            "תוצאת הייבוא חורגת ממגבלת הגודל או ממספר הקבצים. צמצמו את התוצאה ונסו שוב.",
         ),
-    }
+        ai_import::ImportError::MissingFile(_) => (
+            "IMPORT_FILE_MISSING",
+            "קובץ שמוצהר ב־changes.json חסר. הוסיפו אותו לתיקיית files או הסירו את הפעולה שמפנה אליו.",
+        ),
+        ai_import::ImportError::ExtraFile(_) => (
+            "IMPORT_FILE_EXTRA",
+            "נמצא קובץ שלא הוצהר בשינויים. עדכנו את changes.json או הסירו את הקובץ העודף.",
+        ),
+        ai_import::ImportError::HashMismatch(_) => (
+            "IMPORT_HASH_MISMATCH",
+            "תוכן הבסיס אינו תואם לייצוא. הפיקו תוצאה חדשה מחבילת הייצוא המקורית.",
+        ),
+        ai_import::ImportError::Conflict(_) => (
+            "IMPORT_CONFLICT",
+            "השינוי מתנגש עם תוכן קיים. התאימו את ההצעה לתוכן הנוכחי ונסו שוב.",
+        ),
+        ai_import::ImportError::InvalidPath => (
+            "INVALID_IMPORT_PATH",
+            "נתיב באחד מקובצי התוצאה אינו מותר. השתמשו רק בנתיבי המסמכים שמופיעים בחבילת הייצוא.",
+        ),
+        ai_import::ImportError::InvalidIdentity => (
+            "INVALID_IMPORT_IDENTITY",
+            "זהות החבילה, ההצעה או המסמך אינה תואמת לייצוא. בדקו שאתם מחזירים תוצאה לאותה הצעה ולחבילה שנבחרה.",
+        ),
+        ai_import::ImportError::InvalidDocument(_) => (
+            "INVALID_IMPORT_DOCUMENT",
+            "מבנה התוכן באחד הקבצים אינו תקין. תקנו אותו לפי התבנית בחבילת הייצוא ונסו שוב.",
+        ),
+        ai_import::ImportError::InvalidChanges => (
+            "INVALID_IMPORT_RESULT",
+            "result.json או changes.json אינם תואמים למבנה הנדרש. אין תיקון אוטומטי; בדקו את הקבצים מול התבניות בחבילת הייצוא.",
+        ),
+    };
+    proposals::problem(StatusCode::UNPROCESSABLE_ENTITY, code, message, false, None)
 }
 fn bundle_error(error: BundleExportError) -> Response {
     match error {

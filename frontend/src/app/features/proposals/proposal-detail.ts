@@ -123,6 +123,11 @@ export class ProposalDetailPage implements OnDestroy {
     this.exportBusy.set(true);this.exportError.set(null);
     this.aiBundleApi.status(actor,proposal.proposal_id,ticket.bundle_id).subscribe({next:status=>{this.exportStatus.set(status);this.exportBusy.set(false);},error:error=>{this.exportBusy.set(false);this.exportError.set(error?.error?.error?.message_he??'לא ניתן לקרוא את מצב הייצוא.');}});
   }
+  renewExport(proposal: ProposalDetail): void {
+    const actor=this.session.profile()?.user_id,source=this.exportTicket();if(!actor||!source||!proposal.capabilities.can_edit||this.exportBusy())return;
+    this.exportBusy.set(true);this.exportError.set(null);this.exportMessage.set(null);
+    this.aiBundleApi.renew(actor,proposal.proposal_id,source.bundle_id,crypto.randomUUID()).subscribe({next:ticket=>{this.exportTicket.set(ticket);this.exportStatus.set(null);this.exportBusy.set(false);this.exportMessage.set('נוצר ייצוא חדש מאותו snapshot.');},error:error=>{this.exportBusy.set(false);this.exportError.set(error?.error?.error?.message_he??'לא ניתן ליצור מחדש את החבילה. ייתכן שגרסת הענף או מדיניות הייצוא השתנו.');}});
+  }
   downloadExport(proposal: ProposalDetail): void {
     const actor=this.session.profile()?.user_id,ticket=this.exportTicket();if(!actor||!ticket||!proposal.capabilities.can_edit||this.exportBusy())return;
     this.exportBusy.set(true);this.exportError.set(null);

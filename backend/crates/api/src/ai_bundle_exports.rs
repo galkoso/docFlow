@@ -36,11 +36,70 @@ pub fn routes() -> Router<AppState> {
             post(preview),
         )
         .route("/api/v1/proposals/{proposal}/exports", post(reserve))
+        .route(
+            "/api/v1/proposals/{proposal}/exports/{bundle}/renew",
+            post(renew),
+        )
         .route("/api/v1/proposals/{proposal}/exports/{bundle}", get(status))
         .route(
             "/api/v1/proposals/{proposal}/exports/{bundle}/download",
             post(download),
         )
+}
+
+#[utoipa::path(post,path="/api/v1/proposals/{proposal}/exports/{bundle}/renew",operation_id="renewAiBundleExport",security(("sessionCookie"=[])),params(("proposal"=Uuid,Path),("bundle"=Uuid,Path),("X-Expected-Actor"=String,Header),("Origin"=String,Header),("X-XSRF-TOKEN"=String,Header),("Idempotency-Key"=String,Header)),responses((status=202,body=ExportAccepted),(status=400,body=ErrorBody),(status=401,body=ErrorBody),(status=403,body=ErrorBody),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=503,body=ErrorBody)))]
+async fn renew(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    path: Result<Path<(Uuid, Uuid)>, axum::extract::rejection::PathRejection>,
+) -> Response {
+    let actor = match auth::authenticate(&state, &headers).await {
+        Ok(actor) => actor,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = auth::verify_actor(&headers, &actor) {
+        return error.into_response();
+    }
+    if let Err(error) = auth::verify_write(&state, &headers, &actor) {
+        return error.into_response();
+    }
+    let Ok(Path((proposal, source_bundle))) = path else {
+        return proposals::invalid_query();
+    };
+    let key = match proposals::operation_key(&headers) {
+        Ok(key) => key,
+        Err(error) => return error.into_response(),
+    };
+    if !state.bundle_storage_configured() {
+        return export_problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "OBJECT_STORAGE_UNAVAILABLE",
+        );
+    }
+    match PgAiBundles::new(state.database.clone())
+        .renew(actor.user_id, proposal, source_bundle, &key)
+        .await
+    {
+        Ok(ticket) => {
+            let mut response = (
+                StatusCode::ACCEPTED,
+                Json(ExportAccepted {
+                    bundle_id: ticket.bundle_id,
+                    proposal_id: ticket.proposal_id,
+                    job_id: ticket.job_id,
+                    state: ticket.state,
+                    replayed: ticket.replayed,
+                }),
+            )
+                .into_response();
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("2"),
+            );
+            response
+        }
+        Err(error) => export_error(error),
+    }
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -296,7 +355,7 @@ async fn status(
     let Ok(Path((proposal, bundle))) = path else {
         return proposals::invalid_query();
     };
-    let row: Option<ExportStatusRow> = match sqlx::query_as::<_, ExportStatusRow>("SELECT b.id,b.proposal_id,CASE WHEN b.status IN ('PREPARING','READY') AND b.expires_at<=clock_timestamp() THEN 'EXPIRED' ELSE b.status END,b.file_count,b.archive_bytes,b.character_count,b.error_code,b.expires_at::text FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN memberships m ON m.organization_id=b.organization_id AND m.user_id=$3 JOIN users u ON u.id=m.user_id WHERE b.id=$2 AND b.proposal_id=$1 AND u.status='ACTIVE' AND (b.actor_id=$3 OR p.owner_id=$3 OR p.author_id=$3 OR m.role IN ('MAINTAINER','ADMIN') OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=b.organization_id AND c.proposal_id=p.id AND c.user_id=$3 AND c.access='EDIT'))")
+    let row: Option<ExportStatusRow> = match sqlx::query_as::<_, ExportStatusRow>("SELECT b.id,b.proposal_id,CASE WHEN b.status='READY' AND b.expires_at<=clock_timestamp() THEN 'EXPIRING' ELSE b.status END,b.file_count,b.archive_bytes,b.character_count,b.error_code,b.expires_at::text FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN memberships m ON m.organization_id=b.organization_id AND m.user_id=$3 JOIN users u ON u.id=m.user_id WHERE b.id=$2 AND b.proposal_id=$1 AND u.status='ACTIVE' AND (b.actor_id=$3 OR p.owner_id=$3 OR p.author_id=$3 OR m.role IN ('MAINTAINER','ADMIN') OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=b.organization_id AND c.proposal_id=p.id AND c.user_id=$3 AND c.access='EDIT'))")
         .bind(proposal).bind(bundle).bind(actor.user_id).fetch_optional(&state.database).await{Ok(row)=>row,Err(_)=>return proposals::problem(StatusCode::SERVICE_UNAVAILABLE,"UNAVAILABLE","לא ניתן לקרוא את מצב הייצוא.",true,None)};
     match row {
         Some(row) => Json(ExportStatus {
@@ -339,7 +398,7 @@ async fn download(
     let Ok(Path((proposal, bundle))) = path else {
         return proposals::invalid_query();
     };
-    let key:Option<String>=match sqlx::query_scalar("SELECT b.storage_key FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN memberships m ON m.organization_id=b.organization_id AND m.user_id=$3 JOIN users u ON u.id=m.user_id WHERE b.id=$2 AND b.proposal_id=$1 AND b.status='READY' AND b.expires_at>clock_timestamp() AND b.storage_key IS NOT NULL AND u.status='ACTIVE' AND p.head_sha=b.export_head_sha AND p.base_sha=b.base_sha AND EXISTS(SELECT 1 FROM organizations o WHERE o.id=b.organization_id AND o.policy_version=b.policy_version) AND (b.actor_id=$3 OR p.owner_id=$3 OR p.author_id=$3 OR m.role IN ('MAINTAINER','ADMIN') OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=b.organization_id AND c.proposal_id=p.id AND c.user_id=$3 AND c.access='EDIT'))")
+    let key:Option<String>=match sqlx::query_scalar("SELECT b.storage_key FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN memberships m ON m.organization_id=b.organization_id AND m.user_id=$3 JOIN users u ON u.id=m.user_id WHERE b.id=$2 AND b.proposal_id=$1 AND b.status='READY' AND b.expires_at>clock_timestamp() AND b.storage_key IS NOT NULL AND u.status='ACTIVE' AND (b.renewal_of IS NOT NULL OR (p.head_sha=b.export_head_sha AND p.base_sha=b.base_sha)) AND EXISTS(SELECT 1 FROM organizations o WHERE o.id=b.organization_id AND o.policy_version=b.policy_version) AND (b.actor_id=$3 OR p.owner_id=$3 OR p.author_id=$3 OR m.role IN ('MAINTAINER','ADMIN') OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=b.organization_id AND c.proposal_id=p.id AND c.user_id=$3 AND c.access='EDIT'))")
         .bind(proposal).bind(bundle).bind(actor.user_id).fetch_optional(&state.database).await{Ok(key)=>key,Err(_)=>return proposals::problem(StatusCode::SERVICE_UNAVAILABLE,"UNAVAILABLE","לא ניתן להכין את קישור ההורדה.",true,None)};
     let Some(key) = key else {
         return proposals::problem(

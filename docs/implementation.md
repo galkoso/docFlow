@@ -3576,7 +3576,7 @@ Checkboxes represent verified work only.
   now searches bounded ancestry for the exact operation receipt, verifies its complete
   tree, rereads the branch tip and finalizes PostgreSQL to that current descendant head.
   Remaining gaps include structured import of decisions/questions into their product
-  tables, renewal from retained export snapshots, and end-to-end acceptance coverage.
+  tables and end-to-end acceptance coverage.
   These remaining gaps keep
   Stage 3 incomplete.
 
@@ -3584,8 +3584,11 @@ Checkboxes represent verified work only.
   after their seven-day retention and staged import results after 24 hours. Export
   expiry transitions the durable bundle to EXPIRED only after object deletion, clears
   the private storage key, and writes audit/outbox evidence while retaining the
-  manifest and source hashes. The migration-backed bundle suite passes. Snapshot-based
-  regeneration for a newly authorized download remains unimplemented.
+  manifest, source hashes and proposal-context snapshot. An authorized editor can queue
+  a new bundle from that exact snapshot after branch or base advancement, provided the
+  proposal remains open, its branch identity and organization policy stay the same, and
+  provider history still serves the pinned commits. The new archive has a fresh seven-day
+  retention and its own audit trail.
 
 - Proposal context in AI bundles: exports now include a snapshot of proposal title,
   description, UI impact, up to 500 latest product questions, decided product answers,
@@ -3593,7 +3596,7 @@ Checkboxes represent verified work only.
   server-owned manifest and included in combined context. The repository has no
   separate organization product-rules registry, reference registry, or reusable
   output-template source; their bundle files say so explicitly and direct the reviewer
-  to the included specification. Renewal and full AC-07/08/09/17 coverage remain open.
+  to the included specification. Full AC-07/08/09/17 coverage remains open.
 
 - AI bundle references and media: export scans the selected baseline and proposal
   Markdown for approved hyperlink destinations and local hashed raster images. It
@@ -3605,6 +3608,5 @@ Checkboxes represent verified work only.
   ZIP entries. A read-only export preflight reports document/asset counts, source bytes,
   characters, rough tokens and suggested document groups before reservation; the
   proposal page can reserve, inspect and download a ready bundle. It does not yet
-  create a split set with a shared coverage index. Focused tests pass. Renewal from
-  pinned snapshots, structured import of AI questions/decisions, and end-to-end Stage 3
-  acceptance remain open.
+  create a split set with a shared coverage index. Focused tests pass. Structured import
+  of AI questions/decisions and end-to-end Stage 3 acceptance remain open.

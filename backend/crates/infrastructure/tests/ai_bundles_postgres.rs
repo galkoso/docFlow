@@ -93,6 +93,95 @@ async fn export_reservation_is_atomic_idempotent_and_head_pinned(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn export_pins_proposal_context_and_renews_expired_snapshot_after_head_advance(pool: PgPool) {
+    use specspace_infrastructure::ai_bundles::BundleExportResult;
+
+    let f = fixture(&pool).await;
+    let store = PgAiBundles::new(pool.clone());
+    let key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
+    let original = store.reserve(&request(&f, vec![]), &key).await.unwrap();
+    sqlx::query("UPDATE proposals SET title='Changed after reservation' WHERE id=$1")
+        .bind(f.proposal)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let lease = store.claim(Uuid::new_v4()).await.unwrap().unwrap();
+    assert_eq!(lease.proposal_context["title"], "Bundle proposal");
+    store
+        .complete(
+            &lease,
+            BundleExportResult {
+                manifest: serde_json::json!({"bundle_id":original.bundle_id}),
+                manifest_hash: "e".repeat(64),
+                storage_key: "specspace/exports/expired.zip".into(),
+                archive_bytes: 100,
+                file_count: 1,
+                character_count: 10,
+            },
+        )
+        .await
+        .unwrap();
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE export_bundles DISABLE TRIGGER export_bundle_update")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE export_bundles SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+    )
+    .bind(original.bundle_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("ALTER TABLE export_bundles ENABLE TRIGGER export_bundle_update")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(
+        store
+            .expire_export(original.bundle_id, "specspace/exports/expired.zip")
+            .await
+            .unwrap()
+    );
+
+    sqlx::query("UPDATE proposals SET base_sha=$2,head_sha=$3,version=version+1 WHERE id=$1")
+        .bind(f.proposal)
+        .bind("d".repeat(40))
+        .bind("e".repeat(40))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let renewal_key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
+    let renewed = store
+        .renew(f.actor, f.proposal, original.bundle_id, &renewal_key)
+        .await
+        .unwrap();
+    assert_ne!(renewed.bundle_id, original.bundle_id);
+    let renewed_lease = store.claim(Uuid::new_v4()).await.unwrap().unwrap();
+    assert_eq!(renewed_lease.bundle_id, renewed.bundle_id);
+    assert_eq!(renewed_lease.renewal_of, Some(original.bundle_id));
+    assert_eq!(renewed_lease.head_sha, f.head);
+    assert_eq!(renewed_lease.proposal_context["title"], "Bundle proposal");
+    assert!(store.authorize(&renewed_lease).await.unwrap());
+    store
+        .complete(
+            &renewed_lease,
+            BundleExportResult {
+                manifest: serde_json::json!({"bundle_id":renewed.bundle_id}),
+                manifest_hash: "f".repeat(64),
+                storage_key: "specspace/exports/renewed.zip".into(),
+                archive_bytes: 100,
+                file_count: 1,
+                character_count: 10,
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn export_worker_lease_fences_publication_and_preserves_failure_state(pool: PgPool) {
     use specspace_infrastructure::ai_bundles::{BundleExportResult, BundleLeaseError};
 

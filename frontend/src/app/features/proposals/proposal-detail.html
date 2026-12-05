@@ -59,6 +59,8 @@
       @if (exportTicket()) {<p>מזהה חבילה: <bdi>{{ exportTicket()?.bundle_id }}</bdi></p><button type="button" (click)="checkExport(proposal)" [disabled]="exportBusy()">בדיקת מצב הכנה</button>}
       @if (exportStatus(); as status) {<p role="status">מצב: {{ status.state }}@if (status.error_code) { · {{ status.error_code }}}</p>
         @if (status.state === 'READY') {<button type="button" (click)="downloadExport(proposal)" [disabled]="exportBusy()">הורדת חבילת ZIP</button>}
+        @if (status.state === 'EXPIRING') {<p>החבילה פגה ותימחק מהאחסון הפרטי לפני יצירת עותק מחדש.</p>}
+        @if (status.state === 'EXPIRED') {<button type="button" (click)="renewExport(proposal)" [disabled]="exportBusy()">יצירת חבילה מחדש מאותו snapshot</button>}
       }
       @if (exportError(); as error) {<p role="alert">{{ error }}</p>}
       @if (exportMessage(); as message) {<p role="status">{{ message }}</p>}

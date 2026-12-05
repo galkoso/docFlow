@@ -238,11 +238,6 @@ pub async fn estimate(
             .ok_or(BundleAssemblyError::InvalidSnapshot)?;
         combined_chars = combined_chars.saturating_add(source.chars().count());
     }
-    let context_text_bytes = context_files
-        .iter()
-        .filter(|(path, _)| !path.ends_with(".png"))
-        .map(|(_, content)| content.len())
-        .sum::<usize>();
     let catalog_bytes = serde_json::to_vec(&base_catalog)
         .map_err(|_| BundleAssemblyError::Archive)?
         .len()
@@ -252,7 +247,6 @@ pub async fn estimate(
     let instructions = review_instructions(lease.scope);
     let character_count = characters
         .saturating_add(combined_chars)
-        .saturating_add(context_text_bytes)
         .saturating_add(instructions.chars().count());
     let entries = selected
         .len()
@@ -300,14 +294,15 @@ pub async fn assemble(
 ) -> Result<AssembledBundle, BundleAssemblyError> {
     let base = CommitSha::parse(lease.base_sha.clone()).map_err(BundleAssemblyError::Provider)?;
     let head = CommitSha::parse(lease.head_sha.clone()).map_err(BundleAssemblyError::Provider)?;
-    if provider
-        .branch_head(
-            &BranchName::parse(lease.branch.clone())
-                .map_err(|_| BundleAssemblyError::InvalidSnapshot)?,
-        )
-        .await
-        .map_err(BundleAssemblyError::Provider)?
-        != head
+    if lease.renewal_of.is_none()
+        && provider
+            .branch_head(
+                &BranchName::parse(lease.branch.clone())
+                    .map_err(|_| BundleAssemblyError::InvalidSnapshot)?,
+            )
+            .await
+            .map_err(BundleAssemblyError::Provider)?
+            != head
     {
         return Err(BundleAssemblyError::InvalidSnapshot);
     }
@@ -1035,6 +1030,7 @@ mod tests {
                     {"id":"q-imported","text":"Should imports be reversible?","state":"PROPOSED","answer":"Reversible for one day.","source":"IMPORTED","blocking":true}
                 ]
             }),
+            renewal_of: None,
             worker: Uuid::from_u128(16),
             attempt: 1,
         }

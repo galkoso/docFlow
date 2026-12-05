@@ -42,6 +42,15 @@ export class AiBundleApi {
     });
   }
 
+  renew(actor: string, proposal: string, bundle: string, key: string) {
+    const csrf = document.cookie.split('; ').find(cookie => cookie.startsWith('XSRF-TOKEN='))?.slice('XSRF-TOKEN='.length);
+    return this.http.post<ExportAccepted>(`${this.bundle(proposal, bundle)}/renew`, null, { headers: {
+      'X-Expected-Actor': actor,
+      'Idempotency-Key': key,
+      ...(csrf ? { 'X-XSRF-TOKEN': decodeURIComponent(csrf) } : {}),
+    } });
+  }
+
   private bundle(proposal: string, bundle: string) {
     return `/api/v1/proposals/${encodeURIComponent(proposal)}/exports/${encodeURIComponent(bundle)}`;
   }

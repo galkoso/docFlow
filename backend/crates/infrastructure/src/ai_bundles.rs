@@ -6,6 +6,8 @@ use specspace_application::{ai_bundle::BundleScope, proposal::IdempotencyKey};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
+const PROPOSAL_CONTEXT_SQL: &str = "SELECT jsonb_build_object('title',p.title,'description',p.description,'ui_impact',p.ui_impact,'ui_impact_reason',p.ui_impact_reason,'product_questions',COALESCE((SELECT jsonb_agg(item ORDER BY sequence) FROM (SELECT q.sequence,jsonb_build_object('id',q.id,'text',r.question_text,'blocking',r.blocking,'state',r.state,'answer',r.answer,'source',q.source) AS item FROM product_questions q JOIN LATERAL (SELECT question_text,blocking,state,answer FROM product_question_revisions WHERE organization_id=q.organization_id AND proposal_id=q.proposal_id AND question_id=q.id ORDER BY version DESC LIMIT 1) r ON true WHERE q.organization_id=p.organization_id AND q.proposal_id=p.id ORDER BY q.sequence DESC LIMIT 500) questions),'[]'::jsonb)) FROM proposals p WHERE p.organization_id=$1 AND p.id=$2";
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum BundleExportError {
     Invalid,
@@ -52,6 +54,22 @@ struct ExportScope {
     base_sha: Option<String>,
     head_sha: Option<String>,
     policy_version: i64,
+}
+
+#[derive(FromRow)]
+struct RenewalSource {
+    organization_id: Uuid,
+    role: String,
+    proposal_state: String,
+    proposal_branch: String,
+    policy_version: i64,
+    source_branch: String,
+    source_base_sha: String,
+    source_head_sha: String,
+    scope: String,
+    related_document_ids: serde_json::Value,
+    source_policy_version: i64,
+    proposal_context: serde_json::Value,
 }
 
 pub struct PgAiBundles {
@@ -172,6 +190,12 @@ impl PgAiBundles {
             return Err(BundleExportError::Stale);
         }
         let base = base.expect("validated base SHA");
+        let proposal_context: serde_json::Value = sqlx::query_scalar(PROPOSAL_CONTEXT_SQL)
+            .bind(org)
+            .bind(request.proposal_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| BundleExportError::Unavailable)?;
         let bundle = Uuid::new_v4();
         let job = Uuid::new_v4();
         let audit = Uuid::new_v4();
@@ -182,8 +206,8 @@ impl PgAiBundles {
             .bind(audit).bind(org).bind(request.actor_id).bind(request.proposal_id).bind(bundle.to_string()).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
         sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'AI_BUNDLE_EXPORT_RESERVED',$3,$4)")
             .bind(event).bind(org).bind(request.proposal_id).bind(serde_json::json!({"bundle_id":bundle,"job_id":job})).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
-        sqlx::query("INSERT INTO export_bundles(id,organization_id,proposal_id,actor_id,idempotency_key,request_hash,base_sha,export_head_sha,branch,scope,related_document_ids,policy_version,schema_version,instructions_version,job_id,audit_id,event_id,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'1.0','1.0',$13,$14,$15,clock_timestamp()+interval '7 days')")
-            .bind(bundle).bind(org).bind(request.proposal_id).bind(request.actor_id).bind(key.as_str()).bind(&request_hash).bind(base).bind(&request.expected_head_sha).bind(branch).bind(scope).bind(serde_json::to_value(&related).map_err(|_|BundleExportError::Invalid)?).bind(policy).bind(job).bind(audit).bind(event).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
+        sqlx::query("INSERT INTO export_bundles(id,organization_id,proposal_id,actor_id,idempotency_key,request_hash,base_sha,export_head_sha,branch,scope,related_document_ids,policy_version,schema_version,instructions_version,job_id,audit_id,event_id,expires_at,proposal_context) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'1.0','1.0',$13,$14,$15,clock_timestamp()+interval '7 days',$16)")
+            .bind(bundle).bind(org).bind(request.proposal_id).bind(request.actor_id).bind(key.as_str()).bind(&request_hash).bind(base).bind(&request.expected_head_sha).bind(branch).bind(scope).bind(serde_json::to_value(&related).map_err(|_|BundleExportError::Invalid)?).bind(policy).bind(job).bind(audit).bind(event).bind(proposal_context).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
         tx.commit().await.map_err(|error| {
             eprintln!("bundle sql error: {error}");
             BundleExportError::Unavailable
@@ -191,6 +215,104 @@ impl PgAiBundles {
         Ok(BundleExportTicket {
             bundle_id: bundle,
             proposal_id: request.proposal_id,
+            job_id: job,
+            state: "PREPARING".into(),
+            replayed: false,
+        })
+    }
+
+    pub async fn renew(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+        source_bundle: Uuid,
+        key: &IdempotencyKey,
+    ) -> Result<BundleExportTicket, BundleExportError> {
+        if actor.is_nil() || proposal.is_nil() || source_bundle.is_nil() {
+            return Err(BundleExportError::Invalid);
+        }
+        let request_hash = format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&("specspace-ai-export-renew-v1", proposal, source_bundle))
+                    .map_err(|_| BundleExportError::Invalid)?,
+            )
+        );
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| BundleExportError::Unavailable)?;
+        let source: Option<RenewalSource> = sqlx::query_as(
+            "SELECT p.organization_id,m.role,p.state AS proposal_state,p.branch AS proposal_branch,g.policy_version,b.branch AS source_branch,b.base_sha AS source_base_sha,b.export_head_sha AS source_head_sha,b.scope,b.related_document_ids,b.policy_version AS source_policy_version,b.proposal_context FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN organizations g ON g.id=p.organization_id JOIN memberships m ON m.organization_id=p.organization_id AND m.user_id=$1 JOIN users u ON u.id=m.user_id WHERE b.id=$3 AND b.proposal_id=$2 AND b.status='EXPIRED' AND b.expires_at<=clock_timestamp() AND b.manifest IS NOT NULL AND b.storage_key IS NULL AND u.status='ACTIVE' AND (p.owner_id=$1 OR p.author_id=$1 OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=p.organization_id AND c.proposal_id=p.id AND c.user_id=$1 AND c.access='EDIT')) FOR UPDATE OF p",
+        )
+        .bind(actor)
+        .bind(proposal)
+        .bind(source_bundle)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| BundleExportError::Unavailable)?;
+        let Some(source) = source else {
+            return Err(BundleExportError::NotFound);
+        };
+        if source.role == "READER" {
+            return Err(BundleExportError::Forbidden);
+        }
+        if !matches!(
+            source.proposal_state.as_str(),
+            "DRAFT" | "IN_REVIEW" | "CHANGES_REQUESTED" | "APPROVED"
+        ) || source.proposal_branch != source.source_branch
+            || source.policy_version != source.source_policy_version
+            || !valid_sha(&source.source_base_sha)
+            || !valid_sha(&source.source_head_sha)
+        {
+            return Err(BundleExportError::Stale);
+        }
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+            .bind(format!(
+                "ai-bundle-export:{}:{}:{}",
+                source.organization_id,
+                actor,
+                key.as_str()
+            ))
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| BundleExportError::Unavailable)?;
+        let old: Option<Existing> = sqlx::query_as("SELECT id,job_id,request_hash,status FROM export_bundles WHERE organization_id=$1 AND actor_id=$2 AND idempotency_key=$3")
+            .bind(source.organization_id).bind(actor).bind(key.as_str()).fetch_optional(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
+        if let Some(old) = old {
+            if old.request_hash != request_hash || old.status == "REVOKED" {
+                return Err(BundleExportError::IdempotencyMismatch);
+            }
+            tx.commit()
+                .await
+                .map_err(|_| BundleExportError::Unavailable)?;
+            return Ok(BundleExportTicket {
+                bundle_id: old.id,
+                proposal_id: proposal,
+                job_id: old.job_id,
+                state: old.status,
+                replayed: true,
+            });
+        }
+        let bundle = Uuid::new_v4();
+        let job = Uuid::new_v4();
+        let audit = Uuid::new_v4();
+        let event = Uuid::new_v4();
+        sqlx::query("INSERT INTO jobs(id,organization_id,kind,payload,max_attempts) VALUES($1,$2,'EXPORT_BUNDLE',$3,8)")
+            .bind(job).bind(source.organization_id).bind(serde_json::json!({"bundle_id":bundle})).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
+        sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,after_ref,operation_id,result) VALUES($1,$2,$3,'AI_BUNDLE_EXPORT_RESERVED',$4,$5,NULL,'PREPARING')")
+            .bind(audit).bind(source.organization_id).bind(actor).bind(proposal).bind(bundle.to_string()).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
+        sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'AI_BUNDLE_EXPORT_RESERVED',$3,$4)")
+            .bind(event).bind(source.organization_id).bind(proposal).bind(serde_json::json!({"bundle_id":bundle,"job_id":job,"renewed_from":source_bundle})).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
+        sqlx::query("INSERT INTO export_bundles(id,organization_id,proposal_id,actor_id,idempotency_key,request_hash,base_sha,export_head_sha,branch,scope,related_document_ids,policy_version,schema_version,instructions_version,job_id,audit_id,event_id,expires_at,proposal_context,renewal_of) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'1.0','1.0',$13,$14,$15,clock_timestamp()+interval '7 days',$16,$17)")
+            .bind(bundle).bind(source.organization_id).bind(proposal).bind(actor).bind(key.as_str()).bind(&request_hash).bind(&source.source_base_sha).bind(&source.source_head_sha).bind(&source.source_branch).bind(&source.scope).bind(&source.related_document_ids).bind(source.source_policy_version).bind(job).bind(audit).bind(event).bind(&source.proposal_context).bind(source_bundle).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
+        tx.commit()
+            .await
+            .map_err(|_| BundleExportError::Unavailable)?;
+        Ok(BundleExportTicket {
+            bundle_id: bundle,
+            proposal_id: proposal,
             job_id: job,
             state: "PREPARING".into(),
             replayed: false,
@@ -254,14 +376,12 @@ impl PgAiBundles {
         {
             return Err(BundleExportError::Stale);
         }
-        let proposal_context: serde_json::Value = sqlx::query_scalar(
-            "SELECT jsonb_build_object('title',p.title,'description',p.description,'ui_impact',p.ui_impact,'ui_impact_reason',p.ui_impact_reason,'product_questions',COALESCE((SELECT jsonb_agg(item ORDER BY sequence) FROM (SELECT q.sequence,jsonb_build_object('id',q.id,'text',r.question_text,'blocking',r.blocking,'state',r.state,'answer',r.answer,'source',q.source) AS item FROM product_questions q JOIN LATERAL (SELECT question_text,blocking,state,answer FROM product_question_revisions WHERE organization_id=q.organization_id AND proposal_id=q.proposal_id AND question_id=q.id ORDER BY version DESC LIMIT 1) r ON true WHERE q.organization_id=p.organization_id AND q.proposal_id=p.id ORDER BY q.sequence DESC LIMIT 500) questions),'[]'::jsonb)) FROM proposals p WHERE p.organization_id=$1 AND p.id=$2",
-        )
-        .bind(organization_id)
-        .bind(request.proposal_id)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|_| BundleExportError::Unavailable)?;
+        let proposal_context: serde_json::Value = sqlx::query_scalar(PROPOSAL_CONTEXT_SQL)
+            .bind(organization_id)
+            .bind(request.proposal_id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|_| BundleExportError::Unavailable)?;
         Ok(BundleExportLease {
             bundle_id: Uuid::new_v4(),
             job_id: Uuid::new_v4(),
@@ -276,6 +396,7 @@ impl PgAiBundles {
             related_document_ids: related,
             policy_version,
             proposal_context,
+            renewal_of: None,
             worker: Uuid::new_v4(),
             attempt: 1,
         })
@@ -506,6 +627,7 @@ pub struct BundleExportLease {
     pub related_document_ids: Vec<String>,
     pub policy_version: i64,
     pub proposal_context: serde_json::Value,
+    pub renewal_of: Option<Uuid>,
     pub worker: Uuid,
     pub attempt: i32,
 }
@@ -540,16 +662,8 @@ impl PgAiBundles {
             return Ok(None);
         };
         let lease = sqlx::query_as::<_, LeaseRow>(
-            "SELECT b.id AS bundle_id,b.proposal_id,p.repository_id,b.actor_id,b.branch,b.base_sha,b.export_head_sha AS head_sha,b.scope,b.related_document_ids,b.policy_version FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id WHERE b.job_id=$1 AND b.organization_id=$2 AND b.status='PREPARING'"
+            "SELECT b.id AS bundle_id,b.proposal_id,p.repository_id,b.actor_id,b.branch,b.base_sha,b.export_head_sha AS head_sha,b.scope,b.related_document_ids,b.policy_version,b.proposal_context,b.renewal_of FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id WHERE b.job_id=$1 AND b.organization_id=$2 AND b.status='PREPARING'"
         ).bind(job_id).bind(org).fetch_one(&mut *tx).await.map_err(|_| BundleLeaseError::Unavailable)?;
-        let proposal_context: serde_json::Value = sqlx::query_scalar(
-            "SELECT jsonb_build_object('title',p.title,'description',p.description,'ui_impact',p.ui_impact,'ui_impact_reason',p.ui_impact_reason,'product_questions',COALESCE((SELECT jsonb_agg(item ORDER BY sequence) FROM (SELECT q.sequence,jsonb_build_object('id',q.id,'text',r.question_text,'blocking',r.blocking,'state',r.state,'answer',r.answer,'source',q.source) AS item FROM product_questions q JOIN LATERAL (SELECT question_text,blocking,state,answer FROM product_question_revisions WHERE organization_id=q.organization_id AND proposal_id=q.proposal_id AND question_id=q.id ORDER BY version DESC LIMIT 1) r ON true WHERE q.organization_id=p.organization_id AND q.proposal_id=p.id ORDER BY q.sequence DESC LIMIT 500) questions),'[]'::jsonb)) FROM proposals p WHERE p.organization_id=$1 AND p.id=$2",
-        )
-        .bind(org)
-        .bind(lease.proposal_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| BundleLeaseError::Unavailable)?;
         tx.commit()
             .await
             .map_err(|_| BundleLeaseError::Unavailable)?;
@@ -571,14 +685,15 @@ impl PgAiBundles {
             related_document_ids: serde_json::from_value(lease.related_document_ids)
                 .map_err(|_| BundleLeaseError::Invalid)?,
             policy_version: lease.policy_version,
-            proposal_context,
+            proposal_context: lease.proposal_context,
+            renewal_of: lease.renewal_of,
             worker,
             attempt,
         }))
     }
 
     pub async fn authorize(&self, lease: &BundleExportLease) -> Result<bool, BundleLeaseError> {
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN organizations o ON o.id=b.organization_id JOIN repositories r ON r.id=p.repository_id AND r.organization_id=p.organization_id JOIN memberships m ON m.organization_id=b.organization_id AND m.user_id=b.actor_id JOIN users u ON u.id=m.user_id WHERE b.id=$1 AND b.status='PREPARING' AND p.repository_id=$2 AND p.branch=b.branch AND p.base_sha=b.base_sha AND p.head_sha=b.export_head_sha AND p.state IN ('DRAFT','IN_REVIEW','CHANGES_REQUESTED','APPROVED') AND o.policy_version=b.policy_version AND r.provider='GITHUB' AND r.default_branch='main' AND m.role IN ('CONTRIBUTOR','REVIEWER','MAINTAINER','ADMIN') AND u.status='ACTIVE' AND (p.owner_id=b.actor_id OR p.author_id=b.actor_id OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=b.organization_id AND c.proposal_id=p.id AND c.user_id=b.actor_id AND c.access='EDIT')) AND EXISTS(SELECT 1 FROM jobs j WHERE j.id=b.job_id AND j.state='RUNNING' AND j.lease_owner=$3 AND j.attempts=$4 AND j.leased_until>clock_timestamp()))")
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN organizations o ON o.id=b.organization_id JOIN repositories r ON r.id=p.repository_id AND r.organization_id=p.organization_id JOIN memberships m ON m.organization_id=b.organization_id AND m.user_id=b.actor_id JOIN users u ON u.id=m.user_id WHERE b.id=$1 AND b.status='PREPARING' AND p.repository_id=$2 AND p.branch=b.branch AND (b.renewal_of IS NOT NULL OR (p.base_sha=b.base_sha AND p.head_sha=b.export_head_sha)) AND p.state IN ('DRAFT','IN_REVIEW','CHANGES_REQUESTED','APPROVED') AND o.policy_version=b.policy_version AND r.provider='GITHUB' AND r.default_branch='main' AND m.role IN ('CONTRIBUTOR','REVIEWER','MAINTAINER','ADMIN') AND u.status='ACTIVE' AND (p.owner_id=b.actor_id OR p.author_id=b.actor_id OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=b.organization_id AND c.proposal_id=p.id AND c.user_id=b.actor_id AND c.access='EDIT')) AND EXISTS(SELECT 1 FROM jobs j WHERE j.id=b.job_id AND j.state='RUNNING' AND j.lease_owner=$3 AND j.attempts=$4 AND j.leased_until>clock_timestamp()))")
             .bind(lease.bundle_id).bind(lease.repository_id).bind(lease.worker).bind(lease.attempt).fetch_one(&self.pool).await.map_err(|_| BundleLeaseError::Unavailable)
     }
 
@@ -601,7 +716,7 @@ impl PgAiBundles {
             .begin()
             .await
             .map_err(|_| BundleLeaseError::Unavailable)?;
-        let changed=sqlx::query("UPDATE export_bundles SET status='READY',manifest=$3,manifest_hash=$4,storage_key=$5,completed_at=clock_timestamp(),file_count=$6,archive_bytes=$7,character_count=$8,fence_worker=$9,fence_attempt=$10 WHERE id=$1 AND job_id=$2 AND status='PREPARING' AND EXISTS(SELECT 1 FROM jobs j JOIN proposals p ON p.id=export_bundles.proposal_id AND p.organization_id=export_bundles.organization_id JOIN organizations o ON o.id=export_bundles.organization_id WHERE j.id=export_bundles.job_id AND j.state='RUNNING' AND j.lease_owner=$9 AND j.attempts=$10 AND j.leased_until>clock_timestamp() AND p.branch=export_bundles.branch AND p.base_sha=export_bundles.base_sha AND p.head_sha=export_bundles.export_head_sha AND o.policy_version=export_bundles.policy_version)")
+        let changed=sqlx::query("UPDATE export_bundles SET status='READY',manifest=$3,manifest_hash=$4,storage_key=$5,completed_at=clock_timestamp(),file_count=$6,archive_bytes=$7,character_count=$8,fence_worker=$9,fence_attempt=$10 WHERE id=$1 AND job_id=$2 AND status='PREPARING' AND EXISTS(SELECT 1 FROM jobs j JOIN proposals p ON p.id=export_bundles.proposal_id AND p.organization_id=export_bundles.organization_id JOIN organizations o ON o.id=export_bundles.organization_id WHERE j.id=export_bundles.job_id AND j.state='RUNNING' AND j.lease_owner=$9 AND j.attempts=$10 AND j.leased_until>clock_timestamp() AND p.branch=export_bundles.branch AND (export_bundles.renewal_of IS NOT NULL OR (p.base_sha=export_bundles.base_sha AND p.head_sha=export_bundles.export_head_sha)) AND o.policy_version=export_bundles.policy_version)")
             .bind(lease.bundle_id).bind(lease.job_id).bind(result.manifest).bind(result.manifest_hash).bind(result.storage_key).bind(result.file_count).bind(result.archive_bytes).bind(result.character_count).bind(lease.worker).bind(lease.attempt).execute(&mut *tx).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
         if changed != 1 {
             return Err(BundleLeaseError::LeaseLost);
@@ -638,13 +753,13 @@ impl PgAiBundles {
             .map_err(|_| BundleLeaseError::Unavailable)?;
         let retry = retryable && !context_invalid && lease.attempt < 8;
         if retry {
-            let changed=sqlx::query("UPDATE jobs SET state='QUEUED',available_at=clock_timestamp()+make_interval(secs=>$3),lease_owner=NULL,leased_until=NULL WHERE id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$4 AND leased_until>clock_timestamp() AND kind='EXPORT_BUNDLE' AND EXISTS(SELECT 1 FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN organizations o ON o.id=b.organization_id WHERE b.job_id=jobs.id AND b.status='PREPARING' AND p.branch=b.branch AND p.base_sha=b.base_sha AND p.head_sha=b.export_head_sha AND o.policy_version=b.policy_version)").bind(lease.job_id).bind(lease.worker).bind((2_i64.pow(lease.attempt.min(8) as u32)).min(300) as f64).bind(lease.attempt).execute(&mut *tx).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
+            let changed=sqlx::query("UPDATE jobs SET state='QUEUED',available_at=clock_timestamp()+make_interval(secs=>$3),lease_owner=NULL,leased_until=NULL WHERE id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$4 AND leased_until>clock_timestamp() AND kind='EXPORT_BUNDLE' AND EXISTS(SELECT 1 FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN organizations o ON o.id=b.organization_id WHERE b.job_id=jobs.id AND b.status='PREPARING' AND p.branch=b.branch AND (b.renewal_of IS NOT NULL OR (p.base_sha=b.base_sha AND p.head_sha=b.export_head_sha)) AND o.policy_version=b.policy_version)").bind(lease.job_id).bind(lease.worker).bind((2_i64.pow(lease.attempt.min(8) as u32)).min(300) as f64).bind(lease.attempt).execute(&mut *tx).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
             if changed != 1 {
                 return Err(BundleLeaseError::LeaseLost);
             }
         } else {
             let terminal = if context_invalid { "REVOKED" } else { "FAILED" };
-            let changed=sqlx::query("UPDATE export_bundles SET status=$6,error_code=$3,fence_worker=$4,fence_attempt=$5 WHERE id=$1 AND job_id=$2 AND status='PREPARING' AND EXISTS(SELECT 1 FROM jobs j WHERE j.id=export_bundles.job_id AND j.state='RUNNING' AND j.lease_owner=$4 AND j.attempts=$5 AND j.leased_until>clock_timestamp()) AND ($6='REVOKED' OR EXISTS(SELECT 1 FROM proposals p JOIN organizations o ON o.id=export_bundles.organization_id WHERE p.id=export_bundles.proposal_id AND p.organization_id=export_bundles.organization_id AND p.branch=export_bundles.branch AND p.base_sha=export_bundles.base_sha AND p.head_sha=export_bundles.export_head_sha AND o.policy_version=export_bundles.policy_version))").bind(lease.bundle_id).bind(lease.job_id).bind(code).bind(lease.worker).bind(lease.attempt).bind(terminal).execute(&mut *tx).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
+            let changed=sqlx::query("UPDATE export_bundles SET status=$6,error_code=$3,fence_worker=$4,fence_attempt=$5 WHERE id=$1 AND job_id=$2 AND status='PREPARING' AND EXISTS(SELECT 1 FROM jobs j WHERE j.id=export_bundles.job_id AND j.state='RUNNING' AND j.lease_owner=$4 AND j.attempts=$5 AND j.leased_until>clock_timestamp()) AND ($6='REVOKED' OR EXISTS(SELECT 1 FROM proposals p JOIN organizations o ON o.id=export_bundles.organization_id WHERE p.id=export_bundles.proposal_id AND p.organization_id=export_bundles.organization_id AND p.branch=export_bundles.branch AND (export_bundles.renewal_of IS NOT NULL OR (p.base_sha=export_bundles.base_sha AND p.head_sha=export_bundles.export_head_sha)) AND o.policy_version=export_bundles.policy_version))").bind(lease.bundle_id).bind(lease.job_id).bind(code).bind(lease.worker).bind(lease.attempt).bind(terminal).execute(&mut *tx).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
             if changed != 1 {
                 return Err(BundleLeaseError::LeaseLost);
             }
@@ -677,4 +792,6 @@ struct LeaseRow {
     scope: String,
     related_document_ids: serde_json::Value,
     policy_version: i64,
+    proposal_context: serde_json::Value,
+    renewal_of: Option<Uuid>,
 }

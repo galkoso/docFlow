@@ -95,7 +95,22 @@
           </article>
         }
         @if (preview.decisions_markdown) {<h3>החלטות שהוחזרו — דורשות אישור מוצר</h3><pre>{{ preview.decisions_markdown }}</pre>}
-        @if (preview.open_questions_json) {<h3>שאלות פתוחות</h3><pre>{{ preview.open_questions_json }}</pre>}
+        @if (preview.open_questions_json) {
+          <h3>שאלות והצעות שיובאו — ממתינות לסקירת מוצר</h3>
+          @if (importedQuestionSuggestions(); as questions) {
+            @if (questions.length) {
+              <ul class="import-question-suggestions">
+                @for (question of questions; track question.id) {
+                  <li><strong>{{ question.status_label }}</strong> · {{ question.blocking ? 'חוסמת' : 'לא חוסמת' }}
+                    <p>{{ question.text }}</p>
+                    @if (question.proposed_answer) {<p><strong>תשובה מוצעת:</strong> {{ question.proposed_answer }}</p>}
+                  </li>
+                }
+              </ul>
+            } @else {<p>לא הוחזרו שאלות פתוחות.</p>}
+          } @else {<p>מבנה השאלות אינו מוכר; התוכן מוצג לבדיקה.</p><pre>{{ preview.open_questions_json }}</pre>}
+          <p>השאלות והתשובות המוצעות אינן נרשמות כהחלטות. ניתן לפתוח אותן בנפרד ולבקש אישור מסוקר מוצר.</p>
+        }
         @if (!preview.conflicts.length) {<button type="button" (click)="applyImport(proposal)" [disabled]="importBusy()">{{ importBusy() ? 'מחילים…' : 'החלת הבחירות ב־Commit אחד' }}</button>}
       }
     </section>

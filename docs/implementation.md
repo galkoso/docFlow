@@ -3610,3 +3610,10 @@ Checkboxes represent verified work only.
   proposal page can reserve, inspect and download a ready bundle. It does not yet
   create a split set with a shared coverage index. Focused tests pass. Structured import
   of AI questions/decisions and end-to-end Stage 3 acceptance remain open.
+
+- AI import preview presentation: returned open-question suggestions are parsed as
+  schema 1.0 and displayed as readable pending product-review items, including their
+  blocking status and proposed answer. Unknown schemas fall back to the escaped raw
+  payload for inspection. This is a presentation improvement only; suggestions are
+  not yet imported into the durable product-question workflow or promoted to decisions.
+  The Angular production build passes.

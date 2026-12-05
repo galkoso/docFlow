@@ -95,22 +95,18 @@
           </article>
         }
         @if (preview.decisions_markdown) {<h3>החלטות שהוחזרו — דורשות אישור מוצר</h3><pre>{{ preview.decisions_markdown }}</pre>}
-        @if (preview.open_questions_json) {
-          <h3>שאלות והצעות שיובאו — ממתינות לסקירת מוצר</h3>
-          @if (importedQuestionSuggestions(); as questions) {
-            @if (questions.length) {
-              <ul class="import-question-suggestions">
-                @for (question of questions; track question.id) {
-                  <li><label><input type="checkbox" [checked]="importQuestionSelection()[question.id]" (change)="toggleImportQuestion(question.id, $any($event.target).checked)"> ייבוא כהצעת מוצר</label>
-                    <strong>{{ question.status_label }}</strong> · {{ question.blocking ? 'חוסמת' : 'לא חוסמת' }}
-                    <p>{{ question.text }}</p>
-                    @if (question.proposed_answer) {<p><strong>תשובה מוצעת:</strong> {{ question.proposed_answer }}</p>}
-                  </li>
-                }
-              </ul>
-            } @else {<p>לא הוחזרו שאלות פתוחות.</p>}
-          } @else {<p>מבנה השאלות אינו מוכר; התוכן מוצג לבדיקה.</p><pre>{{ preview.open_questions_json }}</pre>}
-          <p>השאלות והתשובות המוצעות אינן נרשמות כהחלטות. ניתן לפתוח אותן בנפרד ולבקש אישור מסוקר מוצר.</p>
+        @if (preview.imported_questions.length) {
+          <h3>שאלות והכרעות מוצעות — ממתינות לסקירת מוצר</h3>
+          <ul class="import-question-suggestions">
+            @for (question of importedQuestionSuggestions(); track question.id) {
+              <li><label><input type="checkbox" [checked]="importQuestionSelection()[question.id]" (change)="toggleImportQuestion(question.id, $any($event.target).checked)"> ייבוא כהצעת מוצר</label>
+                <strong>{{ question.kind === 'DECISION' ? 'הכרעה מיובאת' : 'שאלה מיובאת' }}</strong> · {{ question.blocking ? 'חוסמת' : 'לא חוסמת' }}
+                <p>{{ question.text }}</p>
+                @if (question.proposed_answer) {<p><strong>תשובה מוצעת:</strong> {{ question.proposed_answer }}</p>}
+              </li>
+            }
+          </ul>
+          <p>השאלות והתשובות המוצעות אינן נרשמות כהחלטות. הכרעה זהה להחלטה שכבר נשמרה תידלג. הצעות חדשות יופיעו בשאלות מוצר וידרשו הכרעה מפורשת.</p>
         }
         @if (!preview.conflicts.length) {<button type="button" (click)="applyImport(proposal)" [disabled]="importBusy()">{{ importBusy() ? 'מחילים…' : 'החלת הבחירות ב־Commit אחד' }}</button>}
       }

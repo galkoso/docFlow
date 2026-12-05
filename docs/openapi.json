@@ -14849,6 +14849,36 @@
           }
         }
       },
+      "ImportedQuestion": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "blocking"
+        ],
+        "properties": {
+          "blocking": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "proposed_answer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "InitialMode": {
         "type": "string",
         "enum": [
@@ -15602,7 +15632,8 @@
           "state",
           "summary",
           "actions",
-          "conflicts"
+          "conflicts",
+          "imported_questions"
         ],
         "properties": {
           "actions": {
@@ -15633,6 +15664,12 @@
           "import_session_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "imported_questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportedQuestion"
+            }
           },
           "open_questions_json": {
             "type": [

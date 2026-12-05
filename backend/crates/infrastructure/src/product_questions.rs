@@ -479,6 +479,8 @@ impl PgProductQuestions {
                 || suggestion.id.is_empty()
                 || suggestion.id.len() > 200
                 || suggestion.id.chars().any(char::is_control)
+                || !matches!(suggestion.kind.as_str(), "QUESTION" | "DECISION")
+                || suggestion.kind == "DECISION" && suggestion.proposed_answer.is_none()
                 || QuestionText::new(&suggestion.text).is_err()
                 || suggestion
                     .proposed_answer
@@ -487,6 +489,33 @@ impl PgProductQuestions {
             {
                 return Err(ProductQuestionError::Invalid);
             }
+            let effective_blocking = if suggestion.kind == "DECISION" {
+                let original_id = suggestion
+                    .id
+                    .strip_prefix("decision:")
+                    .and_then(|value| Uuid::parse_str(value).ok())
+                    .ok_or(ProductQuestionError::Invalid)?;
+                let original: Option<(String, bool, String, Option<String>)> = sqlx::query_as(
+                    "SELECT r.question_text,r.blocking,r.state,r.answer FROM product_questions q JOIN LATERAL (SELECT question_text,blocking,state,answer FROM product_question_revisions WHERE organization_id=q.organization_id AND proposal_id=q.proposal_id AND question_id=q.id ORDER BY version DESC LIMIT 1) r ON true WHERE q.organization_id=$1 AND q.proposal_id=$2 AND q.id=$3",
+                )
+                .bind(s.organization_id)
+                .bind(proposal)
+                .bind(original_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+                let Some((original_text, was_blocking, state, answer)) = original else {
+                    return Err(ProductQuestionError::Invalid);
+                };
+                if original_text != suggestion.text {
+                    return Err(ProductQuestionError::IdempotencyMismatch);
+                }
+                if state == "DECIDED" && answer == suggestion.proposed_answer {
+                    continue;
+                }
+                was_blocking
+            } else {
+                suggestion.blocking
+            };
             let existing: Option<(String, bool, Option<String>)> = sqlx::query_as(
                 "SELECT r.question_text,r.blocking,r.answer FROM product_questions q JOIN LATERAL (SELECT question_text,blocking,answer FROM product_question_revisions WHERE organization_id=q.organization_id AND proposal_id=q.proposal_id AND question_id=q.id ORDER BY version DESC LIMIT 1) r ON true WHERE q.organization_id=$1 AND q.proposal_id=$2 AND q.source='IMPORTED' AND q.source_reference=$3 AND q.source_item_id=$4",
             )
@@ -496,9 +525,9 @@ impl PgProductQuestions {
             .bind(&suggestion.id)
             .fetch_optional(&mut *conn)
             .await?;
-            if let Some((text, blocking, answer)) = existing {
+            if let Some((text, saved_blocking, answer)) = existing {
                 if text != suggestion.text
-                    || blocking != suggestion.blocking
+                    || saved_blocking != effective_blocking
                     || answer != suggestion.proposed_answer
                 {
                     return Err(ProductQuestionError::IdempotencyMismatch);
@@ -525,7 +554,7 @@ impl PgProductQuestions {
             let state = s.policy(actor, |context| {
                 QuestionState::open(
                     context,
-                    suggestion.blocking,
+                    effective_blocking,
                     suggestion
                         .proposed_answer
                         .as_deref()

@@ -96,6 +96,7 @@ pub(crate) struct Preview {
     conflicts: Vec<ImportConflict>,
     decisions_markdown: Option<String>,
     open_questions_json: Option<String>,
+    imported_questions: Vec<ai_import::ImportedQuestion>,
 }
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct ImportConflict {
@@ -499,7 +500,7 @@ pub(crate) async fn preview(
                 &current,
                 &exported,
             );
-            return Json(Preview{import_session_id:session,bundle_id:record.bundle_id,expected_head_sha:head,preview_digest:String::new(),state:"CONFLICT".into(),summary:"The proposal branch changed in a conflicting region. Review base, current, and proposed text before preparing a corrected result.".into(),actions:vec![],conflicts,decisions_markdown:None,open_questions_json:None}).into_response();
+            return Json(Preview{import_session_id:session,bundle_id:record.bundle_id,expected_head_sha:head,preview_digest:String::new(),state:"CONFLICT".into(),summary:"The proposal branch changed in a conflicting region. Review base, current, and proposed text before preparing a corrected result.".into(),actions:vec![],conflicts,decisions_markdown:None,open_questions_json:None,imported_questions:vec![]}).into_response();
         }
         Err(e) => return import_error(e),
     };
@@ -523,6 +524,7 @@ pub(crate) async fn preview(
         conflicts: vec![],
         decisions_markdown: plan.decisions_markdown,
         open_questions_json: plan.open_questions_json,
+        imported_questions: plan.imported_questions,
     })
     .into_response()
 }
@@ -771,6 +773,39 @@ pub(crate) async fn apply(
     };
     if db_head != head {
         return problem(StatusCode::CONFLICT, "IMPORT_HEAD_CHANGED");
+    }
+    for suggestion in selected_questions
+        .iter()
+        .filter(|question| question.kind == "DECISION")
+    {
+        let original_id = suggestion
+            .id
+            .strip_prefix("decision:")
+            .and_then(|value| Uuid::parse_str(value).ok());
+        let Some(original_id) = original_id else {
+            return problem(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_IMPORT_QUESTION_SELECTION",
+            );
+        };
+        let source_text: Option<String> = match sqlx::query_scalar(
+            "SELECT r.question_text FROM product_questions q JOIN LATERAL (SELECT question_text FROM product_question_revisions WHERE organization_id=q.organization_id AND proposal_id=q.proposal_id AND question_id=q.id ORDER BY version DESC LIMIT 1) r ON true WHERE q.organization_id=$1 AND q.proposal_id=$2 AND q.id=$3",
+        )
+        .bind(organization)
+        .bind(proposal)
+        .bind(original_id)
+        .fetch_optional(&mut *tx)
+        .await
+        {
+            Ok(value) => value,
+            Err(_) => return problem(StatusCode::SERVICE_UNAVAILABLE, "IMPORT_UNAVAILABLE"),
+        };
+        if source_text.as_deref() != Some(suggestion.text.as_str()) {
+            return problem(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_IMPORT_QUESTION_SELECTION",
+            );
+        }
     }
     let busy:bool=match sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM git_operations WHERE proposal_id=$1 AND kind IN ('COMMIT','SUBMIT','IMPORT_APPLY','REFRESH_BASE','MERGE','REVERT') AND state IN ('PENDING','RUNNING','UNKNOWN'))").bind(proposal).fetch_one(&mut *tx).await{Ok(v)=>v,Err(_)=>return problem(StatusCode::SERVICE_UNAVAILABLE,"IMPORT_UNAVAILABLE")};
     if busy {

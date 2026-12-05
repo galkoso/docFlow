@@ -119,8 +119,10 @@ pub struct ImportPlan {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ImportedQuestion {
     pub id: String,
+    pub kind: String,
     pub text: String,
     pub blocking: bool,
     pub proposed_answer: Option<String>,
@@ -451,6 +453,11 @@ pub fn plan(
                 .map_err(|_| ImportError::InvalidDocument("decisions.md".into()))
         })
         .transpose()?;
+    let mut imported_questions = if let Some(markdown) = decisions_markdown.as_deref() {
+        parse_imported_decisions(markdown)?
+    } else {
+        Vec::new()
+    };
     let open_questions_json = files
         .get("open-questions.json")
         .map(|b| {
@@ -461,7 +468,7 @@ pub fn plan(
                 .map_err(|_| ImportError::InvalidDocument("open-questions.json".into()))
         })
         .transpose()?;
-    let imported_questions = if let Some(raw) = open_questions_json.as_deref() {
+    let mut question_suggestions = if let Some(raw) = open_questions_json.as_deref() {
         let questions: QuestionsFile = serde_json::from_str(raw)
             .map_err(|_| ImportError::InvalidDocument("open-questions.json".into()))?;
         if questions.schema_version != RESULT_SCHEMA_VERSION
@@ -499,6 +506,7 @@ pub fn plan(
             }
             imported.push(ImportedQuestion {
                 id: question.id,
+                kind: "QUESTION".into(),
                 text: question.text,
                 blocking: question.blocking,
                 proposed_answer: question.proposed_answer,
@@ -508,6 +516,19 @@ pub fn plan(
     } else {
         Vec::new()
     };
+    let mut seen_question_ids: HashSet<String> = imported_questions
+        .iter()
+        .map(|question| question.id.to_lowercase())
+        .collect();
+    if question_suggestions
+        .iter()
+        .any(|question| !seen_question_ids.insert(question.id.to_lowercase()))
+    {
+        return Err(ImportError::InvalidDocument(
+            "duplicate imported question identity".into(),
+        ));
+    }
+    imported_questions.append(&mut question_suggestions);
     let result_sha256 = format!(
         "{:x}",
         Sha256::digest([result_bytes, changes_bytes, files_digest(files).as_slice()].concat())
@@ -521,6 +542,77 @@ pub fn plan(
         imported_questions,
         summary: result.summary,
     })
+}
+
+fn parse_imported_decisions(markdown: &str) -> Result<Vec<ImportedQuestion>, ImportError> {
+    let mut sections = Vec::<(Uuid, Vec<&str>)>::new();
+    let mut current: Option<(Uuid, Vec<&str>)> = None;
+    for line in markdown.lines() {
+        if let Some(raw_id) = line.strip_prefix("## ") {
+            let id = Uuid::parse_str(raw_id.trim())
+                .map_err(|_| ImportError::InvalidDocument("decisions.md".into()))?;
+            if let Some(section) = current.replace((id, Vec::new())) {
+                sections.push(section);
+            }
+        } else if let Some((_, body)) = current.as_mut() {
+            body.push(line);
+        }
+    }
+    if let Some(section) = current {
+        sections.push(section);
+    }
+    if sections.len() > 500 {
+        return Err(ImportError::TooLarge);
+    }
+    let mut seen = HashSet::new();
+    let mut suggestions = Vec::with_capacity(sections.len());
+    for (id, lines) in sections {
+        if !seen.insert(id) {
+            return Err(ImportError::InvalidDocument(
+                "duplicate decisions.md identity".into(),
+            ));
+        }
+        let mut decision_line = None;
+        let mut blocking = None;
+        for (index, line) in lines.iter().enumerate() {
+            if let Some(answer) = line.strip_prefix("**Decision:**")
+                && decision_line.replace((index, answer.trim())).is_some()
+            {
+                return Err(ImportError::InvalidDocument("decisions.md".into()));
+            }
+            if let Some(value) = line.strip_prefix("**Blocking:**") {
+                let parsed = value
+                    .trim()
+                    .parse::<bool>()
+                    .map_err(|_| ImportError::InvalidDocument("decisions.md".into()))?;
+                if blocking.replace(parsed).is_some() {
+                    return Err(ImportError::InvalidDocument("decisions.md".into()));
+                }
+            }
+        }
+        let Some((decision_index, answer)) = decision_line else {
+            return Err(ImportError::InvalidDocument("decisions.md".into()));
+        };
+        let text = lines[..decision_index]
+            .iter()
+            .filter(|line| !line.starts_with("**Blocking:**"))
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_owned();
+        if QuestionText::new(&text).is_err() || QuestionText::new(answer).is_err() {
+            return Err(ImportError::InvalidDocument("decisions.md".into()));
+        }
+        suggestions.push(ImportedQuestion {
+            id: format!("decision:{id}"),
+            kind: "DECISION".into(),
+            text,
+            blocking: blocking.unwrap_or(true),
+            proposed_answer: Some(answer.to_owned()),
+        });
+    }
+    Ok(suggestions)
 }
 
 fn files_digest(files: &HashMap<String, Vec<u8>>) -> Vec<u8> {
@@ -801,6 +893,7 @@ mod tests {
             valid_plan.imported_questions,
             vec![ImportedQuestion {
                 id: "q-1".into(),
+                kind: "QUESTION".into(),
                 text: "Should access expire?".into(),
                 blocking: true,
                 proposed_answer: Some("After 24 hours.".into())
@@ -821,6 +914,45 @@ mod tests {
                 &exported,
                 &HashMap::from([("DOC-A".into(), "docs/a.md".into())])
             ),
+            Err(ImportError::InvalidDocument(_))
+        ));
+    }
+    #[test]
+    fn parses_decision_markdown_as_pending_product_suggestions() {
+        let question_id = Uuid::from_u128(9);
+        let decisions = format!(
+            "# Product decisions\n\n## {question_id}\n\nShould access expire?\n\n**Blocking:** false\n\n**Decision:** After 24 hours.\n"
+        );
+        let files = HashMap::from([
+            (
+                "files/docs/a.md".into(),
+                markdown("DOC-A", "Changed").into_bytes(),
+            ),
+            ("decisions.md".into(), decisions.into_bytes()),
+        ]);
+        let plan = run(changes("docs/a.md"), files).unwrap();
+        assert_eq!(
+            plan.imported_questions,
+            vec![ImportedQuestion {
+                id: format!("decision:{question_id}"),
+                kind: "DECISION".into(),
+                text: "Should access expire?".into(),
+                blocking: false,
+                proposed_answer: Some("After 24 hours.".into()),
+            }]
+        );
+        let malformed = HashMap::from([
+            (
+                "files/docs/a.md".into(),
+                markdown("DOC-A", "Changed").into_bytes(),
+            ),
+            (
+                "decisions.md".into(),
+                format!("## {question_id}\n\nMissing decision marker.").into_bytes(),
+            ),
+        ]);
+        assert!(matches!(
+            run(changes("docs/a.md"), malformed),
             Err(ImportError::InvalidDocument(_))
         ));
     }

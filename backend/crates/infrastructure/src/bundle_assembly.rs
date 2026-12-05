@@ -846,7 +846,13 @@ fn proposal_context_files(
             .ok_or(BundleAssemblyError::InvalidSnapshot)?;
         if state == "DECIDED" {
             let answer = answer.ok_or(BundleAssemblyError::InvalidSnapshot)?;
-            decisions.push_str(&format!("## {id}\n\n{text}\n\n**Decision:** {answer}\n\n"));
+            let blocking = question
+                .get("blocking")
+                .and_then(serde_json::Value::as_bool)
+                .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+            decisions.push_str(&format!(
+                "## {id}\n\n{text}\n\n**Blocking:** {blocking}\n\n**Decision:** {answer}\n\n"
+            ));
         } else {
             open.push(serde_json::json!({
                 "id":id,"text":text,"state":state,"blocking":question.get("blocking"),
@@ -1127,6 +1133,7 @@ mod tests {
             .read_to_string(&mut decisions)
             .unwrap();
         assert!(decisions.contains("Yes, within seven days."));
+        assert!(decisions.contains("**Blocking:** false"));
         assert!(!decisions.contains("Reversible for one day."));
         let mut questions = String::new();
         zip.by_name("proposal/open-questions.json")

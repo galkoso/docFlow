@@ -268,7 +268,10 @@ async fn export_worker_completes_ready_bundle_under_live_fence(pool: PgPool) {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: PgPool) {
-    use specspace_application::ai_import::ImportedQuestion;
+    use specspace_application::{
+        ai_import::ImportedQuestion,
+        product_question::{ChangeProductQuestion, CreateProductQuestion, ProductQuestionAction},
+    };
     use specspace_infrastructure::ai_bundles::BundleExportResult;
     use specspace_infrastructure::product_questions::PgProductQuestions;
     let f = fixture(&pool).await;
@@ -310,6 +313,43 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
         .set_preview(staged.0, f.actor, &"a".repeat(64), serde_json::json!([]))
         .await
         .unwrap();
+    let questions = PgProductQuestions::new(pool.clone());
+    let original = questions
+        .create(
+            f.actor,
+            f.proposal,
+            CreateProductQuestion {
+                request_id: Uuid::new_v4(),
+                expected_proposal_version: 1,
+                text: "How long should imports be retained?".into(),
+                blocking: false,
+                proposed_answer: Some("Retain indefinitely.".into()),
+            },
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE memberships SET role='REVIEWER',review_domains=ARRAY['PRODUCT'] WHERE user_id=$1",
+    )
+    .bind(f.actor)
+    .execute(&pool)
+    .await
+    .unwrap();
+    questions
+        .change(
+            f.actor,
+            f.proposal,
+            original.question_id,
+            ChangeProductQuestion {
+                request_id: Uuid::new_v4(),
+                expected_version: 1,
+                action: ProductQuestionAction::Decide {
+                    answer: "Retain indefinitely.".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
     let (organization, version, branch): (Uuid, i64, String) =
         sqlx::query_as("SELECT organization_id,version,branch FROM proposals WHERE id=$1")
             .bind(f.proposal)
@@ -335,9 +375,17 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
     );
     let suggestion = ImportedQuestion {
         id: "ai-question-1".into(),
+        kind: "QUESTION".into(),
         text: "Should access expire automatically?".into(),
         blocking: true,
         proposed_answer: Some("After 24 hours.".into()),
+    };
+    let unchanged_decision = ImportedQuestion {
+        id: format!("decision:{}", original.question_id),
+        kind: "DECISION".into(),
+        text: "How long should imports be retained?".into(),
+        blocking: true,
+        proposed_answer: Some("Retain indefinitely.".into()),
     };
     let mut tx = pool.begin().await.unwrap();
     PgProductQuestions::import_selected_in_transaction(
@@ -345,7 +393,7 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
         f.actor,
         f.proposal,
         staged.0,
-        std::slice::from_ref(&suggestion),
+        &[suggestion.clone(), unchanged_decision.clone()],
     )
     .await
     .unwrap();
@@ -354,7 +402,7 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
         f.actor,
         f.proposal,
         staged.0,
-        std::slice::from_ref(&suggestion),
+        &[suggestion.clone(), unchanged_decision.clone()],
     )
     .await
     .unwrap();
@@ -373,9 +421,22 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
         .await,
         Err(specspace_infrastructure::product_questions::ProductQuestionError::IdempotencyMismatch)
     ));
+    let changed_decision = ImportedQuestion {
+        proposed_answer: Some("Retain for 30 days.".into()),
+        ..unchanged_decision
+    };
+    PgProductQuestions::import_selected_in_transaction(
+        &mut tx,
+        f.actor,
+        f.proposal,
+        staged.0,
+        std::slice::from_ref(&changed_decision),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let imported: (String, String, Option<Uuid>, Option<String>, Option<Uuid>) = sqlx::query_as(
-        "SELECT q.source,q.source_item_id,q.source_reference,r.state,r.decided_by FROM product_questions q JOIN product_question_revisions r ON r.id=q.opening_revision WHERE q.source_reference=$1",
+        "SELECT q.source,q.source_item_id,q.source_reference,r.state,r.decided_by FROM product_questions q JOIN product_question_revisions r ON r.id=q.opening_revision WHERE q.source_reference=$1 AND q.source_item_id='ai-question-1'",
     )
     .bind(staged.0)
     .fetch_one(&pool)
@@ -393,6 +454,18 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
     );
     let imported_count:i64=sqlx::query_scalar("SELECT count(*) FROM product_questions WHERE source_reference=$1 AND source_item_id='ai-question-1'").bind(staged.0).fetch_one(&pool).await.unwrap();
     assert_eq!(imported_count, 1);
+    let imported_decision: (String, bool, Option<String>, Option<Uuid>) = sqlx::query_as(
+        "SELECT r.state,r.blocking,r.answer,r.decided_by FROM product_questions q JOIN product_question_revisions r ON r.id=q.opening_revision WHERE q.source_reference=$1 AND q.source_item_id=$2",
+    ).bind(staged.0).bind(format!("decision:{}", original.question_id)).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        imported_decision,
+        (
+            "PROPOSED".into(),
+            false,
+            Some("Retain for 30 days.".into()),
+            None
+        )
+    );
     let replay = store
         .stage_import(
             f.actor,

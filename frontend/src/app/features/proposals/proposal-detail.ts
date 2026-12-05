@@ -40,7 +40,7 @@ export class ProposalDetailPage implements OnDestroy {
   readonly importFolder = signal<File[]>([]);
   readonly importSessionId = signal<string | null>(null);
   readonly importPreview = signal<ImportPreview | null>(null);
-  readonly importedQuestionSuggestions = computed(() => parseQuestionSuggestions(this.importPreview()?.open_questions_json));
+  readonly importedQuestionSuggestions = computed(() => this.importPreview()?.imported_questions ?? []);
   readonly importQuestionSelection = signal<Record<string, boolean>>({});
   readonly importSelection = signal<Record<string, boolean>>({});
   readonly importDeleteConfirmed = signal<Record<string, boolean>>({});
@@ -137,7 +137,7 @@ export class ProposalDetailPage implements OnDestroy {
   }
   loadImportPreview(proposal: string, actor: string, session: string): void {
     this.aiImportApi.preview(actor, proposal, session).subscribe({
-      next: preview => { this.importPreview.set(preview); this.importSelection.set(Object.fromEntries(preview.actions.map(action => [action.action_id, true]))); this.importQuestionSelection.set(Object.fromEntries((parseQuestionSuggestions(preview.open_questions_json) ?? []).map(question => [question.id, true]))); this.importDeleteConfirmed.set({}); this.importBusy.set(false); },
+      next: preview => { this.importPreview.set(preview); this.importSelection.set(Object.fromEntries(preview.actions.map(action => [action.action_id, true]))); this.importQuestionSelection.set(Object.fromEntries(preview.imported_questions.map(question => [question.id, true]))); this.importDeleteConfirmed.set({}); this.importBusy.set(false); },
       error: error => { this.importBusy.set(false); this.importError.set(error?.error?.error?.message_he ?? 'לא ניתן ליצור תצוגה מקדימה. ייתכן שהענף השתנה.'); },
     });
   }
@@ -203,21 +203,4 @@ export class ProposalDetailPage implements OnDestroy {
     });
   }
   ngOnDestroy(): void { this.lifecycleRequest?.unsubscribe(); this.deliveryRequest?.unsubscribe(); this.refRefresh.clear(); this.baseUpdate.clear(); this.state.clear(); }
-}
-
-interface ImportedQuestionSuggestion { id: string; text: string; state: string; blocking: boolean; proposed_answer: string | null; status_label: string; }
-
-function parseQuestionSuggestions(value: string | null | undefined): ImportedQuestionSuggestion[] | null {
-  if (!value) return null;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (!parsed || typeof parsed !== 'object' || !('schema_version' in parsed) || parsed.schema_version !== '1.0' || !('questions' in parsed) || !Array.isArray(parsed.questions)) return null;
-    const questions: ImportedQuestionSuggestion[] = [];
-    for (const item of parsed.questions) {
-      if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string' || !('text' in item) || typeof item.text !== 'string' || !('state' in item) || typeof item.state !== 'string' || !('blocking' in item) || typeof item.blocking !== 'boolean' || !('status_label' in item) || typeof item.status_label !== 'string') return null;
-      const proposedAnswer = 'proposed_answer' in item && typeof item.proposed_answer === 'string' ? item.proposed_answer : null;
-      questions.push({ id: item.id, text: item.text, state: item.state, blocking: item.blocking, proposed_answer: proposedAnswer, status_label: item.status_label });
-    }
-    return questions;
-  } catch { return null; }
 }

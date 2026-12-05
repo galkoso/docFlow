@@ -3580,9 +3580,10 @@ Checkboxes represent verified work only.
   product questions in the same database finalization transaction as the verified
   content commit. Suggested answers enter PROPOSED with no decider; a separate
   Product-qualified action is required to decide them. A PostgreSQL integration test
-  verifies provenance, pending state, and duplicate-safe replay. Structured import
-  of decisions.md and end-to-end acceptance coverage remain open, so Stage 3 is
-  incomplete.
+  verifies provenance, pending state, and duplicate-safe replay. Changed entries in
+  decisions.md are matched to existing question IDs; unchanged answers are skipped,
+  and changed answers become pending imported suggestions. End-to-end acceptance
+  coverage remains open, so Stage 3 is incomplete.
 
 - AI bundle retention: the service cleanup worker now deletes expired export ZIPs
   after their seven-day retention and staged import results after 24 hours. Export
@@ -3612,11 +3613,13 @@ Checkboxes represent verified work only.
   ZIP entries. A read-only export preflight reports document/asset counts, source bytes,
   characters, rough tokens and suggested document groups before reservation; the
   proposal page can reserve, inspect and download a ready bundle. It does not yet
-  create a split set with a shared coverage index. Focused tests pass. Structured
-  decisions.md import and end-to-end Stage 3 acceptance remain open.
+  create a split set with a shared coverage index. Focused tests pass. End-to-end
+  Stage 3 acceptance remains open.
 
-- AI import question suggestions: schema 1.0 open-question files are checked for
-  proposal/export identity, bounded text, supported pending states and duplicate IDs.
+- AI import question and decision suggestions: schema 1.0 open-question files are
+  checked for proposal/export identity, bounded text, supported pending states and
+  duplicate IDs. Decision Markdown is parsed by stable question UUID and explicit
+  blocking/decision fields; entries must resolve to an existing product question.
   Users select which items to import. The selection is pinned with the immutable apply
   intent and recovered with the exact Git operation after uncertain provider results.
   Finalization records each selected item with its import-session and source-item
@@ -3624,4 +3627,4 @@ Checkboxes represent verified work only.
   under that identity is rejected. Suggestions display as readable pending product
   review items and answers remain PROPOSED until a Product-qualified decision action.
   Focused application and PostgreSQL integration tests pass; the Angular production
-  build passes. Structured decisions.md import and end-to-end acceptance remain open.
+  build passes. Human review of imported suggestions and end-to-end acceptance remain open.

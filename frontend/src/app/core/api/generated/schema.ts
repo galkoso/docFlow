@@ -2208,6 +2208,13 @@ export interface components {
             path: string;
             proposed?: string | null;
         };
+        ImportedQuestion: {
+            blocking: boolean;
+            id: string;
+            kind: string;
+            proposed_answer?: string | null;
+            text: string;
+        };
         /** @enum {string} */
         InitialMode: "manual" | "ai";
         JobStatus: {
@@ -2441,6 +2448,7 @@ export interface components {
             expected_head_sha: string;
             /** Format: uuid */
             import_session_id: string;
+            imported_questions: components["schemas"]["ImportedQuestion"][];
             open_questions_json?: string | null;
             preview_digest: string;
             state: string;

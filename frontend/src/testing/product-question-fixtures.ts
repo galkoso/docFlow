@@ -7,7 +7,7 @@ export const questionRevision = '00000000-0000-4000-8000-000000000082';
 export const questionTime = '2026-11-25T10:00:00Z';
 export function question(): Question {
   return { id: questionId, proposal_id: proposal, creator: { id: actor, name: 'Creator' }, text: 'שאלה <script>unsafe()</script>\r\n🦀',
-    source: 'IMPORTED', source_reference: '00000000-0000-4000-8000-000000000083',
+    source: 'IMPORTED', source_reference: '00000000-0000-4000-8000-000000000083', source_item_id: 'ai-question-1',
     origin: { repository_id: '00000000-0000-4000-8000-000000000084', branch: 'change/questions', head_sha: 'a'.repeat(40), target_sha: 'b'.repeat(40), proposal_version: 2 },
     outdated_context: false, created_at: questionTime, current: { id: questionRevision, version: 1, actor: { id: actor, name: 'Creator' }, kind: 'OPEN',
       state: 'PROPOSED', blocking: true, answer: 'תשובה מוצעת <img src=x> 🦀', decision: null, recorded_at: questionTime },

@@ -73,6 +73,8 @@ pub(crate) struct ApplyRequest {
     preview_digest: String,
     action_ids: Vec<String>,
     delete_confirmations: Vec<String>,
+    #[serde(default)]
+    question_ids: Vec<String>,
 }
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Staged {
@@ -551,12 +553,19 @@ pub(crate) async fn apply(
     };
     if request.action_ids.is_empty()
         || request.action_ids.len() > 50
+        || request.question_ids.len() > 50
         || request
             .action_ids
             .iter()
             .collect::<std::collections::HashSet<_>>()
             .len()
             != request.action_ids.len()
+        || request
+            .question_ids
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != request.question_ids.len()
     {
         return problem(StatusCode::UNPROCESSABLE_ENTITY, "INVALID_IMPORT_SELECTION");
     }
@@ -602,8 +611,8 @@ pub(crate) async fn apply(
             );
         }
     };
-    let recovery: Option<(String, String, i64, String, serde_json::Value, String)> =
-        match sqlx::query_as("SELECT o.state,i.expected_head_sha,i.expected_version,i.preview_digest,i.expected_tree,i.branch FROM git_operations o JOIN ai_import_apply_intents i ON i.session_id=o.id WHERE o.id=$1 AND o.organization_id=$2 AND o.proposal_id=$3 AND o.actor_id=$4 AND o.kind='IMPORT_APPLY'")
+    let recovery: Option<(String, String, i64, String, serde_json::Value, String, serde_json::Value)> =
+        match sqlx::query_as("SELECT o.state,i.expected_head_sha,i.expected_version,i.preview_digest,i.expected_tree,i.branch,i.selected_questions FROM git_operations o JOIN ai_import_apply_intents i ON i.session_id=o.id WHERE o.id=$1 AND o.organization_id=$2 AND o.proposal_id=$3 AND o.actor_id=$4 AND o.kind='IMPORT_APPLY'")
             .bind(record.id).bind(record.organization_id).bind(proposal).bind(actor.user_id)
             .fetch_optional(&state.database).await {
             Ok(v) => v,
@@ -616,6 +625,7 @@ pub(crate) async fn apply(
         intent_digest,
         tree_json,
         intent_branch,
+        selected_questions_json,
     )) = recovery
     {
         if !matches!(operation_state.as_str(), "RUNNING" | "UNKNOWN") {
@@ -632,6 +642,13 @@ pub(crate) async fn apply(
         let expected_tree: Vec<ExpectedTreeEntry> =
             match serde_json::from_value::<Vec<ExpectedTreeEntry>>(tree_json) {
                 Ok(v) if !v.is_empty() && v.len() <= 50_000 => v,
+                _ => return problem(StatusCode::CONFLICT, "IMPORT_RECONCILIATION_REQUIRED"),
+            };
+        let selected_questions: Vec<ai_import::ImportedQuestion> =
+            match serde_json::from_value::<Vec<ai_import::ImportedQuestion>>(
+                selected_questions_json,
+            ) {
+                Ok(v) if v.len() <= 50 => v,
                 _ => return problem(StatusCode::CONFLICT, "IMPORT_RECONCILIATION_REQUIRED"),
             };
         let observed = match provider.branch_head(&branch).await {
@@ -667,6 +684,7 @@ pub(crate) async fn apply(
             &intent_digest,
             imported_commit.as_str(),
             observed.as_str(),
+            &selected_questions,
         )
         .await
         {
@@ -694,6 +712,22 @@ pub(crate) async fn apply(
         Ok(v) => v,
         Err(e) => return import_error(e),
     };
+    if request
+        .question_ids
+        .iter()
+        .any(|id| !plan.imported_questions.iter().any(|q| q.id == *id))
+    {
+        return problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_IMPORT_QUESTION_SELECTION",
+        );
+    }
+    let selected_questions: Vec<_> = plan
+        .imported_questions
+        .iter()
+        .filter(|question| request.question_ids.contains(&question.id))
+        .cloned()
+        .collect();
     let digest = plan_digest(&plan, &head);
     if digest != request.preview_digest || record.preview_digest.as_deref() != Some(&digest) {
         return problem(StatusCode::CONFLICT, "IMPORT_PREVIEW_STALE");
@@ -941,9 +975,18 @@ pub(crate) async fn apply(
         Ok(value) => value,
         Err(code) => return problem(StatusCode::CONFLICT, code),
     };
-    if sqlx::query("INSERT INTO ai_import_apply_intents(session_id,organization_id,proposal_id,actor_id,branch,expected_head_sha,expected_version,preview_digest,expected_tree) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+    let selected_questions_json = match serde_json::to_value(&selected_questions) {
+        Ok(value) => value,
+        Err(_) => {
+            return problem(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INVALID_IMPORT_QUESTIONS",
+            );
+        }
+    };
+    if sqlx::query("INSERT INTO ai_import_apply_intents(session_id,organization_id,proposal_id,actor_id,branch,expected_head_sha,expected_version,preview_digest,expected_tree,selected_questions) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
         .bind(session).bind(organization).bind(proposal).bind(actor.user_id).bind(&branch_text)
-        .bind(&head).bind(version).bind(&digest).bind(expected_tree).execute(&mut *tx).await.is_err() {
+        .bind(&head).bind(version).bind(&digest).bind(expected_tree).bind(selected_questions_json).execute(&mut *tx).await.is_err() {
         return problem(StatusCode::CONFLICT, "IMPORT_ALREADY_APPLYING");
     }
     if tx.commit().await.is_err() {
@@ -1036,6 +1079,11 @@ pub(crate) async fn apply(
     };
     if sqlx::query("UPDATE git_operations SET state='SUCCEEDED',result_sha=$2,updated_at=clock_timestamp() WHERE id=$1 AND state IN ('RUNNING','UNKNOWN')").bind(operation).bind(commit.as_str()).execute(&mut *tx).await.map(|r|r.rows_affected()!=1).unwrap_or(true){return problem(StatusCode::SERVICE_UNAVAILABLE,"IMPORT_FINALIZE_PENDING")};
     if sqlx::query("UPDATE ai_import_sessions SET state='APPLIED',applied_head_sha=$2 WHERE id=$1 AND actor_id=$3 AND state='READY' AND preview_digest=$4").bind(session).bind(commit.as_str()).bind(actor.user_id).bind(&digest).execute(&mut *tx).await.map(|r|r.rows_affected()!=1).unwrap_or(true){return problem(StatusCode::SERVICE_UNAVAILABLE,"IMPORT_FINALIZE_PENDING")};
+    if specspace_infrastructure::product_questions::PgProductQuestions::import_selected_in_transaction(
+        &mut tx, actor.user_id, proposal, session, &selected_questions,
+    ).await.is_err() {
+        return problem(StatusCode::SERVICE_UNAVAILABLE, "IMPORT_FINALIZE_PENDING");
+    }
     if sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,before_ref,after_ref,operation_id,result) VALUES($1,$2,$3,'AI_IMPORT_APPLIED',$4,$5,$6,$7,'VERIFIED')").bind(Uuid::new_v4()).bind(organization).bind(actor.user_id).bind(proposal).bind(&head).bind(commit.as_str()).bind(operation).execute(&mut *tx).await.is_err(){return problem(StatusCode::SERVICE_UNAVAILABLE,"IMPORT_FINALIZE_PENDING")};
     if sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'PROPOSAL_CONTENT_CHANGED',$3,$4)").bind(Uuid::new_v4()).bind(organization).bind(proposal).bind(serde_json::json!({"operation_id":operation,"before_head_sha":head,"head_sha":commit.as_str(),"proposal_version":updated_version,"invalidate_review":true})).execute(&mut *tx).await.is_err(){return problem(StatusCode::SERVICE_UNAVAILABLE,"IMPORT_FINALIZE_PENDING")};
     if tx.commit().await.is_err() {
@@ -1428,6 +1476,7 @@ async fn finalize_import_database(
     digest: &str,
     commit: &str,
     current_head: &str,
+    selected_questions: &[ai_import::ImportedQuestion],
 ) -> Result<i64, &'static str> {
     let mut tx = state
         .database
@@ -1477,6 +1526,15 @@ async fn finalize_import_database(
     if !session_updated {
         return Err("IMPORT_FINALIZE_PENDING");
     }
+    specspace_infrastructure::product_questions::PgProductQuestions::import_selected_in_transaction(
+        &mut tx,
+        actor,
+        record.proposal_id,
+        record.id,
+        selected_questions,
+    )
+    .await
+    .map_err(|_| "IMPORT_FINALIZE_PENDING")?;
     sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,before_ref,after_ref,operation_id,result) VALUES($1,$2,$3,'AI_IMPORT_APPLIED',$4,$5,$6,$7,'VERIFIED')")
         .bind(Uuid::new_v4()).bind(organization).bind(actor).bind(record.proposal_id)
         .bind(expected_head).bind(commit).bind(record.id).execute(&mut *tx).await

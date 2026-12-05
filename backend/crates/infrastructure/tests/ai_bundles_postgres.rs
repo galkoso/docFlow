@@ -268,7 +268,9 @@ async fn export_worker_completes_ready_bundle_under_live_fence(pool: PgPool) {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: PgPool) {
+    use specspace_application::ai_import::ImportedQuestion;
     use specspace_infrastructure::ai_bundles::BundleExportResult;
+    use specspace_infrastructure::product_questions::PgProductQuestions;
     let f = fixture(&pool).await;
     let store = PgAiBundles::new(pool.clone());
     let key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
@@ -327,10 +329,70 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
         .bind(staged.0).execute(&pool).await.is_err());
     assert!(
         store
-            .mark_import_applied(staged.0, f.actor, &"a".repeat(64), &"b".repeat(64))
+            .mark_import_applied(staged.0, f.actor, &"a".repeat(64), &f.head)
             .await
             .unwrap()
     );
+    let suggestion = ImportedQuestion {
+        id: "ai-question-1".into(),
+        text: "Should access expire automatically?".into(),
+        blocking: true,
+        proposed_answer: Some("After 24 hours.".into()),
+    };
+    let mut tx = pool.begin().await.unwrap();
+    PgProductQuestions::import_selected_in_transaction(
+        &mut tx,
+        f.actor,
+        f.proposal,
+        staged.0,
+        std::slice::from_ref(&suggestion),
+    )
+    .await
+    .unwrap();
+    PgProductQuestions::import_selected_in_transaction(
+        &mut tx,
+        f.actor,
+        f.proposal,
+        staged.0,
+        std::slice::from_ref(&suggestion),
+    )
+    .await
+    .unwrap();
+    let changed_suggestion = ImportedQuestion {
+        text: "A different question under the same source identity".into(),
+        ..suggestion.clone()
+    };
+    assert!(matches!(
+        PgProductQuestions::import_selected_in_transaction(
+            &mut tx,
+            f.actor,
+            f.proposal,
+            staged.0,
+            std::slice::from_ref(&changed_suggestion),
+        )
+        .await,
+        Err(specspace_infrastructure::product_questions::ProductQuestionError::IdempotencyMismatch)
+    ));
+    tx.commit().await.unwrap();
+    let imported: (String, String, Option<Uuid>, Option<String>, Option<Uuid>) = sqlx::query_as(
+        "SELECT q.source,q.source_item_id,q.source_reference,r.state,r.decided_by FROM product_questions q JOIN product_question_revisions r ON r.id=q.opening_revision WHERE q.source_reference=$1",
+    )
+    .bind(staged.0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        imported,
+        (
+            "IMPORTED".into(),
+            "ai-question-1".into(),
+            Some(staged.0),
+            Some("PROPOSED".into()),
+            None
+        )
+    );
+    let imported_count:i64=sqlx::query_scalar("SELECT count(*) FROM product_questions WHERE source_reference=$1 AND source_item_id='ai-question-1'").bind(staged.0).fetch_one(&pool).await.unwrap();
+    assert_eq!(imported_count, 1);
     let replay = store
         .stage_import(
             f.actor,

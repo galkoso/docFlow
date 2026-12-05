@@ -6,6 +6,7 @@
 use crate::ai_bundle::{BUNDLE_SCHEMA_VERSION, BundleManifest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use specspace_domain::product_question::QuestionText;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -112,7 +113,41 @@ pub struct ImportPlan {
     pub actions: Vec<PlannedAction>,
     pub decisions_markdown: Option<String>,
     pub open_questions_json: Option<String>,
+    pub imported_questions: Vec<ImportedQuestion>,
     pub summary: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportedQuestion {
+    pub id: String,
+    pub text: String,
+    pub blocking: bool,
+    pub proposed_answer: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuestionsFile {
+    schema_version: String,
+    proposal_id: Uuid,
+    export_head_sha: String,
+    questions: Vec<QuestionFileEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuestionFileEntry {
+    id: String,
+    text: String,
+    #[serde(default)]
+    state: Option<String>,
+    blocking: bool,
+    proposed_answer: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    status_label: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -426,6 +461,53 @@ pub fn plan(
                 .map_err(|_| ImportError::InvalidDocument("open-questions.json".into()))
         })
         .transpose()?;
+    let imported_questions = if let Some(raw) = open_questions_json.as_deref() {
+        let questions: QuestionsFile = serde_json::from_str(raw)
+            .map_err(|_| ImportError::InvalidDocument("open-questions.json".into()))?;
+        if questions.schema_version != RESULT_SCHEMA_VERSION
+            || questions.proposal_id != bundle.proposal_id
+            || questions.export_head_sha != bundle.export_head_sha
+            || questions.questions.len() > 500
+        {
+            return Err(ImportError::InvalidIdentity);
+        }
+        let mut seen = HashSet::new();
+        let mut imported = Vec::with_capacity(questions.questions.len());
+        for question in questions.questions {
+            if !valid_id(&question.id)
+                || question.id.trim() != question.id
+                || !seen.insert(question.id.to_lowercase())
+                || QuestionText::new(&question.text).is_err()
+                || question
+                    .proposed_answer
+                    .as_deref()
+                    .is_some_and(|answer| QuestionText::new(answer).is_err())
+                || question
+                    .state
+                    .as_deref()
+                    .is_some_and(|state| !matches!(state, "OPEN" | "PROPOSED"))
+                || question
+                    .source
+                    .as_deref()
+                    .is_some_and(|source| !matches!(source, "HUMAN" | "IMPORTED"))
+                || question
+                    .status_label
+                    .as_deref()
+                    .is_some_and(|label| label.chars().count() > 200)
+            {
+                return Err(ImportError::InvalidDocument("open-questions.json".into()));
+            }
+            imported.push(ImportedQuestion {
+                id: question.id,
+                text: question.text,
+                blocking: question.blocking,
+                proposed_answer: question.proposed_answer,
+            });
+        }
+        imported
+    } else {
+        Vec::new()
+    };
     let result_sha256 = format!(
         "{:x}",
         Sha256::digest([result_bytes, changes_bytes, files_digest(files).as_slice()].concat())
@@ -436,6 +518,7 @@ pub fn plan(
         actions,
         decisions_markdown,
         open_questions_json,
+        imported_questions,
         summary: result.summary,
     })
 }
@@ -677,6 +760,68 @@ mod tests {
         assert!(matches!(
             run(changes("docs/a.md"), files),
             Err(ImportError::ExtraFile(_))
+        ));
+    }
+    #[test]
+    fn validates_open_questions_as_pending_import_suggestions() {
+        let result = br#"{"schema_version":"1.0","bundle_id":"00000000-0000-0000-0000-000000000001","export_head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","summary":"Review questions","reviewed_document_ids":["DOC-A"],"unreviewed_document_ids":[],"open_questions_file":"open-questions.json"}"#;
+        let questions = serde_json::json!({
+            "schema_version":"1.0",
+            "proposal_id":Uuid::from_u128(4),
+            "export_head_sha":"b".repeat(64),
+            "questions":[{"id":"q-1","text":"Should access expire?","state":"PROPOSED","blocking":true,"proposed_answer":"After 24 hours.","source":"IMPORTED","status_label":"Imported — requires product review"}]
+        });
+        let files = HashMap::from([(
+            "open-questions.json".into(),
+            serde_json::to_vec(&questions).unwrap(),
+        )]);
+        let current = vec![CurrentDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: "d".repeat(64),
+            markdown: markdown("DOC-A", "A"),
+        }];
+        let exported = vec![ExportedDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: "d".repeat(64),
+            markdown: markdown("DOC-A", "A"),
+        }];
+        let valid_plan = plan(
+            &bundle(),
+            result,
+            br#"{"operations":[]}"#,
+            &files,
+            &current,
+            &exported,
+            &HashMap::from([("DOC-A".into(), "docs/a.md".into())]),
+        )
+        .unwrap();
+        assert_eq!(
+            valid_plan.imported_questions,
+            vec![ImportedQuestion {
+                id: "q-1".into(),
+                text: "Should access expire?".into(),
+                blocking: true,
+                proposed_answer: Some("After 24 hours.".into())
+            }]
+        );
+        let invalid = serde_json::json!({"schema_version":"1.0","proposal_id":Uuid::from_u128(4),"export_head_sha":"b".repeat(64),"questions":[{"id":"q-1","text":"Question?","state":"DECIDED","blocking":false,"proposed_answer":"Answer."}]});
+        let files = HashMap::from([(
+            "open-questions.json".into(),
+            serde_json::to_vec(&invalid).unwrap(),
+        )]);
+        assert!(matches!(
+            plan(
+                &bundle(),
+                result,
+                br#"{"operations":[]}"#,
+                &files,
+                &current,
+                &exported,
+                &HashMap::from([("DOC-A".into(), "docs/a.md".into())])
+            ),
+            Err(ImportError::InvalidDocument(_))
         ));
     }
     #[test]

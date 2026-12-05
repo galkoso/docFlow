@@ -2,6 +2,7 @@
 //! All mutation work stays in one transaction; there is no provider IO.
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use specspace_application::ai_import::ImportedQuestion;
 use specspace_application::product_question::*;
 use specspace_domain::{
     policy::{self, Membership, ProposalState, ResourceAccess, ReviewDomain, Role},
@@ -445,5 +446,114 @@ impl PgProductQuestions {
         .await?;
         tx.commit().await?;
         Ok(receipt)
+    }
+
+    /// Records the selected result suggestions in the same transaction that
+    /// finalizes an AI import. Imported answers start as PROPOSED, never DECIDED.
+    pub async fn import_selected_in_transaction(
+        conn: &mut PgConnection,
+        actor: Uuid,
+        proposal: Uuid,
+        import_session: Uuid,
+        suggestions: &[ImportedQuestion],
+    ) -> Result<(), ProductQuestionError> {
+        if actor.is_nil() || proposal.is_nil() || import_session.is_nil() || suggestions.len() > 50
+        {
+            return Err(ProductQuestionError::Invalid);
+        }
+        let source_is_current: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ai_import_sessions s JOIN proposals p ON p.id=s.proposal_id AND p.organization_id=s.organization_id WHERE s.id=$1 AND s.proposal_id=$2 AND s.actor_id=$3 AND s.state='APPLIED' AND s.applied_head_sha=p.head_sha)",
+        )
+        .bind(import_session)
+        .bind(proposal)
+        .bind(actor)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !source_is_current {
+            return Err(ProductQuestionError::Stale);
+        }
+        let s = scope(conn, actor, proposal, true).await?;
+        s.authorize_intent(actor, actor, None)?;
+        for suggestion in suggestions {
+            if suggestion.id.trim() != suggestion.id
+                || suggestion.id.is_empty()
+                || suggestion.id.len() > 200
+                || suggestion.id.chars().any(char::is_control)
+                || QuestionText::new(&suggestion.text).is_err()
+                || suggestion
+                    .proposed_answer
+                    .as_deref()
+                    .is_some_and(|answer| QuestionText::new(answer).is_err())
+            {
+                return Err(ProductQuestionError::Invalid);
+            }
+            let existing: Option<(String, bool, Option<String>)> = sqlx::query_as(
+                "SELECT r.question_text,r.blocking,r.answer FROM product_questions q JOIN LATERAL (SELECT question_text,blocking,answer FROM product_question_revisions WHERE organization_id=q.organization_id AND proposal_id=q.proposal_id AND question_id=q.id ORDER BY version DESC LIMIT 1) r ON true WHERE q.organization_id=$1 AND q.proposal_id=$2 AND q.source='IMPORTED' AND q.source_reference=$3 AND q.source_item_id=$4",
+            )
+            .bind(s.organization_id)
+            .bind(proposal)
+            .bind(import_session)
+            .bind(&suggestion.id)
+            .fetch_optional(&mut *conn)
+            .await?;
+            if let Some((text, blocking, answer)) = existing {
+                if text != suggestion.text
+                    || blocking != suggestion.blocking
+                    || answer != suggestion.proposed_answer
+                {
+                    return Err(ProductQuestionError::IdempotencyMismatch);
+                }
+                continue;
+            }
+            let question = Uuid::new_v4();
+            let opening = Uuid::new_v4();
+            let request_id = Uuid::new_v4();
+            let request_hash = hash(
+                "product-question-import-v1",
+                actor,
+                proposal,
+                Some(question),
+                &(import_session, suggestion),
+            )?;
+            let intent = Intent {
+                actor,
+                proposal,
+                question: Some(question),
+                request: request_id,
+                hash: &request_hash,
+            };
+            let state = s.policy(actor, |context| {
+                QuestionState::open(
+                    context,
+                    suggestion.blocking,
+                    suggestion
+                        .proposed_answer
+                        .as_deref()
+                        .map(QuestionText::new)
+                        .transpose()?,
+                )
+            })?;
+            sqlx::query("INSERT INTO product_questions(id,organization_id,proposal_id,creator_id,source,source_reference,source_item_id,repository_id,branch,head_sha,target_sha,proposal_version,opening_revision) VALUES($1,$2,$3,$4,'IMPORTED',$5,$6,$7,$8,$9,$10,$11,$12)")
+                .bind(question).bind(s.organization_id).bind(proposal).bind(actor).bind(import_session).bind(&suggestion.id)
+                .bind(s.repository_id).bind(&s.branch).bind(s.head_sha.as_ref().ok_or(ProductQuestionError::NotEditable)?)
+                .bind(s.target_sha.as_ref().ok_or(ProductQuestionError::NotEditable)?).bind(s.version).bind(opening)
+                .execute(&mut *conn).await?;
+            insert(
+                conn,
+                &s,
+                RevisionInput {
+                    id: opening,
+                    intent,
+                    question,
+                    version: 1,
+                    kind: "OPEN",
+                    text: &suggestion.text,
+                    state: &state,
+                    decided_at: None,
+                },
+            )
+            .await?;
+        }
+        Ok(())
     }
 }

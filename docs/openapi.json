@@ -12165,6 +12165,12 @@
           },
           "preview_digest": {
             "type": "string"
+          },
+          "question_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
@@ -15791,6 +15797,12 @@
           },
           "source": {
             "$ref": "#/components/schemas/ProductQuestionSource"
+          },
+          "source_item_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source_reference": {
             "type": [

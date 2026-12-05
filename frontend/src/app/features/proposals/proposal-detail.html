@@ -101,7 +101,8 @@
             @if (questions.length) {
               <ul class="import-question-suggestions">
                 @for (question of questions; track question.id) {
-                  <li><strong>{{ question.status_label }}</strong> · {{ question.blocking ? 'חוסמת' : 'לא חוסמת' }}
+                  <li><label><input type="checkbox" [checked]="importQuestionSelection()[question.id]" (change)="toggleImportQuestion(question.id, $any($event.target).checked)"> ייבוא כהצעת מוצר</label>
+                    <strong>{{ question.status_label }}</strong> · {{ question.blocking ? 'חוסמת' : 'לא חוסמת' }}
                     <p>{{ question.text }}</p>
                     @if (question.proposed_answer) {<p><strong>תשובה מוצעת:</strong> {{ question.proposed_answer }}</p>}
                   </li>

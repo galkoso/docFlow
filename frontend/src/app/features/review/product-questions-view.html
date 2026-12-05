@@ -25,7 +25,9 @@
           <p>{{ stateLabel(h.question.current.state) }} · גרסה {{ h.question.current.version }}</p>
           @if (h.question.source === 'IMPORTED' && h.question.current.state !== 'DECIDED') {<p class="notice">תשובה מיובאת היא הצעה בלבד. נדרשת הכרעת מוצר מפורשת.</p>}
           @if (h.question.outdated_context) {<p class="notice">ההקשר המקורי השתנה; חסימה אינה נפתרת אוטומטית.</p>}
-          <details><summary>ההקשר המקורי</summary><p>ענף <bdi>{{ h.question.origin.branch }}</bdi></p><p><bdi>{{ h.question.origin.head_sha }}</bdi></p></details>
+          <details><summary>ההקשר המקורי</summary><p>ענף <bdi>{{ h.question.origin.branch }}</bdi></p><p><bdi>{{ h.question.origin.head_sha }}</bdi></p>
+            @if (h.question.source === 'IMPORTED') {<p>מזהה ייבוא: <bdi>{{ h.question.source_reference }}</bdi></p>@if (h.question.source_item_id) {<p>מזהה הצעה במקור: <bdi>{{ h.question.source_item_id }}</bdi></p>}}
+          </details>
           @if (h.question.current.answer != null) {<h4>התשובה הנוכחית</h4><p class="plain">{{ h.question.current.answer }}</p>}
           @if (h.question.current.decision; as decision) {<p>הכריע/ה: {{ decision.actor.name }} · {{ decision.recorded_at | date:'dd/MM/yyyy HH:mm:ss' }}</p>}
           <div class="actions"><button type="button" (click)="begin('propose')" [disabled]="hasDraft() || !h.question.permissions.can_propose">הצעת תשובה</button>

@@ -1501,6 +1501,7 @@ export interface components {
             delete_confirmations: string[];
             expected_head_sha: string;
             preview_digest: string;
+            question_ids?: string[];
         };
         AuthAvailability: {
             login_available: boolean;
@@ -2481,6 +2482,7 @@ export interface components {
             /** Format: uuid */
             proposal_id: string;
             source: components["schemas"]["ProductQuestionSource"];
+            source_item_id?: string | null;
             /**
              * Format: uuid
              * @description A provenance locator, not proof of a verified import or a Product decision.

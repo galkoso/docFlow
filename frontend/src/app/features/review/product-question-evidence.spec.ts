@@ -7,12 +7,13 @@ describe('Product question evidence', () => {
     expect(validProductQuestions(questionPage(), product, proposal)).toBe(true);
     expect(validProductQuestionHistory(questionHistory(), product, proposal, questionId)).toBe(true);
   });
-  it.each(['actor', 'proposal', 'origin', 'source', 'state', 'permission', 'counter', 'cursor', 'duplicate', 'answer', 'time', 'version'])('rejects mismatched %s evidence', fault => {
+  it.each(['actor', 'proposal', 'origin', 'source', 'source_item', 'state', 'permission', 'counter', 'cursor', 'duplicate', 'answer', 'time', 'version'])('rejects mismatched %s evidence', fault => {
     const page = questionPage(), q = page.questions[0];
     if (fault === 'actor') page.actor_id = actor;
     if (fault === 'proposal') q.proposal_id = other;
     if (fault === 'origin') q.origin.head_sha = 'not a sha';
     if (fault === 'source') q.source_reference = null;
+    if (fault === 'source_item') q.source_item_id = '\0';
     if (fault === 'state') { q.current.state = 'DECIDED'; q.current.decision = { actor: q.creator, recorded_at: q.current.recorded_at }; }
     if (fault === 'permission') q.permissions.can_decide = 'true' as never;
     if (fault === 'counter') page.unresolved_blockers = 0;

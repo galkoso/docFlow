@@ -96,6 +96,7 @@ pub(super) struct QuestionRow {
     pub text: String,
     source: String,
     source_reference: Option<Uuid>,
+    source_item_id: Option<String>,
     repository_id: Uuid,
     branch: String,
     head_sha: String,
@@ -136,6 +137,7 @@ impl QuestionRow {
             text: self.text,
             source,
             source_reference: self.source_reference,
+            source_item_id: self.source_item_id,
             origin: ProductQuestionOrigin {
                 repository_id: self.repository_id,
                 branch: self.branch,
@@ -152,7 +154,7 @@ impl QuestionRow {
 }
 const REVISION_COLUMNS: &str = "r.id AS revision_id,r.version,r.actor_id,left(a.display_name,200) AS actor_name,r.kind,r.state,r.blocking,r.answer,r.decided_by,left(d.display_name,200) AS decider_name,r.decided_at,r.created_at AS recorded_at";
 fn headers() -> String {
-    format!("SELECT q.id,q.proposal_id,q.creator_id,left(c.display_name,200) AS creator_name,r.question_text AS text,q.source,q.source_reference,q.repository_id,q.branch,q.head_sha,q.target_sha,q.proposal_version,q.created_at,{REVISION_COLUMNS}
+    format!("SELECT q.id,q.proposal_id,q.creator_id,left(c.display_name,200) AS creator_name,r.question_text AS text,q.source,q.source_reference,q.source_item_id,q.repository_id,q.branch,q.head_sha,q.target_sha,q.proposal_version,q.created_at,{REVISION_COLUMNS}
       FROM product_questions q JOIN users c ON c.id=q.creator_id
       JOIN LATERAL (SELECT * FROM product_question_revisions WHERE organization_id=q.organization_id AND proposal_id=q.proposal_id AND question_id=q.id ORDER BY version DESC LIMIT 1) r ON true
       JOIN users a ON a.id=r.actor_id LEFT JOIN users d ON d.id=r.decided_by WHERE q.organization_id=$1 AND q.proposal_id=$2")

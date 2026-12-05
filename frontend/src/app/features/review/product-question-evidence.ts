@@ -33,7 +33,9 @@ export function validProductQuestion(v: Question, proposal: string, readAt: stri
   if (!o || !uuid(o.repository_id) || !/^change\/[\x21-\x7e]{1,93}$/.test(o.branch) || !sha(o.head_sha) || !sha(o.target_sha)
     || !count(o.proposal_version, 1) || !p || ![p.can_propose, p.can_decide, p.can_reopen, p.can_toggle_blocking].every(v => typeof v === 'boolean')
     || p.can_propose && v.current.state === 'DECIDED' || p.can_reopen && v.current.state === 'OPEN') return false;
-  return v.source === 'HUMAN' ? v.source_reference == null : v.source === 'IMPORTED' && uuid(v.source_reference);
+  return v.source === 'HUMAN'
+    ? v.source_reference == null && v.source_item_id == null
+    : v.source === 'IMPORTED' && uuid(v.source_reference) && (v.source_item_id == null || text(v.source_item_id, 200, 1));
 }
 export function validProductQuestions(v: ProductQuestions, actorId: string, proposal: string, after?: string): boolean {
   return !!v && v.actor_id === actorId && v.proposal_id === proposal && count(v.proposal_version, 1) && utc(v.read_at)

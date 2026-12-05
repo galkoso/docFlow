@@ -3575,10 +3575,14 @@ Checkboxes represent verified work only.
   PostgreSQL, without repeating the write. If later commits advance the branch, recovery
   now searches bounded ancestry for the exact operation receipt, verifies its complete
   tree, rereads the branch tip and finalizes PostgreSQL to that current descendant head.
-  Remaining gaps include structured import of decisions/questions into their product
-  tables and end-to-end acceptance coverage.
-  These remaining gaps keep
-  Stage 3 incomplete.
+  Selected open-question suggestions are schema-checked against the proposal and
+  export SHA, stored in the immutable apply intent, and recorded as IMPORTED
+  product questions in the same database finalization transaction as the verified
+  content commit. Suggested answers enter PROPOSED with no decider; a separate
+  Product-qualified action is required to decide them. A PostgreSQL integration test
+  verifies provenance, pending state, and duplicate-safe replay. Structured import
+  of decisions.md and end-to-end acceptance coverage remain open, so Stage 3 is
+  incomplete.
 
 - AI bundle retention: the service cleanup worker now deletes expired export ZIPs
   after their seven-day retention and staged import results after 24 hours. Export
@@ -3608,12 +3612,16 @@ Checkboxes represent verified work only.
   ZIP entries. A read-only export preflight reports document/asset counts, source bytes,
   characters, rough tokens and suggested document groups before reservation; the
   proposal page can reserve, inspect and download a ready bundle. It does not yet
-  create a split set with a shared coverage index. Focused tests pass. Structured import
-  of AI questions/decisions and end-to-end Stage 3 acceptance remain open.
+  create a split set with a shared coverage index. Focused tests pass. Structured
+  decisions.md import and end-to-end Stage 3 acceptance remain open.
 
-- AI import preview presentation: returned open-question suggestions are parsed as
-  schema 1.0 and displayed as readable pending product-review items, including their
-  blocking status and proposed answer. Unknown schemas fall back to the escaped raw
-  payload for inspection. This is a presentation improvement only; suggestions are
-  not yet imported into the durable product-question workflow or promoted to decisions.
-  The Angular production build passes.
+- AI import question suggestions: schema 1.0 open-question files are checked for
+  proposal/export identity, bounded text, supported pending states and duplicate IDs.
+  Users select which items to import. The selection is pinned with the immutable apply
+  intent and recovered with the exact Git operation after uncertain provider results.
+  Finalization records each selected item with its import-session and source-item
+  provenance. A repeated finalization for the same item is idempotent; altered content
+  under that identity is rejected. Suggestions display as readable pending product
+  review items and answers remain PROPOSED until a Product-qualified decision action.
+  Focused application and PostgreSQL integration tests pass; the Angular production
+  build passes. Structured decisions.md import and end-to-end acceptance remain open.

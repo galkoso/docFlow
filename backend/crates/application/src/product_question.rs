@@ -162,6 +162,7 @@ pub struct ProductQuestion {
     pub source: ProductQuestionSource,
     /// A provenance locator, not proof of a verified import or a Product decision.
     pub source_reference: Option<Uuid>,
+    pub source_item_id: Option<String>,
     pub origin: ProductQuestionOrigin,
     pub outdated_context: bool,
     pub created_at: String,

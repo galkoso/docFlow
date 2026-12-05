@@ -31,6 +31,14 @@ pub struct BundleFile {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BundleContextFile {
+    pub path: String,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct BundleManifest {
     pub schema_version: String,
     pub bundle_id: Uuid,
@@ -45,6 +53,8 @@ pub struct BundleManifest {
     pub scope: BundleScope,
     pub excluded_items: Vec<String>,
     pub files: Vec<BundleFile>,
+    #[serde(default)]
+    pub context_files: Vec<BundleContextFile>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -108,6 +118,18 @@ impl BundleManifest {
             if !valid_sha(&file.baseline_sha256, 64, 64)
                 || !valid_sha(&file.proposal_sha256, 64, 64)
             {
+                return Err(BundleManifestError::InvalidHash);
+            }
+        }
+        let mut context_paths = std::collections::HashSet::new();
+        for file in &self.context_files {
+            if !safe_path(&file.path)
+                || !(file.path.starts_with("proposal/") || file.path.starts_with("reference/"))
+                || !context_paths.insert(file.path.to_lowercase())
+            {
+                return Err(BundleManifestError::InvalidPath);
+            }
+            if !valid_sha(&file.sha256, 64, 64) {
                 return Err(BundleManifestError::InvalidHash);
             }
         }
@@ -211,6 +233,7 @@ mod tests {
                 baseline_sha256: "c".repeat(64),
                 proposal_sha256: "d".repeat(64),
             }],
+            context_files: vec![],
         }
     }
 
@@ -236,6 +259,21 @@ mod tests {
         let mut value = manifest(BundleScope::Full);
         value.files[0].proposal_path = value.files[0].baseline_path.clone();
         assert_eq!(value.validate(), Ok(()));
+    }
+
+    #[test]
+    fn validates_context_paths_and_hashes() {
+        let mut value = manifest(BundleScope::Full);
+        value.context_files.push(BundleContextFile {
+            path: "proposal/proposal.md".into(),
+            sha256: "e".repeat(64),
+        });
+        assert_eq!(value.validate(), Ok(()));
+        value.context_files[0].path = "proposal/../secrets.md".into();
+        assert_eq!(value.validate(), Err(BundleManifestError::InvalidPath));
+        value.context_files[0].path = "proposal/proposal.md".into();
+        value.context_files[0].sha256 = "not-a-hash".into();
+        assert_eq!(value.validate(), Err(BundleManifestError::InvalidHash));
     }
 
     #[test]

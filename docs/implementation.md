@@ -3552,11 +3552,9 @@ Checkboxes represent verified work only.
   access; only READY, unexpired, still-current exports receive a 15-minute signed GET.
   Storage configuration is required for admission and the worker starts only when it
   is present. The object-store configuration and signed URL have not been exercised
-  against a live S3-compatible service. Proposal description, product rules, decisions,
-  open questions, reference links/assets, output templates and pre-generation sizing
-  preview are not yet assembled. Import staging/validation/preview/apply, expiry cleanup,
-  renewal from retained snapshots, and end-to-end AC-07/08/09/17 remain open; Stage 3
-  is not complete.
+  against a live S3-compatible service. At this export-only checkpoint proposal context
+  and imports were still open; follow-up entries below describe the implemented work
+  and remaining Stage 3 gaps.
 
 - AI bundle import implementation: ZIP and folder uploads now stage a canonical
   result archive in private storage after bounded archive/path validation, identity
@@ -3583,3 +3581,12 @@ Checkboxes represent verified work only.
   the private storage key, and writes audit/outbox evidence while retaining the
   manifest and source hashes. The migration-backed bundle suite passes. Snapshot-based
   regeneration for a newly authorized download remains unimplemented.
+
+- Proposal context in AI bundles: exports now include a snapshot of proposal title,
+  description, UI impact, up to 500 latest product questions, decided product answers,
+  and unresolved/imported suggestions. Context files are SHA-256 listed in the
+  server-owned manifest and included in combined context. The repository has no
+  separate organization product-rules registry, reference registry, or reusable
+  output-template source; their bundle files say so explicitly and direct the reviewer
+  to the included specification. Reference extraction, media inclusion, renewal,
+  pre-generation size preview, and full AC-07/08/09/17 coverage remain open.

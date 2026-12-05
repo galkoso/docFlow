@@ -419,6 +419,7 @@ pub struct BundleExportLease {
     pub scope: BundleScope,
     pub related_document_ids: Vec<String>,
     pub policy_version: i64,
+    pub proposal_context: serde_json::Value,
     pub worker: Uuid,
     pub attempt: i32,
 }
@@ -455,6 +456,14 @@ impl PgAiBundles {
         let lease = sqlx::query_as::<_, LeaseRow>(
             "SELECT b.id AS bundle_id,b.proposal_id,p.repository_id,b.actor_id,b.branch,b.base_sha,b.export_head_sha AS head_sha,b.scope,b.related_document_ids,b.policy_version FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id WHERE b.job_id=$1 AND b.organization_id=$2 AND b.status='PREPARING'"
         ).bind(job_id).bind(org).fetch_one(&mut *tx).await.map_err(|_| BundleLeaseError::Unavailable)?;
+        let proposal_context: serde_json::Value = sqlx::query_scalar(
+            "SELECT jsonb_build_object('title',p.title,'description',p.description,'ui_impact',p.ui_impact,'ui_impact_reason',p.ui_impact_reason,'product_questions',COALESCE((SELECT jsonb_agg(item ORDER BY sequence) FROM (SELECT q.sequence,jsonb_build_object('id',q.id,'text',r.question_text,'blocking',r.blocking,'state',r.state,'answer',r.answer,'source',q.source) AS item FROM product_questions q JOIN LATERAL (SELECT question_text,blocking,state,answer FROM product_question_revisions WHERE organization_id=q.organization_id AND proposal_id=q.proposal_id AND question_id=q.id ORDER BY version DESC LIMIT 1) r ON true WHERE q.organization_id=p.organization_id AND q.proposal_id=p.id ORDER BY q.sequence DESC LIMIT 500) questions),'[]'::jsonb)) FROM proposals p WHERE p.organization_id=$1 AND p.id=$2",
+        )
+        .bind(org)
+        .bind(lease.proposal_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| BundleLeaseError::Unavailable)?;
         tx.commit()
             .await
             .map_err(|_| BundleLeaseError::Unavailable)?;
@@ -476,6 +485,7 @@ impl PgAiBundles {
             related_document_ids: serde_json::from_value(lease.related_document_ids)
                 .map_err(|_| BundleLeaseError::Invalid)?,
             policy_version: lease.policy_version,
+            proposal_context,
             worker,
             attempt,
         }))

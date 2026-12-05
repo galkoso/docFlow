@@ -6,8 +6,8 @@ use crate::{
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use specspace_application::ai_bundle::{
-    BUNDLE_SCHEMA_VERSION, BundleFile, BundleManifest, BundleScope, INSTRUCTIONS_VERSION,
-    review_instructions,
+    BUNDLE_SCHEMA_VERSION, BundleContextFile, BundleFile, BundleManifest, BundleScope,
+    INSTRUCTIONS_VERSION, review_instructions,
 };
 use specspace_document_engine::{
     catalog::{self, Catalog},
@@ -243,6 +243,23 @@ pub async fn assemble(
             proposal_sha256: proposal_hash,
         });
     }
+    let context_files = proposal_context_files(lease)?;
+    let context_manifest: Vec<BundleContextFile> = context_files
+        .iter()
+        .map(|(path, content)| BundleContextFile {
+            path: path.clone(),
+            sha256: sha256(content),
+        })
+        .collect();
+    for (path, content) in &context_files {
+        characters = characters.saturating_add(
+            std::str::from_utf8(content)
+                .map_err(|_| BundleAssemblyError::InvalidSnapshot)?
+                .chars()
+                .count(),
+        );
+        write_entry(&mut zip, &options, path, content)?;
+    }
     let baseline_catalog =
         serde_json::to_vec(&base_catalog).map_err(|_| BundleAssemblyError::Archive)?;
     write_entry(
@@ -285,6 +302,7 @@ pub async fn assemble(
         scope: lease.scope,
         excluded_items: excluded,
         files,
+        context_files: context_manifest,
     };
     manifest
         .validate()
@@ -303,6 +321,11 @@ pub async fn assemble(
         combined.push_str(&format!(
             "## {id} — {path}\n\n```markdown\n{source}\n```\n\n"
         ));
+    }
+    for (path, content) in &context_files {
+        let source =
+            std::str::from_utf8(content).map_err(|_| BundleAssemblyError::InvalidSnapshot)?;
+        combined.push_str(&format!("## {path}\n\n```text\n{source}\n```\n\n"));
     }
     characters = characters
         .saturating_add(combined.chars().count())
@@ -448,6 +471,96 @@ fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn proposal_context_files(
+    lease: &BundleExportLease,
+) -> Result<Vec<(String, Vec<u8>)>, BundleAssemblyError> {
+    let context = &lease.proposal_context;
+    let string = |key: &str| {
+        context
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .ok_or(BundleAssemblyError::InvalidSnapshot)
+    };
+    let title = string("title")?;
+    let description = string("description")?;
+    let ui_impact = string("ui_impact")?;
+    let ui_reason = context
+        .get("ui_impact_reason")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("לא סופקה סיבה.");
+    let questions = context
+        .get("product_questions")
+        .and_then(serde_json::Value::as_array)
+        .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+    if questions.len() > 500 {
+        return Err(BundleAssemblyError::TooLarge);
+    }
+    let mut decisions = String::from(
+        "# Product decisions\n\nThese are current recorded product decisions for this proposal snapshot. Imported suggestions are not decisions.\n\n",
+    );
+    let mut open = Vec::new();
+    for question in questions {
+        let id = question
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+        let text = question
+            .get("text")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+        let state = question
+            .get("state")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+        let answer = question.get("answer").and_then(serde_json::Value::as_str);
+        let source = question
+            .get("source")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+        if state == "DECIDED" {
+            let answer = answer.ok_or(BundleAssemblyError::InvalidSnapshot)?;
+            decisions.push_str(&format!("## {id}\n\n{text}\n\n**Decision:** {answer}\n\n"));
+        } else {
+            open.push(serde_json::json!({
+                "id":id,"text":text,"state":state,"blocking":question.get("blocking"),
+                "proposed_answer":answer,"source":source,
+                "status_label":if source=="IMPORTED" {"Imported — requires product review"} else {"Open"}
+            }));
+        }
+    }
+    if questions.is_empty() {
+        decisions.push_str("No product decisions have been recorded for this proposal.\n");
+    }
+    let proposal = format!(
+        "# {title}\n\n{description}\n\n## Proposal context\n\n- Proposal: `{}`\n- Branch: `{}`\n- Base commit: `{}`\n- Export head: `{}`\n- UI impact: {ui_impact}\n- UI impact reason: {ui_reason}\n",
+        lease.proposal_id, lease.branch, lease.base_sha, lease.head_sha
+    );
+    let open_json = serde_json::to_vec_pretty(&serde_json::json!({
+        "schema_version":"1.0", "proposal_id":lease.proposal_id,"export_head_sha":lease.head_sha,
+        "questions":open
+    }))
+    .map_err(|_| BundleAssemblyError::Archive)?;
+    let rules = format!(
+        "# Product rules\n\nNo separate organization-level product-rules source is configured. Review the included specification documents and recorded product decisions; do not infer that missing rules are approved.\n\nProposal-specific UI impact context: {ui_impact} — {ui_reason}\n"
+    );
+    let links = serde_json::to_vec_pretty(&serde_json::json!({
+        "schema_version":"1.0", "note":"References remain at their original locations in the included Markdown documents; this project has no separate reference registry.","links":[]
+    }))
+    .map_err(|_| BundleAssemblyError::Archive)?;
+    let templates = "# Output templates\n\nNo reusable output templates are configured for this proposal. Follow the document structure and stable identifiers already present in the included specification.\n";
+    Ok(vec![
+        ("proposal/proposal.md".into(), proposal.into_bytes()),
+        ("proposal/decisions.md".into(), decisions.into_bytes()),
+        ("proposal/open-questions.json".into(), open_json),
+        ("reference/product-rules.md".into(), rules.into_bytes()),
+        ("reference/links.json".into(), links),
+        (
+            "reference/output-templates.md".into(),
+            templates.as_bytes().to_vec(),
+        ),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,6 +686,16 @@ mod tests {
                 vec!["DOC-A".into()]
             },
             policy_version: 1,
+            proposal_context: serde_json::json!({
+                "title":"External review fixture",
+                "description":"A fixture proposal used by bundle assembly tests.",
+                "ui_impact":"UNDECIDED",
+                "ui_impact_reason":null,
+                "product_questions":[
+                    {"id":"q-decided","text":"May a user undo this change?","state":"DECIDED","answer":"Yes, within seven days.","source":"HUMAN","blocking":false},
+                    {"id":"q-imported","text":"Should imports be reversible?","state":"PROPOSED","answer":"Reversible for one day.","source":"IMPORTED","blocking":true}
+                ]
+            }),
             worker: Uuid::from_u128(16),
             attempt: 1,
         }
@@ -627,6 +750,29 @@ mod tests {
         })
         .unwrap();
         assert_eq!(manifest.files.len(), 2);
+        assert_eq!(manifest.context_files.len(), 6);
+        for context_file in &manifest.context_files {
+            let mut bytes = Vec::new();
+            zip.by_name(&context_file.path)
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .unwrap();
+            assert_eq!(sha256(&bytes), context_file.sha256);
+        }
+        let mut decisions = String::new();
+        zip.by_name("proposal/decisions.md")
+            .unwrap()
+            .read_to_string(&mut decisions)
+            .unwrap();
+        assert!(decisions.contains("Yes, within seven days."));
+        assert!(!decisions.contains("Reversible for one day."));
+        let mut questions = String::new();
+        zip.by_name("proposal/open-questions.json")
+            .unwrap()
+            .read_to_string(&mut questions)
+            .unwrap();
+        assert!(questions.contains("Imported — requires product review"));
+        assert!(questions.contains("Reversible for one day."));
         assert_eq!(
             manifest.files[0].proposal_path,
             manifest.files[0].baseline_path

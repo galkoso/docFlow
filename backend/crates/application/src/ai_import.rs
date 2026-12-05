@@ -618,6 +618,7 @@ mod tests {
                 baseline_sha256: "c".repeat(64),
                 proposal_sha256: "d".repeat(64),
             }],
+            context_files: vec![],
         }
     }
     fn markdown(id: &str, title: &str) -> String {

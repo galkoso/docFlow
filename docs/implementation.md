@@ -3532,9 +3532,12 @@ Checkboxes represent verified work only.
   archive paths, case-insensitive duplicates, and full-versus-restricted coverage.
   Versioned external-review instructions call out excluded context, evidence,
   human decisions, and untrusted source content without invoking a model. Two unit
-  tests pass. Migration 055 adds an immutable-scope export reservation record,
+  tests pass. Migrations 055–056 add an immutable-scope export reservation record,
   tenant/idempotency uniqueness, worker job binding, audit/outbox admission, and
-  preparation lifecycle constraints; the migration-backed PostgreSQL suite passes.
-  Reservation API/worker, Git-pinned assembly, ZIP generation, private storage,
-  download authorization, and import staging/application remain unimplemented, so
-  Stage 3 stays open.
+  preparation lifecycle constraints. `POST /api/v1/proposals/{id}/exports` now
+  creates an idempotent, head-pinned PREPARING ticket for full or selected-document
+  scope. PostgreSQL integration covers reservation, replay, payload mismatch and
+  stale-head rejection; the migration-backed suite and strict Clippy pass. The
+  reservation API currently has no dispatcher, so job processing, Git-pinned
+  assembly, ZIP generation, private storage, authorized status/download, and import
+  staging/application remain open; Stage 3 is not complete.

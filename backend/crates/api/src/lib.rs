@@ -1,3 +1,4 @@
+mod ai_bundle_exports;
 pub mod auth;
 mod base_update;
 mod check_operations;
@@ -603,6 +604,7 @@ pub fn router(state: AppState) -> Router {
         .merge(merge_history::routes())
         .merge(restoration_preview::routes())
         .merge(restoration_proposal::routes())
+        .merge(ai_bundle_exports::routes())
         .merge(product_questions::routes())
         .merge(review_visits::routes())
         .merge(unit_approvals::routes())

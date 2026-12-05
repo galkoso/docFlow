@@ -131,6 +131,7 @@ pub struct AppState {
     pub saves: Arc<PgSaves>,
     index_source: Arc<dyn IndexSource>,
     book_source: Arc<dyn BookProviderFactory>,
+    bundle_storage: Option<specspace_infrastructure::bundle_storage::BundleStorage>,
     provisioning: Arc<PgProvisioning>,
     pub render_slots: Arc<tokio::sync::Semaphore>,
     github_webhooks: Option<Arc<github_webhooks::Receiver>>,
@@ -233,6 +234,7 @@ impl AppState {
             search_index,
             index_source,
             book_source: source,
+            bundle_storage: None,
             provisioning,
             render_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             github_webhooks: None,
@@ -498,6 +500,35 @@ impl AppState {
     ) -> Result<ProposalWorker, ProvisionError> {
         ProposalWorker::new(self.provisioning.clone(), self.book_source.clone(), timeout)
     }
+    pub fn bundle_storage_configured(&self) -> bool {
+        self.bundle_storage.is_some()
+    }
+
+    pub fn configure_bundle_storage(
+        &mut self,
+        storage: specspace_infrastructure::bundle_storage::BundleStorage,
+    ) {
+        self.bundle_storage = Some(storage);
+    }
+
+    pub fn ai_bundle_worker(
+        &self,
+    ) -> Result<specspace_infrastructure::ai_bundle_worker::AiBundleWorker, &'static str> {
+        let storage = self
+            .bundle_storage
+            .clone()
+            .ok_or("OBJECT_STORAGE_NOT_CONFIGURED")?;
+        Ok(
+            specspace_infrastructure::ai_bundle_worker::AiBundleWorker::new(
+                Arc::new(specspace_infrastructure::ai_bundles::PgAiBundles::new(
+                    self.database.clone(),
+                )),
+                self.books.clone(),
+                storage,
+            ),
+        )
+    }
+
     pub fn save_worker(
         &self,
         timeout: std::time::Duration,

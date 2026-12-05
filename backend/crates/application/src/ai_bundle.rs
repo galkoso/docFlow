@@ -93,13 +93,15 @@ impl BundleManifest {
                 || !safe_path(&file.baseline_path)
                 || !safe_path(&file.proposal_path)
                 || file.baseline_path != format!("baseline/{}", file.repository_path)
-                || !file.proposal_path.starts_with("proposal/proposed-docs/")
+                || !(file.proposal_path == file.baseline_path
+                    || file.proposal_path.starts_with("proposal/proposed-docs/"))
             {
                 return Err(BundleManifestError::InvalidPath);
             }
             if !logical.insert(file.repository_path.to_lowercase())
                 || !archive.insert(file.baseline_path.to_lowercase())
-                || !archive.insert(file.proposal_path.to_lowercase())
+                || (file.proposal_path != file.baseline_path
+                    && !archive.insert(file.proposal_path.to_lowercase()))
             {
                 return Err(BundleManifestError::DuplicatePath);
             }
@@ -227,6 +229,13 @@ mod tests {
             incomplete_full.validate(),
             Err(BundleManifestError::InvalidScope)
         );
+    }
+
+    #[test]
+    fn unchanged_source_may_alias_baseline_without_duplicate_archive_path() {
+        let mut value = manifest(BundleScope::Full);
+        value.files[0].proposal_path = value.files[0].baseline_path.clone();
+        assert_eq!(value.validate(), Ok(()));
     }
 
     #[test]

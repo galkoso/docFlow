@@ -203,3 +203,188 @@ fn valid_sha(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum BundleLeaseError {
+    Unavailable,
+    LeaseLost,
+    Invalid,
+}
+
+#[derive(Clone, Debug)]
+pub struct BundleExportLease {
+    pub bundle_id: Uuid,
+    pub job_id: Uuid,
+    pub organization_id: Uuid,
+    pub proposal_id: Uuid,
+    pub repository_id: Uuid,
+    pub actor_id: Uuid,
+    pub branch: String,
+    pub base_sha: String,
+    pub head_sha: String,
+    pub scope: BundleScope,
+    pub related_document_ids: Vec<String>,
+    pub policy_version: i64,
+    pub worker: Uuid,
+    pub attempt: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct BundleExportResult {
+    pub manifest: serde_json::Value,
+    pub manifest_hash: String,
+    pub storage_key: String,
+    pub archive_bytes: i64,
+    pub file_count: i32,
+    pub character_count: i64,
+}
+
+impl PgAiBundles {
+    pub async fn claim(&self, worker: Uuid) -> Result<Option<BundleExportLease>, BundleLeaseError> {
+        if worker.is_nil() {
+            return Err(BundleLeaseError::Invalid);
+        }
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| BundleLeaseError::Unavailable)?;
+        let row: Option<(Uuid, Uuid, i32)> = sqlx::query_as(
+            "WITH candidate AS (SELECT j.id FROM jobs j JOIN export_bundles b ON b.job_id=j.id WHERE j.kind='EXPORT_BUNDLE' AND b.status='PREPARING' AND j.available_at<=clock_timestamp() AND (j.state='QUEUED' OR (j.state='RUNNING' AND j.leased_until<=clock_timestamp())) AND j.attempts<j.max_attempts ORDER BY j.created_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1) UPDATE jobs j SET state='RUNNING',lease_owner=$1,attempts=j.attempts+1,leased_until=clock_timestamp()+interval '60 seconds',heartbeat_at=clock_timestamp() FROM candidate c WHERE j.id=c.id RETURNING j.id,j.organization_id,j.attempts"
+        ).bind(worker).fetch_optional(&mut *tx).await.map_err(|_| BundleLeaseError::Unavailable)?;
+        let Some((job_id, org, attempt)) = row else {
+            tx.commit()
+                .await
+                .map_err(|_| BundleLeaseError::Unavailable)?;
+            return Ok(None);
+        };
+        let lease = sqlx::query_as::<_, LeaseRow>(
+            "SELECT b.id AS bundle_id,b.proposal_id,p.repository_id,b.actor_id,b.branch,b.base_sha,b.export_head_sha AS head_sha,b.scope,b.related_document_ids,b.policy_version FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id WHERE b.job_id=$1 AND b.organization_id=$2 AND b.status='PREPARING'"
+        ).bind(job_id).bind(org).fetch_one(&mut *tx).await.map_err(|_| BundleLeaseError::Unavailable)?;
+        tx.commit()
+            .await
+            .map_err(|_| BundleLeaseError::Unavailable)?;
+        Ok(Some(BundleExportLease {
+            bundle_id: lease.bundle_id,
+            job_id,
+            organization_id: org,
+            proposal_id: lease.proposal_id,
+            repository_id: lease.repository_id,
+            actor_id: lease.actor_id,
+            branch: lease.branch,
+            base_sha: lease.base_sha,
+            head_sha: lease.head_sha,
+            scope: if lease.scope == "full" {
+                BundleScope::Full
+            } else {
+                BundleScope::Related
+            },
+            related_document_ids: serde_json::from_value(lease.related_document_ids)
+                .map_err(|_| BundleLeaseError::Invalid)?,
+            policy_version: lease.policy_version,
+            worker,
+            attempt,
+        }))
+    }
+
+    pub async fn authorize(&self, lease: &BundleExportLease) -> Result<bool, BundleLeaseError> {
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN organizations o ON o.id=b.organization_id JOIN repositories r ON r.id=p.repository_id AND r.organization_id=p.organization_id JOIN memberships m ON m.organization_id=b.organization_id AND m.user_id=b.actor_id JOIN users u ON u.id=m.user_id WHERE b.id=$1 AND b.status='PREPARING' AND p.repository_id=$2 AND p.branch=b.branch AND p.base_sha=b.base_sha AND p.head_sha=b.export_head_sha AND p.state IN ('DRAFT','IN_REVIEW','CHANGES_REQUESTED','APPROVED') AND o.policy_version=b.policy_version AND r.provider='GITHUB' AND r.default_branch='main' AND m.role IN ('CONTRIBUTOR','REVIEWER','MAINTAINER','ADMIN') AND u.status='ACTIVE' AND (p.owner_id=b.actor_id OR p.author_id=b.actor_id OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=b.organization_id AND c.proposal_id=p.id AND c.user_id=b.actor_id AND c.access='EDIT')) AND EXISTS(SELECT 1 FROM jobs j WHERE j.id=b.job_id AND j.state='RUNNING' AND j.lease_owner=$3 AND j.attempts=$4 AND j.leased_until>clock_timestamp()))")
+            .bind(lease.bundle_id).bind(lease.repository_id).bind(lease.worker).bind(lease.attempt).fetch_one(&self.pool).await.map_err(|_| BundleLeaseError::Unavailable)
+    }
+
+    pub async fn heartbeat(&self, lease: &BundleExportLease) -> Result<(), BundleLeaseError> {
+        let changed=sqlx::query("UPDATE jobs SET leased_until=clock_timestamp()+interval '60 seconds',heartbeat_at=clock_timestamp() WHERE id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$3 AND leased_until>clock_timestamp() AND kind='EXPORT_BUNDLE'").bind(lease.job_id).bind(lease.worker).bind(lease.attempt).execute(&self.pool).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(BundleLeaseError::LeaseLost)
+        }
+    }
+
+    pub async fn complete(
+        &self,
+        lease: &BundleExportLease,
+        result: BundleExportResult,
+    ) -> Result<(), BundleLeaseError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| BundleLeaseError::Unavailable)?;
+        let changed=sqlx::query("UPDATE export_bundles SET status='READY',manifest=$3,manifest_hash=$4,storage_key=$5,completed_at=clock_timestamp(),file_count=$6,archive_bytes=$7,character_count=$8,fence_worker=$9,fence_attempt=$10 WHERE id=$1 AND job_id=$2 AND status='PREPARING' AND EXISTS(SELECT 1 FROM jobs j JOIN proposals p ON p.id=export_bundles.proposal_id AND p.organization_id=export_bundles.organization_id JOIN organizations o ON o.id=export_bundles.organization_id WHERE j.id=export_bundles.job_id AND j.state='RUNNING' AND j.lease_owner=$9 AND j.attempts=$10 AND j.leased_until>clock_timestamp() AND p.branch=export_bundles.branch AND p.base_sha=export_bundles.base_sha AND p.head_sha=export_bundles.export_head_sha AND o.policy_version=export_bundles.policy_version)")
+            .bind(lease.bundle_id).bind(lease.job_id).bind(result.manifest).bind(result.manifest_hash).bind(result.storage_key).bind(result.file_count).bind(result.archive_bytes).bind(result.character_count).bind(lease.worker).bind(lease.attempt).execute(&mut *tx).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
+        if changed != 1 {
+            return Err(BundleLeaseError::LeaseLost);
+        }
+        let job=sqlx::query("UPDATE jobs SET state='SUCCEEDED',result=$3,lease_owner=NULL,leased_until=NULL WHERE id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$4 AND leased_until>clock_timestamp() AND kind='EXPORT_BUNDLE'")
+            .bind(lease.job_id).bind(lease.worker).bind(serde_json::json!({"bundle_id":lease.bundle_id,"state":"READY"})).bind(lease.attempt).execute(&mut *tx).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
+        if job != 1 {
+            return Err(BundleLeaseError::LeaseLost);
+        }
+        tx.commit()
+            .await
+            .map_err(|_| BundleLeaseError::Unavailable)?;
+        Ok(())
+    }
+
+    pub async fn fail(
+        &self,
+        lease: &BundleExportLease,
+        code: &str,
+        retryable: bool,
+        context_invalid: bool,
+    ) -> Result<(), BundleLeaseError> {
+        if !code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            || code.len() > 64
+        {
+            return Err(BundleLeaseError::Invalid);
+        }
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| BundleLeaseError::Unavailable)?;
+        let retry = retryable && !context_invalid && lease.attempt < 8;
+        if retry {
+            let changed=sqlx::query("UPDATE jobs SET state='QUEUED',available_at=clock_timestamp()+make_interval(secs=>$3),lease_owner=NULL,leased_until=NULL WHERE id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$4 AND leased_until>clock_timestamp() AND kind='EXPORT_BUNDLE' AND EXISTS(SELECT 1 FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN organizations o ON o.id=b.organization_id WHERE b.job_id=jobs.id AND b.status='PREPARING' AND p.branch=b.branch AND p.base_sha=b.base_sha AND p.head_sha=b.export_head_sha AND o.policy_version=b.policy_version)").bind(lease.job_id).bind(lease.worker).bind((2_i64.pow(lease.attempt.min(8) as u32)).min(300) as f64).bind(lease.attempt).execute(&mut *tx).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
+            if changed != 1 {
+                return Err(BundleLeaseError::LeaseLost);
+            }
+        } else {
+            let terminal = if context_invalid { "REVOKED" } else { "FAILED" };
+            let changed=sqlx::query("UPDATE export_bundles SET status=$6,error_code=$3,fence_worker=$4,fence_attempt=$5 WHERE id=$1 AND job_id=$2 AND status='PREPARING' AND EXISTS(SELECT 1 FROM jobs j WHERE j.id=export_bundles.job_id AND j.state='RUNNING' AND j.lease_owner=$4 AND j.attempts=$5 AND j.leased_until>clock_timestamp()) AND ($6='REVOKED' OR EXISTS(SELECT 1 FROM proposals p JOIN organizations o ON o.id=export_bundles.organization_id WHERE p.id=export_bundles.proposal_id AND p.organization_id=export_bundles.organization_id AND p.branch=export_bundles.branch AND p.base_sha=export_bundles.base_sha AND p.head_sha=export_bundles.export_head_sha AND o.policy_version=export_bundles.policy_version))").bind(lease.bundle_id).bind(lease.job_id).bind(code).bind(lease.worker).bind(lease.attempt).bind(terminal).execute(&mut *tx).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
+            if changed != 1 {
+                return Err(BundleLeaseError::LeaseLost);
+            }
+            let job_state = if context_invalid {
+                "CANCELLED"
+            } else {
+                "FAILED"
+            };
+            let changed=sqlx::query("UPDATE jobs SET state=$5,result=$3,lease_owner=NULL,leased_until=NULL WHERE id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$4 AND leased_until>clock_timestamp() AND kind='EXPORT_BUNDLE'").bind(lease.job_id).bind(lease.worker).bind(serde_json::json!({"bundle_id":lease.bundle_id,"error_code":code})).bind(lease.attempt).bind(job_state).execute(&mut *tx).await.map_err(|_|BundleLeaseError::Unavailable)?.rows_affected();
+            if changed != 1 {
+                return Err(BundleLeaseError::LeaseLost);
+            }
+        }
+        tx.commit()
+            .await
+            .map_err(|_| BundleLeaseError::Unavailable)?;
+        Ok(())
+    }
+}
+
+#[derive(FromRow)]
+struct LeaseRow {
+    bundle_id: Uuid,
+    proposal_id: Uuid,
+    repository_id: Uuid,
+    actor_id: Uuid,
+    branch: String,
+    base_sha: String,
+    head_sha: String,
+    scope: String,
+    related_document_ids: serde_json::Value,
+    policy_version: i64,
+}

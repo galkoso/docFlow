@@ -91,3 +91,88 @@ async fn export_reservation_is_atomic_idempotent_and_head_pinned(pool: PgPool) {
         .bind(first.bundle_id).bind(f.proposal).fetch_one(&query_pool).await.unwrap();
     assert_eq!(rows, (1, 1, 1));
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn export_worker_lease_fences_publication_and_preserves_failure_state(pool: PgPool) {
+    use specspace_infrastructure::ai_bundles::{BundleExportResult, BundleLeaseError};
+
+    let f = fixture(&pool).await;
+    let store = PgAiBundles::new(pool.clone());
+    let key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
+    let ticket = store.reserve(&request(&f, vec![]), &key).await.unwrap();
+    let worker = Uuid::new_v4();
+    let lease = store.claim(worker).await.unwrap().unwrap();
+    assert_eq!(lease.bundle_id, ticket.bundle_id);
+    assert_eq!(lease.attempt, 1);
+    assert!(store.claim(Uuid::new_v4()).await.unwrap().is_none());
+    store.heartbeat(&lease).await.unwrap();
+    assert!(store.authorize(&lease).await.unwrap());
+
+    sqlx::query("UPDATE proposals SET head_sha=$2 WHERE id=$1")
+        .bind(f.proposal)
+        .bind("d".repeat(40))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let result = BundleExportResult {
+        manifest: serde_json::json!({"bundle_id":ticket.bundle_id}),
+        manifest_hash: "e".repeat(64),
+        storage_key: format!("specspace/exports/{}.zip", ticket.bundle_id),
+        archive_bytes: 100,
+        file_count: 1,
+        character_count: 10,
+    };
+    assert!(!store.authorize(&lease).await.unwrap());
+    assert_eq!(
+        store.complete(&lease, result).await,
+        Err(BundleLeaseError::LeaseLost)
+    );
+    store
+        .fail(&lease, "EXPORT_SNAPSHOT_INVALID", false, true)
+        .await
+        .unwrap();
+    let state: (String, String) = sqlx::query_as(
+        "SELECT b.status,j.state FROM export_bundles b JOIN jobs j ON j.id=b.job_id WHERE b.id=$1",
+    )
+    .bind(ticket.bundle_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(state, ("REVOKED".into(), "CANCELLED".into()));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn export_worker_completes_ready_bundle_under_live_fence(pool: PgPool) {
+    use specspace_infrastructure::ai_bundles::BundleExportResult;
+
+    let f = fixture(&pool).await;
+    let store = PgAiBundles::new(pool.clone());
+    let key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
+    let ticket = store.reserve(&request(&f, vec![]), &key).await.unwrap();
+    let lease = store.claim(Uuid::new_v4()).await.unwrap().unwrap();
+    let manifest = serde_json::json!({"bundle_id":ticket.bundle_id});
+    store
+        .complete(
+            &lease,
+            BundleExportResult {
+                manifest: manifest.clone(),
+                manifest_hash: "e".repeat(64),
+                storage_key: format!("specspace/exports/{}.zip", ticket.bundle_id),
+                archive_bytes: 100,
+                file_count: 1,
+                character_count: 10,
+            },
+        )
+        .await
+        .unwrap();
+    let row: (String, String, String) = sqlx::query_as("SELECT b.status,j.state,b.storage_key FROM export_bundles b JOIN jobs j ON j.id=b.job_id WHERE b.id=$1")
+        .bind(ticket.bundle_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        row,
+        (
+            "READY".into(),
+            "SUCCEEDED".into(),
+            format!("specspace/exports/{}.zip", ticket.bundle_id)
+        )
+    );
+}

@@ -25,6 +25,10 @@ specspace-git-adapter = { path = "../git-adapter" }
 specspace-document-engine = { path = "../document-engine" }
 specspace-domain = { path = "../domain" }
 zeroize = "1"
+reqwest = { version = "0.12", default-features = false }
+url = "2"
+object_store.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 hmac = "=0.12.1"

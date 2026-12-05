@@ -58,6 +58,14 @@ impl BookReader {
         self
     }
 
+    /// Obtain a provider for trusted background jobs after they validate their own lease and scope.
+    pub async fn provider_for_worker(
+        &self,
+        repository: Uuid,
+    ) -> Result<Arc<dyn GitProvider>, BookError> {
+        self.source.provider(repository).await
+    }
+
     pub async fn authorize(&self, actor: Uuid, repository: Uuid) -> Result<(), BookError> {
         if self.authorization.can_read(actor, repository).await? {
             Ok(())

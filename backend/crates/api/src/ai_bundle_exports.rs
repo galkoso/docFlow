@@ -4,7 +4,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use serde::Deserialize;
 use specspace_application::ai_bundle::BundleScope;
@@ -30,7 +30,13 @@ pub(crate) struct ExportAccepted {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/v1/proposals/{proposal}/exports", post(reserve))
+    Router::new()
+        .route("/api/v1/proposals/{proposal}/exports", post(reserve))
+        .route("/api/v1/proposals/{proposal}/exports/{bundle}", get(status))
+        .route(
+            "/api/v1/proposals/{proposal}/exports/{bundle}/download",
+            post(download),
+        )
 }
 
 #[utoipa::path(post,path="/api/v1/proposals/{proposal}/exports",operation_id="reserveAiBundleExport",security(("sessionCookie"=[])),params(("proposal"=Uuid,Path),("X-Expected-Actor"=String,Header),("Origin"=String,Header),("X-XSRF-TOKEN"=String,Header),("Idempotency-Key"=String,Header)),request_body=ExportRequest,responses((status=202,body=ExportAccepted),(status=400,body=ErrorBody),(status=401,body=ErrorBody),(status=403,body=ErrorBody),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=503,body=ErrorBody)))]
@@ -69,6 +75,15 @@ pub(crate) async fn reserve(
         Ok(key) => key,
         Err(error) => return error.into_response(),
     };
+    if !state.bundle_storage_configured() {
+        return proposals::problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "OBJECT_STORAGE_UNAVAILABLE",
+            "שירות אחסון החבילות אינו זמין כעת.",
+            true,
+            Some(serde_json::json!({"retry_after_seconds":5})),
+        );
+    }
     let intent = BundleExportRequest {
         proposal_id,
         actor_id: actor.user_id,
@@ -132,6 +147,131 @@ pub(crate) async fn reserve(
             StatusCode::SERVICE_UNAVAILABLE,
             "BUNDLE_EXPORT_UNAVAILABLE",
             "לא ניתן להכין את החבילה כעת.",
+            true,
+            None,
+        ),
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct ExportStatusRow {
+    bundle_id: Uuid,
+    proposal_id: Uuid,
+    state: String,
+    file_count: Option<i32>,
+    archive_bytes: Option<i64>,
+    character_count: Option<i64>,
+    error_code: Option<String>,
+    expires_at: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct ExportStatus {
+    bundle_id: Uuid,
+    proposal_id: Uuid,
+    state: String,
+    file_count: Option<i32>,
+    archive_bytes: Option<i64>,
+    character_count: Option<i64>,
+    error_code: Option<String>,
+    expires_at: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct ExportDownload {
+    url: String,
+    expires_in_seconds: u32,
+}
+
+#[utoipa::path(get,path="/api/v1/proposals/{proposal}/exports/{bundle}",operation_id="getAiBundleExportStatus",security(("sessionCookie"=[])),params(("proposal"=Uuid,Path),("bundle"=Uuid,Path),("X-Expected-Actor"=String,Header)),responses((status=200,body=ExportStatus),(status=401,body=ErrorBody),(status=404,body=ErrorBody),(status=503,body=ErrorBody)))]
+async fn status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    path: Result<Path<(Uuid, Uuid)>, axum::extract::rejection::PathRejection>,
+) -> Response {
+    let actor = match auth::authenticate(&state, &headers).await {
+        Ok(actor) => actor,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = auth::verify_actor(&headers, &actor) {
+        return error.into_response();
+    }
+    let Ok(Path((proposal, bundle))) = path else {
+        return proposals::invalid_query();
+    };
+    let row: Option<ExportStatusRow> = match sqlx::query_as::<_, ExportStatusRow>("SELECT b.id,b.proposal_id,CASE WHEN b.status IN ('PREPARING','READY') AND b.expires_at<=clock_timestamp() THEN 'EXPIRED' ELSE b.status END,b.file_count,b.archive_bytes,b.character_count,b.error_code,b.expires_at::text FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN memberships m ON m.organization_id=b.organization_id AND m.user_id=$3 JOIN users u ON u.id=m.user_id WHERE b.id=$2 AND b.proposal_id=$1 AND u.status='ACTIVE' AND (b.actor_id=$3 OR p.owner_id=$3 OR p.author_id=$3 OR m.role IN ('MAINTAINER','ADMIN') OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=b.organization_id AND c.proposal_id=p.id AND c.user_id=$3 AND c.access='EDIT'))")
+        .bind(proposal).bind(bundle).bind(actor.user_id).fetch_optional(&state.database).await{Ok(row)=>row,Err(_)=>return proposals::problem(StatusCode::SERVICE_UNAVAILABLE,"UNAVAILABLE","לא ניתן לקרוא את מצב הייצוא.",true,None)};
+    match row {
+        Some(row) => Json(ExportStatus {
+            bundle_id: row.bundle_id,
+            proposal_id: row.proposal_id,
+            state: row.state,
+            file_count: row.file_count,
+            archive_bytes: row.archive_bytes,
+            character_count: row.character_count,
+            error_code: row.error_code,
+            expires_at: row.expires_at,
+        })
+        .into_response(),
+        None => proposals::problem(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "הייצוא המבוקש אינו זמין.",
+            false,
+            None,
+        ),
+    }
+}
+
+#[utoipa::path(post,path="/api/v1/proposals/{proposal}/exports/{bundle}/download",operation_id="createAiBundleExportDownload",security(("sessionCookie"=[])),params(("proposal"=Uuid,Path),("bundle"=Uuid,Path),("X-Expected-Actor"=String,Header),("Origin"=String,Header),("X-XSRF-TOKEN"=String,Header)),responses((status=200,body=ExportDownload),(status=401,body=ErrorBody),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=503,body=ErrorBody)))]
+async fn download(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    path: Result<Path<(Uuid, Uuid)>, axum::extract::rejection::PathRejection>,
+) -> Response {
+    let actor = match auth::authenticate(&state, &headers).await {
+        Ok(actor) => actor,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = auth::verify_actor(&headers, &actor) {
+        return error.into_response();
+    }
+    if let Err(error) = auth::verify_write(&state, &headers, &actor) {
+        return error.into_response();
+    }
+    let Ok(Path((proposal, bundle))) = path else {
+        return proposals::invalid_query();
+    };
+    let key:Option<String>=match sqlx::query_scalar("SELECT b.storage_key FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN memberships m ON m.organization_id=b.organization_id AND m.user_id=$3 JOIN users u ON u.id=m.user_id WHERE b.id=$2 AND b.proposal_id=$1 AND b.status='READY' AND b.expires_at>clock_timestamp() AND b.storage_key IS NOT NULL AND u.status='ACTIVE' AND p.head_sha=b.export_head_sha AND p.base_sha=b.base_sha AND EXISTS(SELECT 1 FROM organizations o WHERE o.id=b.organization_id AND o.policy_version=b.policy_version) AND (b.actor_id=$3 OR p.owner_id=$3 OR p.author_id=$3 OR m.role IN ('MAINTAINER','ADMIN') OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=b.organization_id AND c.proposal_id=p.id AND c.user_id=$3 AND c.access='EDIT'))")
+        .bind(proposal).bind(bundle).bind(actor.user_id).fetch_optional(&state.database).await{Ok(key)=>key,Err(_)=>return proposals::problem(StatusCode::SERVICE_UNAVAILABLE,"UNAVAILABLE","לא ניתן להכין את קישור ההורדה.",true,None)};
+    let Some(key) = key else {
+        return proposals::problem(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "החבילה אינה זמינה להורדה.",
+            false,
+            None,
+        );
+    };
+    let Some(storage) = state.bundle_storage.as_ref() else {
+        return proposals::problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "OBJECT_STORAGE_UNAVAILABLE",
+            "שירות אחסון החבילות אינו זמין כעת.",
+            true,
+            None,
+        );
+    };
+    match storage.signed_get(&key).await {
+        Ok(url) => Json(ExportDownload {
+            url: url.to_string(),
+            expires_in_seconds: 900,
+        })
+        .into_response(),
+        Err(_) => proposals::problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "OBJECT_STORAGE_UNAVAILABLE",
+            "לא ניתן להכין את קישור ההורדה.",
             true,
             None,
         ),

@@ -3537,7 +3537,23 @@ Checkboxes represent verified work only.
   preparation lifecycle constraints. `POST /api/v1/proposals/{id}/exports` now
   creates an idempotent, head-pinned PREPARING ticket for full or selected-document
   scope. PostgreSQL integration covers reservation, replay, payload mismatch and
-  stale-head rejection; the migration-backed suite and strict Clippy pass. The
-  reservation API currently has no dispatcher, so job processing, Git-pinned
-  assembly, ZIP generation, private storage, authorized status/download, and import
-  staging/application remain open; Stage 3 is not complete.
+  stale-head rejection; the migration-backed suite and strict Clippy pass. Migration
+  057 adds a lease-fenced preparation lifecycle and immutable job scope. The worker
+  rechecks the proposal branch head, reads raw Markdown/catalog snapshots at the exact
+  base/head commits, lists each pinned Git tree, rejects uncatalogued documents and invalid file modes,
+  validates both complete catalogs and document identities, and rechecks actor, edit
+  access, policy, and anchors around Git reads before emitting
+  versioned instructions, a server-owned manifest, baseline/proposal catalogs,
+  combined context and a bounded ZIP, then stores it through an explicit private
+  S3-compatible adapter. Unchanged documents are represented once by a baseline alias;
+  restricted scope records excluded IDs. Worker unit tests inspect actual ZIP entries;
+  PostgreSQL tests cover claim, completion, stale-anchor rejection, replay and failure
+  fencing. API status and download-link routes recheck active membership and proposal
+  access; only READY, unexpired, still-current exports receive a 15-minute signed GET.
+  Storage configuration is required for admission and the worker starts only when it
+  is present. The object-store configuration and signed URL have not been exercised
+  against a live S3-compatible service. Proposal description, product rules, decisions,
+  open questions, reference links/assets, output templates and pre-generation sizing
+  preview are not yet assembled. Import staging/validation/preview/apply, expiry cleanup,
+  renewal from retained snapshots, and end-to-end AC-07/08/09/17 remain open; Stage 3
+  is not complete.

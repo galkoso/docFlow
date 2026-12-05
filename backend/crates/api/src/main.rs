@@ -76,6 +76,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
     }
+    let storage_configured = std::env::var("OBJECT_STORAGE_BUCKET").is_ok();
+    if storage_configured {
+        let storage = specspace_infrastructure::bundle_storage::BundleStorage::from_environment()
+            .map_err(|_| "Invalid private object storage configuration")?;
+        state.configure_bundle_storage(storage);
+    }
     let public_url = std::env::var("APP_PUBLIC_URL").ok();
     if let Ok(reference) = std::env::var("GITHUB_WEBHOOK_SECRET_REF") {
         let secret = secrets::resolve(&reference)
@@ -157,6 +163,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let check_worker = state
         .review_check_worker(Duration::from_secs(check_timeout))
         .map_err(|_| "REVIEW_CHECK_WORKER_TIMEOUT_SECONDS must be between 30 and 900")?;
+    let bundle_worker = if storage_configured {
+        Some(
+            state
+                .ai_bundle_worker()
+                .map_err(|_| "AI bundle worker storage is not configured")?,
+        )
+    } else {
+        None
+    };
     let merge_timeout = std::env::var("MERGE_WORKER_TIMEOUT_SECONDS")
         .unwrap_or_else(|_| "120".into())
         .parse::<u64>()?;
@@ -227,6 +242,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     handles.push(tokio::spawn(async move {
         base_update_worker.run(base_update_stopped).await
     }));
+    if let Some(worker) = bundle_worker {
+        let bundle_stopped = stopped.clone();
+        handles.push(tokio::spawn(
+            async move { worker.run(bundle_stopped).await },
+        ));
+    }
     let draft_stopped = stopped.clone();
     let save_stopped = stopped.clone();
     handles.push(tokio::spawn(
@@ -244,7 +265,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         restoration_worker.run(restoration_stopped).await
     }));
     let shutdown_stop = stop.clone();
-    tracing::info!(%address, index_workers = 2, proposal_workers = 1, save_workers=1, comparison_workers=1, review_workers=1, pr_sync_workers=1,review_check_workers=1,review_check_dispatchers=1,review_check_revocation_dispatchers=1,ref_synchronizers=1,pr_lifecycle_observers=1,provider_workflow_dispatchers=1,pr_dispatchers,github_webhooks_configured, "API listening");
+    tracing::info!(%address, index_workers = 2, proposal_workers = 1, save_workers=1, comparison_workers=1, review_workers=1, pr_sync_workers=1,review_check_workers=1,review_check_dispatchers=1,review_check_revocation_dispatchers=1,ref_synchronizers=1,pr_lifecycle_observers=1,provider_workflow_dispatchers=1,pr_dispatchers,github_webhooks_configured, bundle_worker=storage_configured, "API listening");
     let result = axum::serve(listener, router(state))
         .with_graceful_shutdown(async move {
             shutdown_signal().await;

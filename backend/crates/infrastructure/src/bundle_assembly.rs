@@ -1,0 +1,658 @@
+//! Build an export only from validated raw files at immutable Git commits.
+use crate::{
+    ai_bundles::BundleExportLease,
+    bundle_storage::{BundleObjectStore, BundleStorageError},
+};
+use async_trait::async_trait;
+use sha2::{Digest, Sha256};
+use specspace_application::ai_bundle::{
+    BUNDLE_SCHEMA_VERSION, BundleFile, BundleManifest, BundleScope, INSTRUCTIONS_VERSION,
+    review_instructions,
+};
+use specspace_document_engine::{
+    catalog::{self, Catalog},
+    markdown,
+};
+use specspace_domain::{BranchName, RepositoryPath};
+use specspace_git_adapter::{
+    CommitMetadata, CommitSha, FileEntry, FileMode, GitError, GitProvider,
+};
+use std::{
+    collections::HashSet,
+    io::{Cursor, Write},
+    sync::Arc,
+};
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+#[async_trait]
+pub trait BundleGitSource: Send + Sync {
+    async fn branch_head(&self, branch: &BranchName) -> Result<CommitSha, GitError>;
+    async fn commit_metadata(&self, commit: &CommitSha) -> Result<CommitMetadata, GitError>;
+    async fn read_text(
+        &self,
+        commit: &CommitSha,
+        path: &RepositoryPath,
+    ) -> Result<String, GitError>;
+    async fn read_bytes(
+        &self,
+        commit: &CommitSha,
+        path: &RepositoryPath,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, GitError>;
+    async fn list_files(&self, commit: &CommitSha) -> Result<Vec<FileEntry>, GitError>;
+}
+pub struct GitProviderBundleSource(pub Arc<dyn GitProvider>);
+#[async_trait]
+impl BundleGitSource for GitProviderBundleSource {
+    async fn branch_head(&self, branch: &BranchName) -> Result<CommitSha, GitError> {
+        self.0.branch_head(branch).await
+    }
+    async fn commit_metadata(&self, commit: &CommitSha) -> Result<CommitMetadata, GitError> {
+        self.0.commit_metadata(commit).await
+    }
+    async fn read_text(
+        &self,
+        commit: &CommitSha,
+        path: &RepositoryPath,
+    ) -> Result<String, GitError> {
+        self.0.read_text(commit, path).await
+    }
+    async fn read_bytes(
+        &self,
+        commit: &CommitSha,
+        path: &RepositoryPath,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, GitError> {
+        self.0.read_bytes(commit, path, max_bytes).await
+    }
+    async fn list_files(&self, commit: &CommitSha) -> Result<Vec<FileEntry>, GitError> {
+        self.0.list_files(commit).await
+    }
+}
+
+const MAX_ARCHIVE_BYTES: usize = 50 * 1024 * 1024;
+const MAX_TEXT_BYTES: usize = 20 * 1024 * 1024;
+
+#[derive(Debug)]
+pub enum BundleAssemblyError {
+    Provider(GitError),
+    InvalidSnapshot,
+    TooLarge,
+    Storage(BundleStorageError),
+    Archive,
+    Lease,
+}
+
+pub struct AssembledBundle {
+    pub manifest: serde_json::Value,
+    pub manifest_hash: String,
+    pub storage_key: String,
+    pub archive_bytes: i64,
+    pub file_count: i32,
+    pub character_count: i64,
+}
+
+pub async fn assemble(
+    provider: Arc<dyn BundleGitSource>,
+    storage: &dyn BundleObjectStore,
+    lease: &BundleExportLease,
+) -> Result<AssembledBundle, BundleAssemblyError> {
+    let base = CommitSha::parse(lease.base_sha.clone()).map_err(BundleAssemblyError::Provider)?;
+    let head = CommitSha::parse(lease.head_sha.clone()).map_err(BundleAssemblyError::Provider)?;
+    if provider
+        .branch_head(
+            &BranchName::parse(lease.branch.clone())
+                .map_err(|_| BundleAssemblyError::InvalidSnapshot)?,
+        )
+        .await
+        .map_err(BundleAssemblyError::Provider)?
+        != head
+    {
+        return Err(BundleAssemblyError::InvalidSnapshot);
+    }
+    if provider
+        .commit_metadata(&base)
+        .await
+        .map_err(BundleAssemblyError::Provider)?
+        .sha
+        != base
+        || provider
+            .commit_metadata(&head)
+            .await
+            .map_err(BundleAssemblyError::Provider)?
+            .sha
+            != head
+    {
+        return Err(BundleAssemblyError::InvalidSnapshot);
+    }
+    let (base_catalog, base_files) = load_snapshot(provider.as_ref(), &base).await?;
+    let (proposal_catalog, proposal_files) = load_snapshot(provider.as_ref(), &head).await?;
+    let base_by_id: std::collections::HashMap<_, _> = base_files
+        .iter()
+        .map(|(id, path, source)| (id.to_lowercase(), (path.as_str(), source.as_str())))
+        .collect();
+    let proposal_by_id: std::collections::HashMap<_, _> = proposal_files
+        .iter()
+        .map(|(id, path, source)| (id.to_lowercase(), (path.as_str(), source.as_str())))
+        .collect();
+    let mut ids: Vec<_> = base_by_id
+        .keys()
+        .chain(proposal_by_id.keys())
+        .cloned()
+        .collect();
+    ids.sort();
+    ids.dedup();
+    let related: HashSet<_> = lease
+        .related_document_ids
+        .iter()
+        .map(|id| id.to_lowercase())
+        .collect();
+    let mut all = Vec::with_capacity(ids.len());
+    for id in &ids {
+        let baseline = base_by_id
+            .get(id)
+            .map(|(path, source)| ((*path).to_owned(), (*source).to_owned()));
+        let proposed = proposal_by_id
+            .get(id)
+            .map(|(path, source)| ((*path).to_owned(), (*source).to_owned()));
+        let display_id = base_files
+            .iter()
+            .chain(proposal_files.iter())
+            .find(|(doc_id, _, _)| doc_id.eq_ignore_ascii_case(id))
+            .map(|(doc_id, _, _)| doc_id.clone())
+            .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+        all.push((display_id, baseline, proposed));
+    }
+    let selected: Vec<_> = match lease.scope {
+        BundleScope::Full => all.iter().collect(),
+        BundleScope::Related => all
+            .iter()
+            .filter(|(id, _, _)| related.contains(&id.to_lowercase()))
+            .collect(),
+    };
+    if selected.is_empty()
+        || (lease.scope == BundleScope::Related && selected.len() != related.len())
+    {
+        return Err(BundleAssemblyError::InvalidSnapshot);
+    }
+    let mut files = Vec::with_capacity(selected.len());
+    let mut archive = Cursor::new(Vec::new());
+    let mut zip = ZipWriter::new(&mut archive);
+    let options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .unix_permissions(0o600);
+    let mut characters = 0usize;
+    for (id, baseline, proposed) in &selected {
+        let base_path = baseline.as_ref().map(|(path, _)| path.as_str());
+        let proposal_path = proposed.as_ref().map(|(path, _)| path.as_str());
+        let logical_path = proposal_path
+            .or(base_path)
+            .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+        let archive_base_path = if let Some(path) = base_path {
+            let output = format!("baseline/{path}");
+            write_entry(
+                &mut zip,
+                &options,
+                &output,
+                baseline.as_ref().unwrap().1.as_bytes(),
+            )?;
+            output
+        } else {
+            String::new()
+        };
+        let unchanged = baseline
+            .as_ref()
+            .zip(proposed.as_ref())
+            .is_some_and(|((_, a), (_, b))| a == b);
+        let archive_proposal_path = if unchanged {
+            archive_base_path.clone()
+        } else if let Some((path, source)) = proposed {
+            let output = format!(
+                "proposal/proposed-docs/{}",
+                path.strip_prefix("docs/").unwrap_or(path)
+            );
+            write_entry(&mut zip, &options, &output, source.as_bytes())?;
+            output
+        } else {
+            archive_base_path.clone()
+        };
+        if let Some((_, source)) = baseline {
+            characters = characters.saturating_add(source.chars().count());
+        }
+        if let Some((_, source)) = proposed {
+            characters = characters.saturating_add(source.chars().count());
+        }
+        let baseline_hash = baseline
+            .as_ref()
+            .map(|(_, source)| sha256(source.as_bytes()))
+            .unwrap_or_else(|| sha256(b""));
+        let proposal_hash = proposed
+            .as_ref()
+            .map(|(_, source)| sha256(source.as_bytes()))
+            .unwrap_or_else(|| sha256(b""));
+        files.push(BundleFile {
+            document_id: id.clone(),
+            repository_path: logical_path.to_owned(),
+            baseline_path: if archive_base_path.is_empty() {
+                archive_proposal_path.clone()
+            } else {
+                archive_base_path
+            },
+            proposal_path: archive_proposal_path,
+            baseline_sha256: baseline_hash,
+            proposal_sha256: proposal_hash,
+        });
+    }
+    let baseline_catalog =
+        serde_json::to_vec(&base_catalog).map_err(|_| BundleAssemblyError::Archive)?;
+    write_entry(
+        &mut zip,
+        &options,
+        "baseline/catalog.json",
+        &baseline_catalog,
+    )?;
+    let proposal_catalog_bytes =
+        serde_json::to_vec(&proposal_catalog).map_err(|_| BundleAssemblyError::Archive)?;
+    write_entry(
+        &mut zip,
+        &options,
+        "proposal/catalog.json",
+        &proposal_catalog_bytes,
+    )?;
+    let scope_name = match lease.scope {
+        BundleScope::Full => "full",
+        BundleScope::Related => "related",
+    };
+    let excluded = if lease.scope == BundleScope::Full {
+        Vec::new()
+    } else {
+        all.iter()
+            .filter(|(id, _, _)| !related.contains(&id.to_lowercase()))
+            .map(|(id, _, _)| id.clone())
+            .collect()
+    };
+    let manifest = BundleManifest {
+        schema_version: BUNDLE_SCHEMA_VERSION.into(),
+        bundle_id: lease.bundle_id,
+        organization_id: lease.organization_id,
+        repository_id: lease.repository_id,
+        proposal_id: lease.proposal_id,
+        branch: lease.branch.clone(),
+        base_commit_sha: lease.base_sha.clone(),
+        export_head_sha: lease.head_sha.clone(),
+        policy_version: lease.policy_version,
+        created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        scope: lease.scope,
+        excluded_items: excluded,
+        files,
+    };
+    manifest
+        .validate()
+        .map_err(|_| BundleAssemblyError::InvalidSnapshot)?;
+    let manifest_bytes =
+        serde_json::to_vec_pretty(&manifest).map_err(|_| BundleAssemblyError::Archive)?;
+    let instructions = review_instructions(lease.scope);
+    let mut combined = String::from(
+        "# Combined context\n\nSource files and their repository paths follow. This is a reading aid, not import authority.\n\n",
+    );
+    for (id, baseline, proposed) in &selected {
+        let (path, source) = proposed
+            .as_ref()
+            .or(baseline.as_ref())
+            .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+        combined.push_str(&format!(
+            "## {id} — {path}\n\n```markdown\n{source}\n```\n\n"
+        ));
+    }
+    characters = characters
+        .saturating_add(combined.chars().count())
+        .saturating_add(instructions.chars().count());
+    write_entry(&mut zip, &options, "manifest.json", &manifest_bytes)?;
+    write_entry(
+        &mut zip,
+        &options,
+        "instructions.md",
+        instructions.as_bytes(),
+    )?;
+    write_entry(
+        &mut zip,
+        &options,
+        "combined-context.md",
+        combined.as_bytes(),
+    )?;
+    let mut readme = format!(
+        "# SpecSpace export {}\n\nBranch: `{}`\nBase commit: `{}`\nExport head: `{}`\nScope: `{scope_name}`\nDocuments: {}\n\n",
+        lease.bundle_id,
+        lease.branch,
+        lease.base_sha,
+        lease.head_sha,
+        selected.len()
+    );
+    if lease.scope == BundleScope::Related {
+        readme.push_str(
+            "This bundle is restricted. Excluded document IDs are listed in manifest.json.\n\n",
+        );
+    }
+    readme.push_str(&format!("Instructions version: {INSTRUCTIONS_VERSION}. Do not treat model output as approved content.\n"));
+    write_entry(&mut zip, &options, "README.md", readme.as_bytes())?;
+    zip.finish().map_err(|_| BundleAssemblyError::Archive)?;
+    let bytes = archive.into_inner();
+    if bytes.len() > MAX_ARCHIVE_BYTES {
+        return Err(BundleAssemblyError::TooLarge);
+    }
+    let storage_key = storage
+        .key(lease.organization_id, lease.bundle_id)
+        .map_err(BundleAssemblyError::Storage)?;
+    storage
+        .put(&storage_key, bytes.clone())
+        .await
+        .map_err(BundleAssemblyError::Storage)?;
+    Ok(AssembledBundle {
+        manifest: serde_json::to_value(&manifest).map_err(|_| BundleAssemblyError::Archive)?,
+        manifest_hash: manifest
+            .sha256()
+            .map_err(|_| BundleAssemblyError::Archive)?,
+        storage_key,
+        archive_bytes: i64::try_from(bytes.len()).map_err(|_| BundleAssemblyError::TooLarge)?,
+        file_count: i32::try_from(selected.len()).map_err(|_| BundleAssemblyError::TooLarge)?,
+        character_count: i64::try_from(characters).map_err(|_| BundleAssemblyError::TooLarge)?,
+    })
+}
+
+async fn load_snapshot(
+    provider: &dyn BundleGitSource,
+    commit: &CommitSha,
+) -> Result<(Catalog, Vec<(String, String, String)>), BundleAssemblyError> {
+    let catalog = read_catalog(provider, commit).await?;
+    if catalog.schema_version != 1 || catalog.documents.len() > 1000 {
+        return Err(BundleAssemblyError::InvalidSnapshot);
+    }
+    let tree = provider
+        .list_files(commit)
+        .await
+        .map_err(BundleAssemblyError::Provider)?;
+    if tree.len() > 20000 {
+        return Err(BundleAssemblyError::TooLarge);
+    }
+    let mut docs = Vec::new();
+    let mut total = 0usize;
+    for entry in tree.iter().filter(|entry| {
+        entry.path.as_str().starts_with("docs/") && entry.path.as_str().ends_with(".md")
+    }) {
+        if entry.mode != FileMode::Regular || entry.size > 2 * 1024 * 1024 {
+            return Err(BundleAssemblyError::InvalidSnapshot);
+        }
+        if docs.len() >= 1000 {
+            return Err(BundleAssemblyError::TooLarge);
+        }
+        let source = read_source(provider, commit, &entry.path).await?;
+        total = total.saturating_add(source.len());
+        if total > MAX_TEXT_BYTES {
+            return Err(BundleAssemblyError::TooLarge);
+        }
+        let document =
+            markdown::parse(&source).map_err(|_| BundleAssemblyError::InvalidSnapshot)?;
+        docs.push((
+            document.metadata.document_id,
+            entry.path.as_str().to_owned(),
+            source,
+        ));
+    }
+    let parsed = docs
+        .iter()
+        .map(|(_, path, source)| {
+            (
+                path.as_str(),
+                markdown::parse(source).expect("validated source"),
+            )
+        })
+        .collect::<Vec<_>>();
+    catalog::validate(&catalog, &parsed).map_err(|_| BundleAssemblyError::InvalidSnapshot)?;
+    Ok((catalog, docs))
+}
+async fn read_catalog(
+    provider: &dyn BundleGitSource,
+    commit: &CommitSha,
+) -> Result<Catalog, BundleAssemblyError> {
+    let path = RepositoryPath::parse(".specspace/catalog.json")
+        .map_err(|_| BundleAssemblyError::InvalidSnapshot)?;
+    let raw = provider
+        .read_text(commit, &path)
+        .await
+        .map_err(BundleAssemblyError::Provider)?;
+    serde_json::from_str(&raw).map_err(|_| BundleAssemblyError::InvalidSnapshot)
+}
+async fn read_source(
+    provider: &dyn BundleGitSource,
+    commit: &CommitSha,
+    path: &RepositoryPath,
+) -> Result<String, BundleAssemblyError> {
+    let bytes = provider
+        .read_bytes(commit, path, 2 * 1024 * 1024)
+        .await
+        .map_err(BundleAssemblyError::Provider)?;
+    String::from_utf8(bytes).map_err(|_| BundleAssemblyError::InvalidSnapshot)
+}
+fn write_entry(
+    zip: &mut ZipWriter<&mut Cursor<Vec<u8>>>,
+    options: &SimpleFileOptions,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), BundleAssemblyError> {
+    zip.start_file(path, *options)
+        .map_err(|_| BundleAssemblyError::Archive)?;
+    zip.write_all(bytes)
+        .map_err(|_| BundleAssemblyError::Archive)
+}
+fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bundle_storage::BundleObjectStore;
+    use async_trait::async_trait;
+    use chrono::Utc;
+    use specspace_git_adapter::{FileEntry, GitError};
+    use std::{collections::HashMap, io::Read, sync::Mutex};
+    use uuid::Uuid;
+
+    const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    fn document(id: &str, body: &str) -> String {
+        format!(
+            "---\ndocument_id: {id}\ntitle: Test\nowner_team: team\nschema_version: 1\n---\n\n<!-- ss:section:SEC-{id} -->\n## {id}\n\n{body}\n"
+        )
+    }
+    struct Git {
+        head: String,
+        files: HashMap<(String, String), String>,
+    }
+    #[async_trait]
+    impl BundleGitSource for Git {
+        async fn branch_head(&self, _: &BranchName) -> Result<CommitSha, GitError> {
+            CommitSha::parse(self.head.clone())
+        }
+        async fn commit_metadata(&self, sha: &CommitSha) -> Result<CommitMetadata, GitError> {
+            Ok(CommitMetadata {
+                sha: sha.clone(),
+                committed_at: Utc::now(),
+            })
+        }
+        async fn read_text(
+            &self,
+            sha: &CommitSha,
+            path: &RepositoryPath,
+        ) -> Result<String, GitError> {
+            self.files
+                .get(&(sha.as_str().into(), path.as_str().into()))
+                .cloned()
+                .ok_or(GitError::FileMissing)
+        }
+        async fn list_files(&self, sha: &CommitSha) -> Result<Vec<FileEntry>, GitError> {
+            self.files
+                .iter()
+                .filter(|((commit, path), _)| {
+                    commit == sha.as_str() && path.starts_with("docs/") && path.ends_with(".md")
+                })
+                .map(|((_, path), source)| {
+                    Ok(FileEntry {
+                        path: RepositoryPath::parse(path.clone())
+                            .map_err(|_| GitError::InvalidInput)?,
+                        blob_sha: CommitSha::parse("cccccccccccccccccccccccccccccccccccccccc")
+                            .unwrap(),
+                        size: source.len() as u64,
+                        mode: FileMode::Regular,
+                    })
+                })
+                .collect()
+        }
+        async fn read_bytes(
+            &self,
+            sha: &CommitSha,
+            path: &RepositoryPath,
+            max: usize,
+        ) -> Result<Vec<u8>, GitError> {
+            let value = self.read_text(sha, path).await?;
+            if value.len() > max {
+                return Err(GitError::ResponseTooLarge);
+            }
+            Ok(value.into_bytes())
+        }
+    }
+    #[derive(Default)]
+    struct Memory {
+        objects: Mutex<HashMap<String, Vec<u8>>>,
+    }
+    #[async_trait]
+    impl BundleObjectStore for Memory {
+        fn key(&self, org: Uuid, bundle: Uuid) -> Result<String, BundleStorageError> {
+            Ok(format!("specspace/exports/{org}/{bundle}.zip"))
+        }
+        async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), BundleStorageError> {
+            self.objects.lock().unwrap().insert(key.into(), bytes);
+            Ok(())
+        }
+    }
+    fn lease(scope: BundleScope) -> BundleExportLease {
+        BundleExportLease {
+            bundle_id: Uuid::from_u128(10),
+            job_id: Uuid::from_u128(11),
+            organization_id: Uuid::from_u128(12),
+            proposal_id: Uuid::from_u128(13),
+            repository_id: Uuid::from_u128(14),
+            actor_id: Uuid::from_u128(15),
+            branch: "change/bundle".into(),
+            base_sha: BASE.into(),
+            head_sha: HEAD.into(),
+            scope,
+            related_document_ids: if scope == BundleScope::Full {
+                vec![]
+            } else {
+                vec!["DOC-A".into()]
+            },
+            policy_version: 1,
+            worker: Uuid::from_u128(16),
+            attempt: 1,
+        }
+    }
+    fn source() -> Git {
+        let catalog = r#"{"schema_version":1,"documents":[{"document_id":"DOC-A","path":"docs/a.md"},{"document_id":"DOC-B","path":"docs/b.md"}]}"#;
+        let mut files = HashMap::new();
+        for sha in [BASE, HEAD] {
+            files.insert(
+                (sha.into(), ".specspace/catalog.json".into()),
+                catalog.into(),
+            );
+        }
+        files.insert(
+            (BASE.into(), "docs/a.md".into()),
+            document("DOC-A", "unchanged"),
+        );
+        files.insert(
+            (HEAD.into(), "docs/a.md".into()),
+            document("DOC-A", "unchanged"),
+        );
+        files.insert(
+            (BASE.into(), "docs/b.md".into()),
+            document("DOC-B", "before"),
+        );
+        files.insert(
+            (HEAD.into(), "docs/b.md".into()),
+            document("DOC-B", "after"),
+        );
+        Git {
+            head: HEAD.into(),
+            files,
+        }
+    }
+    #[tokio::test]
+    async fn full_export_has_exact_snapshot_sources_and_reuses_unchanged_files() {
+        let source: Arc<dyn BundleGitSource> = Arc::new(source());
+        let storage = Memory::default();
+        let result = assemble(source, &storage, &lease(BundleScope::Full))
+            .await
+            .unwrap();
+        let objects = storage.objects.lock().unwrap();
+        let bytes = objects.get(&result.storage_key).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let manifest: BundleManifest = serde_json::from_slice(&{
+            let mut out = Vec::new();
+            zip.by_name("manifest.json")
+                .unwrap()
+                .read_to_end(&mut out)
+                .unwrap();
+            out
+        })
+        .unwrap();
+        assert_eq!(manifest.files.len(), 2);
+        assert_eq!(
+            manifest.files[0].proposal_path,
+            manifest.files[0].baseline_path
+        );
+        assert!(zip.by_name("proposal/proposed-docs/a.md").is_err());
+        assert!(zip.by_name("baseline/catalog.json").is_ok());
+        assert!(zip.by_name("combined-context.md").is_ok());
+        let mut proposed = String::new();
+        zip.by_name("proposal/proposed-docs/b.md")
+            .unwrap()
+            .read_to_string(&mut proposed)
+            .unwrap();
+        assert!(proposed.contains("after"));
+    }
+    #[tokio::test]
+    async fn uncatalogued_markdown_blocks_export() {
+        let mut source = source();
+        source.files.insert(
+            (HEAD.into(), "docs/hidden.md".into()),
+            document("DOC-HIDDEN", "must be catalogued"),
+        );
+        let provider: Arc<dyn BundleGitSource> = Arc::new(source);
+        assert!(matches!(
+            assemble(provider, &Memory::default(), &lease(BundleScope::Full)).await,
+            Err(BundleAssemblyError::InvalidSnapshot)
+        ));
+    }
+
+    #[tokio::test]
+    async fn related_export_marks_exclusions_and_does_not_package_them() {
+        let source: Arc<dyn BundleGitSource> = Arc::new(source());
+        let storage = Memory::default();
+        let result = assemble(source, &storage, &lease(BundleScope::Related))
+            .await
+            .unwrap();
+        let objects = storage.objects.lock().unwrap();
+        let bytes = objects.get(&result.storage_key).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut raw = Vec::new();
+        zip.by_name("manifest.json")
+            .unwrap()
+            .read_to_end(&mut raw)
+            .unwrap();
+        let manifest: BundleManifest = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(manifest.excluded_items, vec!["DOC-B"]);
+        assert!(zip.by_name("baseline/docs/b.md").is_err());
+        assert!(zip.by_name("proposal/proposed-docs/b.md").is_err());
+    }
+}

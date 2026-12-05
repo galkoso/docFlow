@@ -4,10 +4,24 @@ import type { components } from './generated/schema';
 
 export type ExportRequest = components['schemas']['ExportRequest'];
 export type ExportAccepted = components['schemas']['ExportAccepted'];
+export type ExportStatus = components['schemas']['ExportStatus'];
+export type ExportDownload = components['schemas']['ExportDownload'];
 
 @Injectable({ providedIn: 'root' })
 export class AiBundleApi {
   private readonly http = inject(HttpClient);
+
+  status(actor: string, proposal: string, bundle: string) {
+    return this.http.get<ExportStatus>(this.bundle(proposal, bundle), { headers: { 'X-Expected-Actor': actor } });
+  }
+
+  download(actor: string, proposal: string, bundle: string) {
+    const csrf = document.cookie.split('; ').find(cookie => cookie.startsWith('XSRF-TOKEN='))?.slice('XSRF-TOKEN='.length);
+    return this.http.post<ExportDownload>(`${this.bundle(proposal, bundle)}/download`, null, { headers: {
+      'X-Expected-Actor': actor,
+      ...(csrf ? { 'X-XSRF-TOKEN': decodeURIComponent(csrf) } : {}),
+    } });
+  }
 
   reserve(actor: string, proposal: string, key: string, body: ExportRequest) {
     const csrf = document.cookie.split('; ').find(cookie => cookie.startsWith('XSRF-TOKEN='))?.slice('XSRF-TOKEN='.length);
@@ -18,5 +32,9 @@ export class AiBundleApi {
         ...(csrf ? { 'X-XSRF-TOKEN': decodeURIComponent(csrf) } : {}),
       },
     });
+  }
+
+  private bundle(proposal: string, bundle: string) {
+    return `/api/v1/proposals/${encodeURIComponent(proposal)}/exports/${encodeURIComponent(bundle)}`;
   }
 }

@@ -3501,3 +3501,12 @@ Checkboxes represent verified work only.
   lets members choose a repository and merge, then inspect file actions and the
   current main SHA. API/UI test suites pass (838 frontend tests); no mutation is
   offered until the durable restore job exists.
+
+- Restoration write journal schema: a migration now reserves immutable source
+  merge/parent/main SHAs and the plan fingerprint for each inverse proposal,
+  plus append-only fenced phases for branch creation, branch readiness, commit
+  start and verified commit. The result row requires the verified commit, DRAFT
+  proposal head, operation result, audit event and outbox event to agree. The
+  worker and reservation API are still being implemented. PostgreSQL is not
+  configured in this workspace, so the migration has not yet been exercised
+  against a live database.

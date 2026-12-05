@@ -3473,16 +3473,16 @@ Checkboxes represent verified work only.
   atomic-commit limit), more than 20 MiB total restoration data or an individual
   file above its 5 MiB read limit. It can materialize restore bytes from the
   pinned pre-merge commit through the provider's identity-checked blob reader.
-  Four focused unit tests and application Clippy pass. No history endpoint,
-  proposal creation, commit worker or UI is wired yet, so AC-15 restoration
-  remains open.
+  Four focused unit tests and application Clippy pass. History listing and
+  preview are now connected; durable inverse proposal creation and commit
+  journaling remain open, so AC-15 restoration is incomplete.
 
 - Provider-pinned restoration preflight: the application can now resolve a
   candidate squash commit's one exact parent, confirm the squash is an ancestor
   of current main, and load parent/merge/main trees before invoking the bounded
   planner. Tree indexing also rejects case-insensitive path collisions. This
-  remains a preflight capability; authorization, persistence, proposal creation,
-  worker journaling and the history UI are not yet connected.
+  is now called by an authorized read-only preview route. Proposal creation,
+  worker journaling and restore application remain outstanding.
 
 - Authorized merge history read: `GET /api/v1/repositories/{repository}/merge-history`
   returns recent successful, journaled merges only when the caller is still an
@@ -3491,4 +3491,7 @@ Checkboxes represent verified work only.
   SHA observed at resolution so restoration can bind to recorded evidence.
   The API is included in OpenAPI. This is only the history source: restore
   preflight is now exposed as a read-only API operation. Durable inverse
-  proposal creation, commit execution and history UI remain open for AC-15.
+  proposal creation and commit execution remain open for AC-15. The history UI
+  lets members choose a repository and merge, then inspect file actions and the
+  current main SHA. API/UI test suites pass (838 frontend tests); no mutation is
+  offered until the durable restore job exists.

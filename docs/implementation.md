@@ -3618,7 +3618,9 @@ Checkboxes represent verified work only.
   proposal page can reserve, inspect and download a ready bundle. When preflight
   suggests multiple groups, it now downloads a shared coverage index with proposal/head
   identity and explicit document boundaries, and can start a related-scope preview
-  for each group. These remain separate exports rather than a durable linked split
+  for each group. Versioned export instructions tell reviewers to use an attached
+  index, report only assigned document coverage, and avoid claiming full-book review
+  from a single group. These remain separate exports rather than a durable linked split
   set; focused tests pass and end-to-end Stage 3 acceptance remains open.
 
 - AI import question and decision suggestions: schema 1.0 open-question files are

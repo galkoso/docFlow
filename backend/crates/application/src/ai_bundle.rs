@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 pub const BUNDLE_SCHEMA_VERSION: &str = "1.0";
-pub const INSTRUCTIONS_VERSION: &str = "1.1";
+pub const INSTRUCTIONS_VERSION: &str = "1.2";
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -160,6 +160,10 @@ pub fn review_instructions(scope: BundleScope) -> String {
          file is a reading aid, not the source of truth. Report which files were read,\n\
          what was unavailable, and every excluded or out-of-scope area. Do not claim\n\
          complete coverage from partial context.\n\n\
+         If a shared coverage index is provided with this bundle, use it to identify\n\
+         the assigned group and its exact document boundary. Report that group and\n\
+         covered document IDs in result.json; do not mark documents from other groups\n\
+         as reviewed. A group result alone is not a full-book review.\n\n\
          Review authorization, preconditions, states, loading, failures, partial success,\n\
          retries, concurrency, cancellation, and related flows when relevant. Cite each\n\
          conflict by document, stable section ID, and a short evidence excerpt. Mark an\n\

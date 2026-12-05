@@ -16,6 +16,7 @@ function message(error: unknown): string {
   selector: 'app-history',
   imports: [DatePipe, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styleUrl: './history.css',
   template: `
     <h1>היסטוריית האפיון</h1>
     <p class="page-description">מיזוגים שפורסמו והחלטות השחזור עבורם.</p>

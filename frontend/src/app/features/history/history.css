@@ -1,0 +1,14 @@
+:host { display: block; max-width: 76rem; margin-inline: auto; padding: 1.25rem; }
+h1 { margin-block-end: .35rem; }
+.page-description { color: #526171; margin-block: 0 1.5rem; }
+label { display: grid; gap: .4rem; max-width: 32rem; font-weight: 650; }
+select { min-height: 2.75rem; padding: .5rem; border: 1px solid #8b9aaa; border-radius: .35rem; background: #fff; font: inherit; }
+.card { min-width: 0; margin-block: 1rem; padding: 1rem; border: 1px solid #c7d2df; border-radius: .6rem; background: #fff; }
+.card h2 { margin-block: 0 .5rem; font-size: 1.15rem; }
+.card p { overflow-wrap: anywhere; }
+button, .button { min-height: 2.75rem; }
+.preview { margin-block-start: 1rem; padding: 1rem; border-inline-start: .25rem solid #287267; background: #f4f8f7; }
+.preview h3 { margin-block-start: 0; }
+.preview li { margin-block: .4rem; overflow-wrap: anywhere; }
+code { overflow-wrap: anywhere; }
+@media (max-width: 24rem) { :host { padding: .75rem; } .card { padding: .75rem; } }

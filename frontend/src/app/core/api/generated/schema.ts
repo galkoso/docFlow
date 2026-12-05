@@ -568,6 +568,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/proposals/{proposal}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reserveAiBundleExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/proposals/{proposal}/find": {
         parameters: {
             query?: never;
@@ -1361,6 +1377,8 @@ export interface components {
             new_head_sha?: string | null;
             observed_main_sha?: string | null;
         };
+        /** @enum {string} */
+        BundleScope: "full" | "related";
         Change: {
             after?: components["schemas"]["Side"] | null;
             before?: components["schemas"]["Side"] | null;
@@ -1944,6 +1962,21 @@ export interface components {
              */
             start_stack: components["schemas"]["RenderEvent"][];
             unit: components["schemas"]["UnitSummary"];
+        };
+        ExportAccepted: {
+            /** Format: uuid */
+            bundle_id: string;
+            /** Format: uuid */
+            job_id: string;
+            /** Format: uuid */
+            proposal_id: string;
+            replayed: boolean;
+            state: string;
+        };
+        ExportRequest: {
+            expected_head_sha: string;
+            related_document_ids?: string[];
+            scope: components["schemas"]["BundleScope"];
         };
         /** @enum {string} */
         FileRequirement: "non_document" | "non_section" | "layout" | "unstructured" | "section_limit" | "manifest_limit";
@@ -6331,6 +6364,84 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reserveAiBundleExport: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Expected-Actor": string;
+                Origin: string;
+                "X-XSRF-TOKEN": string;
+                "Idempotency-Key": string;
+            };
+            path: {
+                proposal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportAccepted"];
+                };
             };
             400: {
                 headers: {

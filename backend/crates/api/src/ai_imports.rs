@@ -78,6 +78,14 @@ pub(crate) struct PreviewAction {
     requires_delete_confirmation: bool,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+struct ExpectedTreeEntry {
+    path: String,
+    blob_sha: String,
+    size: u64,
+    mode: String,
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
@@ -558,6 +566,72 @@ pub(crate) async fn apply(
             );
         }
     };
+    let recovery: Option<(String, String, i64, String, serde_json::Value, String)> =
+        match sqlx::query_as("SELECT o.state,i.expected_head_sha,i.expected_version,i.preview_digest,i.expected_tree,i.branch FROM git_operations o JOIN ai_import_apply_intents i ON i.session_id=o.id WHERE o.id=$1 AND o.organization_id=$2 AND o.proposal_id=$3 AND o.actor_id=$4 AND o.kind='IMPORT_APPLY'")
+            .bind(record.id).bind(record.organization_id).bind(proposal).bind(actor.user_id)
+            .fetch_optional(&state.database).await {
+            Ok(v) => v,
+            Err(_) => return problem(StatusCode::SERVICE_UNAVAILABLE, "IMPORT_UNAVAILABLE"),
+        };
+    if let Some((
+        operation_state,
+        expected_head,
+        expected_version,
+        intent_digest,
+        tree_json,
+        intent_branch,
+    )) = recovery
+    {
+        if !matches!(operation_state.as_str(), "RUNNING" | "UNKNOWN") {
+            return problem(StatusCode::CONFLICT, "IMPORT_RECONCILIATION_REQUIRED");
+        }
+        let expected = match specspace_git_adapter::CommitSha::parse(&expected_head) {
+            Ok(v) => v,
+            Err(_) => return problem(StatusCode::CONFLICT, "IMPORT_RECONCILIATION_REQUIRED"),
+        };
+        let branch = match specspace_domain::BranchName::parse(&intent_branch) {
+            Ok(v) if intent_branch == record.branch => v,
+            _ => return problem(StatusCode::CONFLICT, "IMPORT_RECONCILIATION_REQUIRED"),
+        };
+        let expected_tree: Vec<ExpectedTreeEntry> =
+            match serde_json::from_value::<Vec<ExpectedTreeEntry>>(tree_json) {
+                Ok(v) if !v.is_empty() && v.len() <= 50_000 => v,
+                _ => return problem(StatusCode::CONFLICT, "IMPORT_RECONCILIATION_REQUIRED"),
+            };
+        let observed = match provider.branch_head(&branch).await {
+            Ok(v) => v,
+            Err(_) => return problem(StatusCode::SERVICE_UNAVAILABLE, "IMPORT_RESULT_UNKNOWN"),
+        };
+        if observed == expected
+            || !verify_recovered_import(
+                provider.as_ref(),
+                &branch,
+                record.id,
+                actor.user_id,
+                &expected,
+                &observed,
+                &expected_tree,
+            )
+            .await
+        {
+            return problem(StatusCode::CONFLICT, "IMPORT_RECONCILIATION_REQUIRED");
+        }
+        if let Err(code) = finalize_import_database(
+            &state,
+            &record,
+            actor.user_id,
+            &intent_branch,
+            &expected_head,
+            expected_version,
+            &intent_digest,
+            observed.as_str(),
+        )
+        .await
+        {
+            return problem(StatusCode::SERVICE_UNAVAILABLE, code);
+        }
+        return Json(serde_json::json!({"import_session_id":record.id,"proposal_id":proposal,"head_sha":observed.as_str(),"state":"APPLIED","requires_product_review":true,"reconciled":true})).into_response();
+    }
     let (head, exported, current, exported_catalog) =
         match read_snapshot(provider.as_ref(), &record, &manifest, &export_bytes).await {
             Ok(v) => v,
@@ -746,9 +820,6 @@ pub(crate) async fn apply(
     let operation = session;
     let idempotency = format!("ai-import:{session}");
     if sqlx::query("INSERT INTO git_operations(id,organization_id,proposal_id,actor_id,kind,idempotency_key,request_hash,expected_sha,state) VALUES($1,$2,$3,$4,'IMPORT_APPLY',$5,$6,$7,'RUNNING')").bind(operation).bind(organization).bind(proposal).bind(actor.user_id).bind(idempotency).bind(&digest).bind(&head).execute(&mut *tx).await.is_err(){return problem(StatusCode::CONFLICT,"IMPORT_ALREADY_APPLYING")}
-    if tx.commit().await.is_err() {
-        return problem(StatusCode::SERVICE_UNAVAILABLE, "IMPORT_UNAVAILABLE");
-    }
     let mut file_changes = Vec::new();
     for (index, action) in plan.actions.iter().enumerate() {
         if !request.action_ids.contains(&index.to_string()) {
@@ -824,6 +895,18 @@ pub(crate) async fn apply(
         path: catalog_path,
         content: catalog_content,
     });
+    let expected_tree = match expected_import_tree(&tree, &file_changes, head.len()) {
+        Ok(value) => value,
+        Err(code) => return problem(StatusCode::CONFLICT, code),
+    };
+    if sqlx::query("INSERT INTO ai_import_apply_intents(session_id,organization_id,proposal_id,actor_id,branch,expected_head_sha,expected_version,preview_digest,expected_tree) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        .bind(session).bind(organization).bind(proposal).bind(actor.user_id).bind(&branch_text)
+        .bind(&head).bind(version).bind(&digest).bind(expected_tree).execute(&mut *tx).await.is_err() {
+        return problem(StatusCode::CONFLICT, "IMPORT_ALREADY_APPLYING");
+    }
+    if tx.commit().await.is_err() {
+        return problem(StatusCode::SERVICE_UNAVAILABLE, "IMPORT_UNAVAILABLE");
+    }
     let message = format!(
         "Import reviewed AI result\n\nSpecSpace-Operation: {operation}\nSpecSpace-Actor: {}",
         actor.user_id
@@ -1190,6 +1273,173 @@ fn git_blob_hash(bytes: &[u8], length: usize) -> String {
     digest.update(bytes);
     let hash = format!("{:x}", digest.finalize());
     hash.chars().take(length).collect()
+}
+
+fn expected_import_tree(
+    before: &[specspace_git_adapter::FileEntry],
+    changes: &[specspace_git_adapter::FileChange],
+    sha_length: usize,
+) -> Result<serde_json::Value, &'static str> {
+    use specspace_git_adapter::{FileChange, FileMode};
+    let mut tree = HashMap::new();
+    for entry in before {
+        let path = entry.path.as_str().to_owned();
+        let value = ExpectedTreeEntry {
+            path: path.clone(),
+            blob_sha: entry.blob_sha.as_str().to_owned(),
+            size: entry.size,
+            mode: match entry.mode {
+                FileMode::Regular => "REGULAR",
+                FileMode::Executable => "EXECUTABLE",
+            }
+            .into(),
+        };
+        if tree.insert(path, value).is_some() {
+            return Err("INVALID_IMPORT_TREE");
+        }
+    }
+    for change in changes {
+        match change {
+            FileChange::Delete { path } => {
+                tree.remove(path.as_str());
+            }
+            FileChange::Put { path, content } => {
+                tree.insert(
+                    path.as_str().to_owned(),
+                    ExpectedTreeEntry {
+                        path: path.as_str().to_owned(),
+                        blob_sha: git_blob_hash(content, sha_length),
+                        size: content.len() as u64,
+                        mode: "REGULAR".into(),
+                    },
+                );
+            }
+        }
+    }
+    let mut entries: Vec<_> = tree.into_values().collect();
+    if entries.len() > 50_000 {
+        return Err("IMPORT_BOOK_TOO_LARGE");
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let value = serde_json::to_value(entries).map_err(|_| "INVALID_IMPORT_TREE")?;
+    if serde_json::to_vec(&value)
+        .map_err(|_| "INVALID_IMPORT_TREE")?
+        .len()
+        > 4 * 1024 * 1024
+    {
+        return Err("IMPORT_BOOK_TOO_LARGE");
+    }
+    Ok(value)
+}
+
+async fn verify_recovered_import(
+    provider: &dyn specspace_git_adapter::GitProvider,
+    branch: &specspace_domain::BranchName,
+    operation: Uuid,
+    actor: Uuid,
+    expected: &specspace_git_adapter::CommitSha,
+    commit: &specspace_git_adapter::CommitSha,
+    expected_tree: &[ExpectedTreeEntry],
+) -> bool {
+    use specspace_git_adapter::FileMode;
+    if provider.branch_head(branch).await.ok().as_ref() != Some(commit) {
+        return false;
+    }
+    let Ok(receipt) = provider.commit_receipt(commit).await else {
+        return false;
+    };
+    if !receipt.matches_operation(operation, actor, expected) {
+        return false;
+    }
+    let Ok(entries) = provider.list_files(commit).await else {
+        return false;
+    };
+    let mut actual: Vec<_> = entries
+        .into_iter()
+        .map(|entry| ExpectedTreeEntry {
+            path: entry.path.as_str().to_owned(),
+            blob_sha: entry.blob_sha.as_str().to_owned(),
+            size: entry.size,
+            mode: match entry.mode {
+                FileMode::Regular => "REGULAR",
+                FileMode::Executable => "EXECUTABLE",
+            }
+            .into(),
+        })
+        .collect();
+    actual.sort_by(|a, b| a.path.cmp(&b.path));
+    actual == expected_tree
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finalize_import_database(
+    state: &AppState,
+    record: &specspace_infrastructure::ai_bundles::ImportSessionRecord,
+    actor: Uuid,
+    branch: &str,
+    expected_head: &str,
+    expected_version: i64,
+    digest: &str,
+    commit: &str,
+) -> Result<i64, &'static str> {
+    let mut tx = state
+        .database
+        .begin()
+        .await
+        .map_err(|_| "IMPORT_FINALIZE_PENDING")?;
+    let scope: Option<(Uuid, i64)> = sqlx::query_as(
+        "SELECT p.organization_id,p.version FROM proposals p JOIN organizations o ON o.id=p.organization_id JOIN memberships m ON m.organization_id=p.organization_id AND m.user_id=$3 JOIN users u ON u.id=m.user_id JOIN ai_import_sessions s ON s.id=$4 AND s.organization_id=p.organization_id AND s.proposal_id=p.id JOIN export_bundles b ON b.id=s.bundle_id AND b.organization_id=s.organization_id WHERE p.id=$1 AND p.repository_id=$2 AND p.branch=$5 AND p.head_sha=$6 AND p.version=$7 AND p.state IN ('DRAFT','IN_REVIEW','CHANGES_REQUESTED','APPROVED') AND s.actor_id=$3 AND s.state='READY' AND s.preview_digest=$8 AND b.status='READY' AND b.expires_at>clock_timestamp() AND o.policy_version=b.policy_version AND u.status='ACTIVE' AND m.role IN ('CONTRIBUTOR','REVIEWER','MAINTAINER','ADMIN') AND (p.owner_id=$3 OR p.author_id=$3 OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=p.organization_id AND c.proposal_id=p.id AND c.user_id=$3 AND c.access='EDIT')) FOR UPDATE OF p,o",
+    )
+    .bind(record.proposal_id)
+    .bind(record.repository_id)
+    .bind(actor)
+    .bind(record.id)
+    .bind(branch)
+    .bind(expected_head)
+    .bind(expected_version)
+    .bind(digest)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| "IMPORT_FINALIZE_PENDING")?;
+    let Some((organization, _)) = scope else {
+        return Err("IMPORT_FINALIZE_PENDING");
+    };
+    let updated: Option<i64> = sqlx::query_scalar(
+        "UPDATE proposals SET head_sha=$3,version=version+1,state='DRAFT',updated_at=clock_timestamp() WHERE id=$1 AND organization_id=$2 AND head_sha=$4 AND version=$5 RETURNING version",
+    )
+    .bind(record.proposal_id)
+    .bind(organization)
+    .bind(commit)
+    .bind(expected_head)
+    .bind(expected_version)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| "IMPORT_FINALIZE_PENDING")?;
+    let Some(version) = updated else {
+        return Err("IMPORT_FINALIZE_PENDING");
+    };
+    let operation_updated = sqlx::query("UPDATE git_operations SET state='SUCCEEDED',result_sha=$2,updated_at=clock_timestamp() WHERE id=$1 AND state IN ('RUNNING','UNKNOWN')")
+        .bind(record.id).bind(commit).execute(&mut *tx).await
+        .map(|result| result.rows_affected() == 1).unwrap_or(false);
+    if !operation_updated {
+        return Err("IMPORT_FINALIZE_PENDING");
+    }
+    let session_updated = sqlx::query("UPDATE ai_import_sessions SET state='APPLIED',applied_head_sha=$2 WHERE id=$1 AND actor_id=$3 AND state='READY' AND preview_digest=$4")
+        .bind(record.id).bind(commit).bind(actor).bind(digest).execute(&mut *tx).await
+        .map(|result| result.rows_affected() == 1).unwrap_or(false);
+    if !session_updated {
+        return Err("IMPORT_FINALIZE_PENDING");
+    }
+    sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,before_ref,after_ref,operation_id,result) VALUES($1,$2,$3,'AI_IMPORT_APPLIED',$4,$5,$6,$7,'VERIFIED')")
+        .bind(Uuid::new_v4()).bind(organization).bind(actor).bind(record.proposal_id)
+        .bind(expected_head).bind(commit).bind(record.id).execute(&mut *tx).await
+        .map_err(|_| "IMPORT_FINALIZE_PENDING")?;
+    sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'PROPOSAL_CONTENT_CHANGED',$3,$4)")
+        .bind(Uuid::new_v4()).bind(organization).bind(record.proposal_id)
+        .bind(serde_json::json!({"operation_id":record.id,"before_head_sha":expected_head,"head_sha":commit,"proposal_version":version,"invalidate_review":true}))
+        .execute(&mut *tx).await.map_err(|_| "IMPORT_FINALIZE_PENDING")?;
+    tx.commit().await.map_err(|_| "IMPORT_FINALIZE_PENDING")?;
+    Ok(version)
 }
 fn render_actions(plan: &ai_import::ImportPlan, current: &[CurrentDocument]) -> Vec<PreviewAction> {
     use ai_import::PlannedAction::*;

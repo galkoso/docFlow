@@ -219,6 +219,23 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
         .set_preview(staged.0, f.actor, &"a".repeat(64), serde_json::json!([]))
         .await
         .unwrap();
+    let (organization, version, branch): (Uuid, i64, String) =
+        sqlx::query_as("SELECT organization_id,version,branch FROM proposals WHERE id=$1")
+            .bind(f.proposal)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query("INSERT INTO git_operations(id,organization_id,proposal_id,actor_id,kind,idempotency_key,request_hash,expected_sha,state) VALUES($1,$2,$3,$4,'IMPORT_APPLY',$5,$6,$7,'RUNNING')")
+        .bind(staged.0).bind(organization).bind(f.proposal).bind(f.actor)
+        .bind(format!("ai-import:{}",staged.0)).bind("c".repeat(64)).bind(&f.head)
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO ai_import_apply_intents(session_id,organization_id,proposal_id,actor_id,branch,expected_head_sha,expected_version,preview_digest,expected_tree) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        .bind(staged.0).bind(organization).bind(f.proposal).bind(f.actor).bind(branch)
+        .bind(&f.head).bind(version).bind("a".repeat(64))
+        .bind(serde_json::json!([{"path":"docs/a.md","blob_sha":"d".repeat(40),"size":1,"mode":"REGULAR"}]))
+        .execute(&pool).await.unwrap();
+    assert!(sqlx::query("UPDATE ai_import_apply_intents SET expected_version=expected_version+1 WHERE session_id=$1")
+        .bind(staged.0).execute(&pool).await.is_err());
     assert!(
         store
             .mark_import_applied(staged.0, f.actor, &"a".repeat(64), &"b".repeat(64))

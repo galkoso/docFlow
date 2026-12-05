@@ -3569,10 +3569,13 @@ Checkboxes represent verified work only.
   before updating the proposal, audit record, and outbox. A provider timeout now
   attempts a read-only receipt/tree reconciliation before reporting an unknown
   result. Expired staged objects are deleted by a service worker. Unsupported
-  result schema errors report supported version 1.0. Remaining gaps include durable
-  recovery after a process crash between provider success and database finalization,
-  structured import of decisions/questions into their product tables, renewal from
-  retained export snapshots, and end-to-end acceptance coverage. These gaps keep
+  result schema errors report supported version 1.0. A durable apply intent stores
+  the expected proposal version and complete expected Git tree before the write;
+  retries reconcile an exact provider operation receipt and tree before finalizing
+  PostgreSQL, without repeating the write. Remaining gaps include reconciliation if
+  unrelated commits advance the branch after the import commit, structured import of
+  decisions/questions into their product tables, renewal from retained export
+  snapshots, and end-to-end acceptance coverage. These gaps keep
   Stage 3 incomplete.
 
 - AI bundle retention: the service cleanup worker now deletes expired export ZIPs

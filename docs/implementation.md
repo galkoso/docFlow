@@ -63,9 +63,11 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] Resolve cross-repository Development PR links only to provider-verified,
   registered repositories in the same organization and GitHub App installation;
   use that repository's bound provider for PR lifecycle and main ancestry (AC-20
-  partial; registration UI and deployment-policy acceptance remain).
-- [ ] Complete delivery lifecycle acceptance for all deployment policies and
-  expose the server-verified repository registration flow (AC-20).
+  partial; delivery acceptance remains).
+- [x] Admin settings flow registers Development repositories after GitHub App
+  verification and active Admin recheck; collision checks and audit are durable.
+- [ ] Complete release/deployment acceptance across organizational policy
+  variants (AC-20).
 - [ ] Keyboard, RTL, narrow-screen and state-isolation verification (AC-18).
 
 ## Stage 3 — external AI bundles

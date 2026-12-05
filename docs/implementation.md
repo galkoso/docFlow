@@ -3532,6 +3532,9 @@ Checkboxes represent verified work only.
   archive paths, case-insensitive duplicates, and full-versus-restricted coverage.
   Versioned external-review instructions call out excluded context, evidence,
   human decisions, and untrusted source content without invoking a model. Two unit
-  tests pass. This is schema/instruction groundwork only; durable export records,
-  Git-pinned assembly, ZIP generation, private storage, download authorization, and
-  import staging/application remain unimplemented, so Stage 3 stays open.
+  tests pass. Migration 055 adds an immutable-scope export reservation record,
+  tenant/idempotency uniqueness, worker job binding, audit/outbox admission, and
+  preparation lifecycle constraints; the migration-backed PostgreSQL suite passes.
+  Reservation API/worker, Git-pinned assembly, ZIP generation, private storage,
+  download authorization, and import staging/application remain unimplemented, so
+  Stage 3 stays open.

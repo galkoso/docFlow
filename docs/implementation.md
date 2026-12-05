@@ -3664,8 +3664,9 @@ Checkboxes represent verified work only.
   overlapping content edits remain explicit conflicts.
 - AI import apply now retains existing catalog reading order, keeps renamed
   documents in place, omits deleted documents and appends selected new documents.
-  A focused API unit test verifies the resulting order. Explicit catalog reorder
-  controls and the full import acceptance flow remain open.
+  The import preview explains this ordering rule, and a focused API unit test
+  verifies the resulting order. Explicit catalog reorder controls and the full
+  import acceptance flow remain open.
 
 - AI import question and decision suggestions: schema 1.0 open-question files are
   checked for proposal/export identity, bounded text, supported pending states and

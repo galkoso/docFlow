@@ -92,7 +92,7 @@
       @if (importMessage(); as message) {<p role="status">{{ message }}</p>}
       @if (importPreview(); as preview) {
         <h3>הצעת ייבוא: {{ preview.summary }}</h3>
-        <p>Head שנבדק: <bdi>{{ preview.expected_head_sha }}</bdi>. הבחירות החלקיות ייבדקו מחדש מול הקטלוג לפני Commit.</p>
+        <p>Head שנבדק: <bdi>{{ preview.expected_head_sha }}</bdi>. הבחירות החלקיות ייבדקו מחדש מול הקטלוג לפני Commit. מסמכים חדשים שנבחרו יתווספו לסוף הספר; מסמכים קיימים יישארו בסדר הנוכחי.</p>
         @for (conflict of preview.conflicts; track conflict.path) {
           <article class="import-change" role="alert"><h3>התנגשות: <bdi>{{ conflict.path }}</bdi></h3>
             <div class="import-diff"><div><h4>בסיס הייצוא</h4><pre>{{ conflict.base ?? 'לא קיים בבסיס' }}</pre></div><div><h4>הענף הנוכחי</h4><pre>{{ conflict.current ?? 'הקובץ נמחק' }}</pre></div><div><h4>תוצאת AI</h4><pre>{{ conflict.proposed ?? 'מחיקה מפורשת' }}</pre></div></div>

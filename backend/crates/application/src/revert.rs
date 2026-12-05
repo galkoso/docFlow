@@ -2,10 +2,11 @@
 //! proposal. This planner performs no provider or database I/O.
 
 use specspace_domain::RepositoryPath;
-use specspace_git_adapter::{CommitSha, FileEntry, FileMode};
+use specspace_git_adapter::{CommitSha, FileChange, FileEntry, FileMode, GitError, GitProvider};
 use std::collections::HashMap;
 
-pub const MAX_REVERT_FILES: usize = 500;
+/// GitHub's atomic commit adapter accepts at most fifty file changes.
+pub const MAX_REVERT_FILES: usize = 50;
 pub const MAX_REVERT_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_REVERT_FILE_BYTES: u64 = 5 * 1024 * 1024;
 
@@ -37,6 +38,47 @@ pub enum RevertPlanError {
 pub struct RevertPlan {
     pub changes: Vec<RevertChange>,
     pub restore_bytes: u64,
+}
+
+#[derive(Debug)]
+pub enum RevertMaterializeError {
+    Provider(GitError),
+    ContentSizeMismatch,
+}
+
+impl RevertPlan {
+    /// Resolve restore bytes from the pinned pre-merge commit. The provider's
+    /// commit-pinned blob reader verifies blob identity and enforces the bound.
+    pub async fn materialize(
+        &self,
+        provider: &dyn GitProvider,
+        source_commit: &CommitSha,
+    ) -> Result<Vec<FileChange>, RevertMaterializeError> {
+        let mut changes = Vec::with_capacity(self.changes.len());
+        for change in &self.changes {
+            match change {
+                RevertChange::Delete { path } => {
+                    changes.push(FileChange::Delete { path: path.clone() })
+                }
+                RevertChange::Restore { path, size, .. } => {
+                    let limit = usize::try_from(*size)
+                        .map_err(|_| RevertMaterializeError::ContentSizeMismatch)?;
+                    let content = provider
+                        .read_bytes(source_commit, path, limit.max(1))
+                        .await
+                        .map_err(RevertMaterializeError::Provider)?;
+                    if content.len() as u64 != *size {
+                        return Err(RevertMaterializeError::ContentSizeMismatch);
+                    }
+                    changes.push(FileChange::Put {
+                        path: path.clone(),
+                        content,
+                    });
+                }
+            }
+        }
+        Ok(changes)
+    }
 }
 
 /// Compare the tree before a squash merge, the merged tree and current main.

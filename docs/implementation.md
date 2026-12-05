@@ -3469,8 +3469,10 @@ Checkboxes represent verified work only.
   merged commit's parent tree, merged tree and current-main tree. It produces
   bounded restore/delete actions for Markdown, catalog and media paths, and
   refuses touched paths changed again on main, unmanaged paths, executable
-  mode changes, duplicate tree entries, more than 500 files, more than 20 MiB
-  total restoration data or an individual file above the adapter's 5 MiB read
-  limit. Four focused unit tests and application Clippy pass. This is planning
-  logic only; no history endpoint, proposal creation, commit worker or UI is
-  wired yet, so AC-15 restoration remains open.
+  mode changes, duplicate tree entries, more than 50 files (the adapter's
+  atomic-commit limit), more than 20 MiB total restoration data or an individual
+  file above its 5 MiB read limit. It can materialize restore bytes from the
+  pinned pre-merge commit through the provider's identity-checked blob reader.
+  Four focused unit tests and application Clippy pass. No history endpoint,
+  proposal creation, commit worker or UI is wired yet, so AC-15 restoration
+  remains open.

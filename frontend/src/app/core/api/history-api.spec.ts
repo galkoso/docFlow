@@ -1,0 +1,20 @@
+import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { HistoryApi } from './history-api';
+
+describe('History API', () => {
+  it('loads merge history and requests a read-only preview for an encoded repository and commit', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const api = TestBed.inject(HistoryApi), http = TestBed.inject(HttpTestingController);
+    api.merges('repo/one').subscribe();
+    const list = http.expectOne('/api/v1/repositories/repo%2Fone/merge-history');
+    expect(list.request.method).toBe('GET'); list.flush([]);
+    api.preview('repo/one', 'sha/with?reserved').subscribe();
+    const preview = http.expectOne('/api/v1/repositories/repo%2Fone/restorations/preview');
+    expect(preview.request.method).toBe('POST');
+    expect(preview.request.body).toEqual({ merge_commit_sha: 'sha/with?reserved' });
+    preview.flush({ merge_commit_sha: 'sha', before_commit_sha: 'base', current_main_sha: 'main', restore_bytes: 0, changes: [] });
+    http.verify();
+  });
+});

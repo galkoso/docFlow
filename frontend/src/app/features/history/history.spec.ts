@@ -1,0 +1,34 @@
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
+import { SessionState } from '../../core/auth/session-state';
+import { ProposalApi } from '../../core/api/proposal-api';
+import { HistoryApi } from '../../core/api/history-api';
+import { History } from './history';
+
+describe('Merge history restoration preview', () => {
+  it('loads only after authentication and displays the server-checked inverse plan', () => {
+    const profile = signal<{ user_id: string } | null>({ user_id: 'actor' });
+    const choices = vi.fn().mockReturnValue(of({ repositories: [{ repository_id: 'repo', can_create: true, default_branch: 'main' }], teams: [], owners: [] }));
+    const merges = vi.fn().mockReturnValue(of([{ proposal_id: 'p', number: 9, title: 'Catalog update', branch: 'change/catalog', merge_commit_sha: 'a'.repeat(40), observed_main_sha: 'b'.repeat(40), merged_at: '2026-12-01T12:00:00Z' }]));
+    const preview = vi.fn().mockReturnValue(of({ merge_commit_sha: 'a'.repeat(40), before_commit_sha: 'c'.repeat(40), current_main_sha: 'b'.repeat(40), restore_bytes: 24, changes: [{ action: 'restore', path: 'catalog/order.json', size: 24 }] }));
+    TestBed.configureTestingModule({ imports: [History], providers: [provideRouter([]),
+      { provide: SessionState, useValue: { profile, status: signal('authenticated'), refresh: vi.fn() } },
+      { provide: ProposalApi, useValue: { choices } }, { provide: HistoryApi, useValue: { merges, preview } },
+    ] });
+    const fixture = TestBed.createComponent(History);
+    try {
+      fixture.detectChanges();
+      expect(choices).toHaveBeenCalledOnce();
+      const repository = fixture.nativeElement.querySelector('select') as HTMLSelectElement;
+      repository.value = 'repo'; repository.dispatchEvent(new Event('change')); fixture.detectChanges();
+      expect(merges).toHaveBeenCalledWith('repo'); fixture.detectChanges();
+      const button = [...fixture.nativeElement.querySelectorAll('button')].find((item: HTMLButtonElement) => item.textContent?.includes('בדיקת שחזור')) as HTMLButtonElement;
+      button.click(); fixture.detectChanges();
+      expect(preview).toHaveBeenCalledWith('repo', 'a'.repeat(40));
+      expect(fixture.nativeElement.textContent).toContain('catalog/order.json');
+      expect(fixture.nativeElement.textContent).toContain('יצירת הצעת שחזור תתווסף בהמשך');
+    } finally { fixture.destroy(); }
+  });
+});

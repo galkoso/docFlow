@@ -3602,7 +3602,9 @@ Checkboxes represent verified work only.
   verifies provenance, pending state, and duplicate-safe replay. Changed entries in
   decisions.md are matched to existing question IDs; unchanged answers are skipped,
   and changed answers become pending imported suggestions. End-to-end acceptance
-  coverage remains open, so Stage 3 is incomplete.
+  coverage remains open, so Stage 3 is incomplete. When an upload replays a result
+  already applied, the newly uploaded private object is deleted instead of being
+  orphaned outside the durable import-session cleanup index.
 
 - AI bundle retention: the service cleanup worker now deletes expired export ZIPs
   after their seven-day retention and staged import results after 24 hours. Export

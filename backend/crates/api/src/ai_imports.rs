@@ -395,6 +395,13 @@ async fn stage(
         Ok(value) => value,
         Err(e) => return bundle_error(e),
     };
+    if replayed && let Err(error) = storage.delete(&key).await {
+        tracing::error!(?error, "failed to delete duplicate AI import replay object");
+        return problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "IMPORT_STORAGE_CLEANUP_FAILED",
+        );
+    }
     (
         if replayed {
             StatusCode::OK

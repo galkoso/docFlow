@@ -216,6 +216,47 @@ async fn frozen_binding_is_rechecked_before_credential_selection(pool: PgPool) {
 
 #[cfg(feature = "postgres-tests")]
 #[sqlx::test(migrations = "../../migrations")]
+async fn development_repository_registration_checks_admin_before_provider_access(pool: PgPool) {
+    let org = Uuid::new_v4();
+    let admin = Uuid::new_v4();
+    let contributor = Uuid::new_v4();
+    sqlx::query("INSERT INTO organizations(id,name) VALUES($1,'Repository registration')")
+        .bind(org)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO users(id,issuer,external_subject,display_name) VALUES($1,'test','admin','Admin'),($2,'test','contributor','Contributor')")
+        .bind(admin).bind(contributor).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO memberships(organization_id,user_id,role) VALUES($1,$2,'ADMIN'),($1,$3,'CONTRIBUTOR')")
+        .bind(org).bind(admin).bind(contributor).execute(&pool).await.unwrap();
+
+    let source = PgGitHubSource::new(pool.clone(), None);
+    assert!(matches!(
+        source
+            .register(contributor, org, 43, 7, "example/service")
+            .await,
+        Err("FORBIDDEN")
+    ));
+    assert!(matches!(
+        source.register(admin, org, 43, 7, "example/service").await,
+        Err("UNAVAILABLE")
+    ));
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM development_repositories WHERE organization_id=$1",
+    )
+    .bind(org)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 0);
+    assert!(matches!(
+        source.register(admin, org, 43, 7, "invalid").await,
+        Err("INVALID")
+    ));
+}
+
+#[cfg(feature = "postgres-tests")]
+#[sqlx::test(migrations = "../../migrations")]
 async fn delivery_repository_resolution_is_scoped_to_registered_org_and_installation(pool: PgPool) {
     let organization = Uuid::new_v4();
     let other_organization = Uuid::new_v4();

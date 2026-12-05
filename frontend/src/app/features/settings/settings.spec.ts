@@ -10,13 +10,13 @@ describe('Settings native enforcement report', () => {
   let http: HttpTestingController;
   const session = {
     status: signal('authenticated'),
-    profile: signal({ memberships: [{ role: 'ADMIN', organization_id: 'org-1', review_domains: [] }] }),
+    profile: signal({ user_id: 'admin-1', memberships: [{ role: 'ADMIN', organization_id: 'org-1', review_domains: [] }] }),
     logoutEpoch: signal(0),
   };
 
   beforeEach(() => {
     session.status.set('authenticated');
-    session.profile.set({ memberships: [{ role: 'ADMIN', organization_id: 'org-1', review_domains: [] }] });
+    session.profile.set({ user_id: 'admin-1', memberships: [{ role: 'ADMIN', organization_id: 'org-1', review_domains: [] }] });
     TestBed.configureTestingModule({
       imports: [Settings],
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]), { provide: SessionState, useValue: session }],
@@ -31,7 +31,7 @@ describe('Settings native enforcement report', () => {
     fixture.detectChanges();
     http.expectOne('/api/v1/repositories').flush({ repositories: [{ repository_id: 'repo-1', can_create: false, default_branch: 'main' }] });
     fixture.detectChanges();
-    const button: HTMLButtonElement = fixture.nativeElement.querySelector('button');
+    const button = [...fixture.nativeElement.querySelectorAll('button')].find((item: HTMLButtonElement) => item.textContent?.includes('בדיקת מדיניות')) as HTMLButtonElement;
     button.click();
     fixture.detectChanges();
     const request = http.expectOne('/api/v1/admin/repositories/repo-1/enforcement');
@@ -55,10 +55,36 @@ describe('Settings native enforcement report', () => {
     fixture.detectChanges();
     http.expectOne('/api/v1/repositories').flush({ repositories: [{ repository_id: 'repo-1', can_create: false, default_branch: 'main' }] });
     fixture.detectChanges();
-    session.profile.set({ memberships: [{ role: 'CONTRIBUTOR', organization_id: 'org-1', review_domains: [] }] });
+    session.profile.set({ user_id: 'admin-1', memberships: [{ role: 'CONTRIBUTOR', organization_id: 'org-1', review_domains: [] }] });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('זמינה למנהלי סביבת העבודה בלבד');
     expect(fixture.nativeElement.textContent).not.toContain('בדיקת מדיניות עכשיו');
+    fixture.destroy();
+  });
+
+  it('registers a GitHub repository from the Admin settings form', () => {
+    const fixture = TestBed.createComponent(Settings);
+    fixture.detectChanges();
+    http.expectOne('/api/v1/repositories').flush({ repositories: [] });
+    const fill = (id: string, value: string) => {
+      const input: HTMLInputElement = fixture.nativeElement.querySelector(`#${id}`);
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+    };
+    fill('github-repository-id', '43');
+    fill('github-installation-id', '7');
+    fill('github-full-name', 'example/service');
+    fixture.detectChanges();
+    const button = [...fixture.nativeElement.querySelectorAll('button')].find((item: HTMLButtonElement) => item.textContent?.includes('אימות ורישום')) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    button.click();
+    const request = http.expectOne('/api/v1/organizations/org-1/development-repositories');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Expected-Actor')).toBe('admin-1');
+    expect(request.request.body).toEqual({ remote_id: 43, installation_id: 7, github_full_name: 'example/service' });
+    request.flush({ id: 'registered-1', github_full_name: 'example/service', remote_id: 43, installation_id: 7 });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('אומת ונרשם');
     fixture.destroy();
   });
 });

@@ -22,6 +22,27 @@ pub trait DevelopmentRepositoryResolver: Send + Sync {
     ) -> Result<RepositoryBinding, PrProviderError>;
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RegisteredDevelopmentRepository {
+    pub id: Uuid,
+    pub github_full_name: String,
+    pub remote_id: u64,
+    pub installation_id: u64,
+}
+
+#[async_trait]
+pub trait DevelopmentRepositoryRegistrar: Send + Sync {
+    async fn register(
+        &self,
+        actor: Uuid,
+        organization: Uuid,
+        remote_id: u64,
+        installation_id: u64,
+        github_full_name: &str,
+    ) -> Result<RegisteredDevelopmentRepository, &'static str>;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

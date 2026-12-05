@@ -3452,3 +3452,15 @@ Checkboxes represent verified work only.
   PostgreSQL scenario yet proves serialized competing merges or recovery after
   a provider merge succeeds while its response is lost. Those acceptance cases
   remain open.
+
+- Development repository administration: organization Admins can register a
+  GitHub code repository from workspace settings by supplying its numeric
+  repository ID, installation ID and canonical `owner/repository` name. The
+  GitHub App verifies repository access and the provider's returned ID/name;
+  the transaction rechecks active Admin authority, prevents collision with
+  registered specification repositories, and writes an append-only audit
+  event. The API contract and generated Angular types are updated. Frontend
+  production build and all 836 frontend tests pass; API contract, Postgres
+  authority, and GitHub metadata-token tests pass; workspace Clippy with
+  warnings denied and formatting pass. Provider-backed registration has not
+  yet been exercised against a live GitHub App installation.

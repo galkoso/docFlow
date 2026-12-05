@@ -122,6 +122,30 @@ impl GitHubApp {
 
     pub async fn connect_repository(&self) -> Result<(GitHub, u64), GitError> {
         let token = self.installation_token().await?;
+        let (repository_id, name) = self.repository_metadata(&token).await?;
+        if repository_id != self.repository_id {
+            return Err(GitError::InvalidResponse);
+        }
+        Ok((
+            token.github(&name)?.bound_to(self.repository_id)?,
+            token.expires_at(),
+        ))
+    }
+
+    /// Verify repository identity with a read-only metadata token.
+    pub async fn verify_repository(&self) -> Result<String, GitError> {
+        let token = self.issue_installation_token(true).await?;
+        let (repository_id, name) = self.repository_metadata(&token).await?;
+        if repository_id != self.repository_id {
+            return Err(GitError::InvalidResponse);
+        }
+        Ok(name)
+    }
+
+    async fn repository_metadata(
+        &self,
+        token: &InstallationToken,
+    ) -> Result<(u64, String), GitError> {
         let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token.token))
             .map_err(|_| GitError::InvalidInput)?;
         authorization.set_sensitive(true);
@@ -138,19 +162,23 @@ impl GitHubApp {
             .await
             .map_err(|_| GitError::ProviderUnavailable)?;
         let metadata = GitHub::response(response, false).await?;
-        if metadata["id"].as_u64() != Some(self.repository_id) {
-            return Err(GitError::InvalidResponse);
-        }
+        let id = metadata["id"].as_u64().ok_or(GitError::InvalidResponse)?;
         let name = metadata["full_name"]
             .as_str()
-            .ok_or(GitError::InvalidResponse)?;
-        Ok((
-            token.github(name)?.bound_to(self.repository_id)?,
-            token.expires_at(),
-        ))
+            .filter(|name| !name.is_empty())
+            .ok_or(GitError::InvalidResponse)?
+            .to_owned();
+        Ok((id, name))
     }
 
     pub async fn installation_token(&self) -> Result<InstallationToken, GitError> {
+        self.issue_installation_token(false).await
+    }
+
+    async fn issue_installation_token(
+        &self,
+        metadata_only: bool,
+    ) -> Result<InstallationToken, GitError> {
         let issued = now()?;
         let claims = Claims {
             iat: issued.saturating_sub(60),
@@ -162,13 +190,27 @@ impl GitHubApp {
         let mut authorization =
             HeaderValue::from_str(&format!("Bearer {jwt}")).map_err(|_| GitError::InvalidInput)?;
         authorization.set_sensitive(true);
-        let response = self.client.post(format!("{}/app/installations/{}/access_tokens", self.api_base, self.installation_id))
-            .header("authorization", authorization).header("accept", "application/vnd.github+json")
+        let permissions = if metadata_only {
+            json!({"metadata": "read"})
+        } else {
+            json!({"contents": "write", "pull_requests": "write", "checks": "write", "metadata": "read"})
+        };
+        let response = self
+            .client
+            .post(format!(
+                "{}/app/installations/{}/access_tokens",
+                self.api_base, self.installation_id
+            ))
+            .header("authorization", authorization)
+            .header("accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2026-03-10")
             .json(&json!({
                 "repository_ids": [self.repository_id],
-                "permissions": {"contents": "write", "pull_requests": "write", "checks": "write", "metadata": "read"}
-            })).send().await.map_err(|_| GitError::ProviderUnavailable)?;
+                "permissions": permissions
+            }))
+            .send()
+            .await
+            .map_err(|_| GitError::ProviderUnavailable)?;
         let value = GitHub::response(response, false).await?;
         let token = value["token"]
             .as_str()
@@ -263,12 +305,51 @@ mod tests {
         )
     }
 
+    async fn issue_metadata(
+        State(public): State<Arc<Vec<u8>>>,
+        headers: HeaderMap,
+        Json(body): Json<serde_json::Value>,
+    ) -> Json<serde_json::Value> {
+        let jwt = headers["authorization"]
+            .to_str()
+            .unwrap()
+            .strip_prefix("Bearer ")
+            .unwrap();
+        let token = decode::<Claims>(
+            jwt,
+            &DecodingKey::from_rsa_pem(&public).unwrap(),
+            &Validation::new(Algorithm::RS256),
+        )
+        .unwrap();
+        assert_eq!(token.claims.iss, "Iv1SyntheticApp");
+        assert_eq!(body["repository_ids"], json!([42]));
+        assert_eq!(body["permissions"], json!({"metadata":"read"}));
+        Json(
+            json!({"token":"synthetic-installation-token","expires_at":chrono::Utc::now().checked_add_signed(chrono::Duration::hours(1)).unwrap().to_rfc3339()}),
+        )
+    }
+
     async fn repository(headers: HeaderMap) -> Json<serde_json::Value> {
         assert_eq!(
             headers["authorization"],
             "Bearer synthetic-installation-token"
         );
         Json(json!({"id": 42, "full_name": "synthetic/book"}))
+    }
+
+    #[tokio::test]
+    async fn repository_verification_uses_metadata_read_only_token() {
+        let (private, public) = keys();
+        let mut app = GitHubApp::from_pem("Iv1SyntheticApp", 7, 42, &private).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        app.api_base = format!("http://{}", listener.local_addr().unwrap());
+        let service = Router::new()
+            .route("/app/installations/7/access_tokens", post(issue_metadata))
+            .route("/repositories/42", get(repository))
+            .with_state(Arc::new(public));
+        let server = tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+        assert_eq!(app.verify_repository().await.unwrap(), "synthetic/book");
+        server.abort();
     }
 
     #[tokio::test]

@@ -16,9 +16,9 @@ const document: BookDocument = { document_id: 'D1', snapshot_sha: sha, title: '�
 const base = `/api/v1/repositories/${repository}`;
 function proposal(id: string): ProposalDetail {
   return { proposal_id: id, repository_id: repository, number: 25, title: 'הצעה חדשה', branch: `change/${id}`,
-    state: 'DRAFT', owner_id: 'owner', owner_name: 'בעלים', team_id: 'team', team_name: 'צוות', target_branch: 'main', version: 2,
+    state: 'DRAFT', delivery_status: 'PLANNED', owner_id: 'owner', owner_name: 'בעלים', team_id: 'team', team_name: 'צוות', target_branch: 'main', version: 2,
     updated_at: book.updated_at, base_sha: sha, head_sha: sha, target_sha: sha, description: 'תיאור הצעת השינוי', author_id: 'owner',
-    initial_mode: 'manual', ui_impact: 'undecided', links: [], capabilities: { can_edit: true, can_close: false, can_reopen: false },
+    initial_mode: 'manual', ui_impact: 'undecided', links: [], capabilities: { can_edit: true, can_close: false, can_reopen: false, can_attest_product: false, can_attest_development: false },
     synchronization: { state: 'in_sync', actual_head_sha: sha } };
 }
 

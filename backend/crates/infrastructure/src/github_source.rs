@@ -2,7 +2,10 @@ use async_trait::async_trait;
 use specspace_application::{
     book::BookError,
     comparison_reader::{BoundProviderFactory, ComparisonReadError, RepositoryBinding},
-    delivery::DevelopmentRepositoryResolver,
+    delivery::{
+        DevelopmentRepositoryRegistrar, DevelopmentRepositoryResolver,
+        RegisteredDevelopmentRepository,
+    },
     native_enforcement::{EnforcementProviderError, EnforcementProviderFactory},
     pr_lifecycle::PrLifecycleProviderFactory,
     pr_sync::{PrMergeProviderFactory, PrProviderError, PrProviderFactory},
@@ -78,6 +81,105 @@ impl PgGitHubSource {
         let provider = entry.provider.clone();
         connections.push_back(entry);
         Some(provider)
+    }
+}
+
+#[async_trait]
+impl DevelopmentRepositoryRegistrar for PgGitHubSource {
+    async fn register(
+        &self,
+        actor: Uuid,
+        organization: Uuid,
+        remote_id: u64,
+        installation_id: u64,
+        github_full_name: &str,
+    ) -> Result<RegisteredDevelopmentRepository, &'static str> {
+        if remote_id == 0
+            || installation_id == 0
+            || github_full_name.len() > 300
+            || !github_full_name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_./-".contains(&byte))
+            || github_full_name.matches('/').count() != 1
+        {
+            return Err("INVALID");
+        }
+        let role: Option<String> = sqlx::query_scalar(
+            "SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=$1 AND m.user_id=$2 AND u.status='ACTIVE'",
+        )
+        .bind(organization)
+        .bind(actor)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| "UNAVAILABLE")?;
+        if role.as_deref() != Some("ADMIN") {
+            return Err("FORBIDDEN");
+        }
+        let key = self.key.as_ref().ok_or("UNAVAILABLE")?;
+        let verified_full_name = key
+            .installation(installation_id, remote_id)
+            .map_err(|_| "INVALID")?
+            .verify_repository()
+            .await
+            .map_err(|_| "PROVIDER")?;
+        if verified_full_name.to_lowercase() != github_full_name.to_lowercase() {
+            return Err("MISMATCH");
+        }
+
+        let id = Uuid::new_v4();
+        let mut tx = self.pool.begin().await.map_err(|_| "UNAVAILABLE")?;
+        let current_role: Option<String> = sqlx::query_scalar(
+            "SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=$1 AND m.user_id=$2 AND u.status='ACTIVE' FOR SHARE OF m,u",
+        )
+        .bind(organization)
+        .bind(actor)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| "UNAVAILABLE")?;
+        if current_role.as_deref() != Some("ADMIN") {
+            tx.rollback().await.map_err(|_| "UNAVAILABLE")?;
+            return Err("FORBIDDEN");
+        }
+        let inserted = sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO development_repositories(id,organization_id,provider,remote_id,installation_id,github_full_name) SELECT $1,$2,'GITHUB',$3,$4,$5 WHERE EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=$2 AND m.user_id=$6 AND m.role='ADMIN' AND u.status='ACTIVE') AND NOT EXISTS (SELECT 1 FROM repositories r WHERE r.organization_id=$2 AND r.installation_id=$4 AND r.remote_id=$3) ON CONFLICT DO NOTHING RETURNING id",
+        )
+        .bind(id)
+        .bind(organization)
+        .bind(remote_id.to_string())
+        .bind(installation_id.to_string())
+        .bind(&verified_full_name)
+        .bind(actor)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| "UNAVAILABLE")?;
+        let Some(id) = inserted else {
+            let still_admin: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organization_id=$1 AND m.user_id=$2 AND m.role='ADMIN' AND u.status='ACTIVE')",
+            )
+            .bind(organization)
+            .bind(actor)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| "UNAVAILABLE")?;
+            tx.rollback().await.map_err(|_| "UNAVAILABLE")?;
+            return Err(if still_admin { "CONFLICT" } else { "FORBIDDEN" });
+        };
+        sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,after_ref,result) VALUES($1,$2,$3,'DEVELOPMENT_REPOSITORY_REGISTERED',$4,$5,'VERIFIED')")
+            .bind(Uuid::new_v4())
+            .bind(organization)
+            .bind(actor)
+            .bind(id)
+            .bind(format!("{}:{}:{}", verified_full_name, remote_id, installation_id))
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| "UNAVAILABLE")?;
+        tx.commit().await.map_err(|_| "UNAVAILABLE")?;
+        Ok(RegisteredDevelopmentRepository {
+            id,
+            github_full_name: verified_full_name,
+            remote_id,
+            installation_id,
+        })
     }
 }
 

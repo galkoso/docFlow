@@ -8,12 +8,12 @@ use utoipa::{
     info(title = "SpecSpace API", version = "0.1.0"),
     paths(crate::proposal_lifecycle::close, crate::proposal_lifecycle::reopen, crate::delivery::transition, crate::ref_refresh::request, crate::ref_refresh::status, crate::base_update::request, crate::base_update::conflict_summary, crate::base_update::conflict_content, crate::github_webhooks::receive, crate::check_operations::page, crate::check_operations::read, crate::check_operations::recover, crate::native_enforcement::read, crate::product_questions::list, crate::product_questions::history, crate::product_questions::create, crate::product_questions::change, crate::review_readiness::stored, crate::unit_approvals::page, crate::unit_approvals::approve, crate::review_visits::coverage, crate::review_visits::source, crate::review_visits::acknowledge, crate::discussions::open, crate::discussions::mutate, crate::discussions::threads, crate::discussions::comments, crate::official_reviews::history, crate::official_reviews::record, crate::merge::reserve, crate::comparisons::media::before, crate::comparisons::media::read, crate::comparisons::shared::raw, crate::comparisons::shared::page, crate::comparisons::shared::unit, crate::comparisons::shared::image, crate::reviews::submit, crate::reviews::history, crate::reviews::pr_status, crate::reviews::recover_pr, crate::reviews::snapshot, crate::reviews::files, crate::reviews::documents, crate::reviews::units, crate::reviews::media, crate::review_configuration::read, crate::review_configuration::update, crate::review_configuration::candidates, crate::live, crate::ready, crate::auth::login, crate::auth::availability, crate::auth::callback, crate::auth::logout, crate::auth::me,
         crate::specification::repositories, crate::specification::specification, crate::specification::document, crate::specification::find, crate::specification::asset,
-        crate::specification::highlights, crate::proposals::create, crate::proposals::job_status, crate::proposal_reads::list, crate::proposal_reads::detail, crate::proposal_reads::options, crate::creation_context::prepare,
+        crate::specification::highlights, crate::development_repositories::register, crate::proposals::create, crate::proposals::job_status, crate::proposal_reads::list, crate::proposal_reads::detail, crate::proposal_reads::options, crate::creation_context::prepare,
         crate::proposal_content::specification, crate::proposal_content::document, crate::proposal_content::find, crate::proposal_content::highlights, crate::proposal_content::asset,
         crate::comparisons::read, crate::comparisons::image::read, crate::comparisons::raw::read, crate::comparisons::readable::page, crate::comparisons::readable::unit, crate::saves::submit, crate::drafts::read, crate::drafts::save, crate::drafts::discard, crate::editor::model, crate::editor::preview,
         crate::editor::source_mode::read, crate::editor::source_mode::preview),
     components(schemas(crate::base_update::RefreshBaseAccepted, crate::base_update::RefreshBaseBody, crate::base_update::ConflictSummary, crate::base_update::ConflictContent, crate::base_update::ConflictContentQuery, specspace_application::unit_approval::UnitApprovalPageRequest, specspace_application::review_visits::ReviewCoverageRequest, specspace_application::review_visits::ReviewSourceRequest,crate::comparisons::media::ReviewBeforeMediaEvidence, crate::comparisons::media::ReviewMediaEvidence, crate::comparisons::image::ImageEvidence, crate::Health, crate::ErrorBody, crate::ApiError, crate::auth::Profile, crate::auth::Membership, crate::auth::ProfileCapabilities,
-        crate::auth::AuthAvailability, specspace_application::delivery::DeliveryTransitionRequest, specspace_document_engine::find::MatchWindow)),
+        crate::auth::AuthAvailability, specspace_application::delivery::DeliveryTransitionRequest, specspace_application::delivery::RegisteredDevelopmentRepository, crate::development_repositories::RegistrationRequest, specspace_document_engine::find::MatchWindow)),
     modifiers(&SessionSecurity)
 )]
 pub struct ApiDoc;
@@ -71,5 +71,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn development_repository_registration_requires_session_and_records_verified_fields() {
+        let document = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        let operation = &document["paths"]["/api/v1/organizations/{organization}/development-repositories"]
+            ["post"];
+        assert_eq!(operation["operationId"], "registerDevelopmentRepository");
+        assert_eq!(
+            operation["security"][0]["sessionCookie"],
+            serde_json::json!([])
+        );
+        assert!(
+            operation["responses"]["201"]["content"]["application/json"]["schema"]["$ref"]
+                .as_str()
+                .is_some_and(|reference| reference.ends_with("/RegisteredDevelopmentRepository"))
+        );
+        let properties = &document["components"]["schemas"]["RegistrationRequest"]["properties"];
+        assert_eq!(properties["remote_id"]["type"], "integer");
+        assert_eq!(properties["installation_id"]["type"], "integer");
+        assert_eq!(properties["github_full_name"]["type"], "string");
     }
 }

@@ -639,6 +639,16 @@ impl specspace_git_adapter::GitProvider for WriteProvider {
     ) -> Result<specspace_git_adapter::CommitSha, specspace_git_adapter::GitError> {
         panic!("provisioning must not commit content")
     }
+    async fn merge_into_branch(
+        &self,
+        _: Uuid,
+        _: Uuid,
+        _: &specspace_domain::BranchName,
+        _: &specspace_git_adapter::CommitSha,
+        _: &specspace_git_adapter::CommitSha,
+    ) -> Result<specspace_git_adapter::MergeIntoBranchResult, specspace_git_adapter::GitError> {
+        panic!("provisioning must not merge a branch")
+    }
     async fn read_text(
         &self,
         _: &specspace_git_adapter::CommitSha,

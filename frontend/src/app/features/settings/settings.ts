@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, OnDestroy
 import { HttpErrorResponse } from '@angular/common/http';
 import { Subscription } from 'rxjs';
 import { BookApi, NativeEnforcementReport, RepositoryList } from '../../core/api/book-api';
+import { DevelopmentRepositoryApi, RegisteredDevelopmentRepository } from '../../core/api/development-repository-api';
 import { SessionState } from '../../core/auth/session-state';
 
 @Component({
@@ -17,6 +18,27 @@ import { SessionState } from '../../core/auth/session-state';
       <div class="notice" role="status">בדיקת הגנת המאגר זמינה למנהלי סביבת העבודה בלבד.</div>
     }
     @if (isAdmin()) {
+      <section class="registration" aria-labelledby="registration-title">
+        <h2 id="registration-title">רישום מאגר פיתוח</h2>
+        <p>מזינים את מזהי GitHub ואת השם המלא. השרת מאמת את כולם מול GitHub לפני הרישום.</p>
+        <label for="registration-organization">ארגון</label>
+        <select id="registration-organization" [value]="registrationOrganization()" (change)="organizationChanged($event)">
+          @for (membership of adminMemberships(); track membership.organization_id) {
+            <option [value]="membership.organization_id">{{ membership.organization_id }}</option>
+          }
+        </select>
+        <label for="github-repository-id">מזהה מאגר מספרי</label>
+        <input id="github-repository-id" inputmode="numeric" autocomplete="off" [value]="remoteId()" (input)="remoteId.set(inputValue($event))">
+        <label for="github-installation-id">מזהה התקנת GitHub App</label>
+        <input id="github-installation-id" inputmode="numeric" autocomplete="off" [value]="installationId()" (input)="installationId.set(inputValue($event))">
+        <label for="github-full-name">שם מלא (owner/repository)</label>
+        <input id="github-full-name" dir="ltr" autocomplete="off" [value]="fullName()" (input)="fullName.set(inputValue($event))">
+        <button type="button" (click)="registerDevelopmentRepository()" [disabled]="!canRegister() || registrationLoading()">
+          {{ registrationLoading() ? 'מאמתים ורושמים…' : 'אימות ורישום מאגר' }}
+        </button>
+        @if (registrationError()) { <p role="alert">{{ registrationError() }}</p> }
+        @if (registered(); as repository) { <p role="status">המאגר {{ repository.github_full_name }} אומת ונרשם. <bdi>{{ repository.id }}</bdi></p> }
+      </section>
       <section class="enforcement" aria-labelledby="enforcement-title">
         <h2 id="enforcement-title">אימות הגנת המאגר</h2>
         <p>קוראים את כללי GitHub פעמיים ומשווים את התוצאות. הבדיקה אינה משנה הגדרות ואינה מאשרת הצעה או מיזוג.</p>
@@ -62,7 +84,7 @@ import { SessionState } from '../../core/auth/session-state';
   `,
   styles: [`
     :host { display: block; }
-    .enforcement { max-width: 58rem; padding: 1.25rem; border: 1px solid #d9e0ee; border-radius: .6rem; background: #fff; }
+    .enforcement, .registration { max-width: 58rem; margin-block: 1rem; padding: 1.25rem; border: 1px solid #d9e0ee; border-radius: .6rem; background: #fff; }
     .enforcement p { line-height: 1.55; }
     label, select { display: block; margin-block: .5rem; }
     select, button { min-height: 2.75rem; padding: .55rem .8rem; font: inherit; }
@@ -77,6 +99,16 @@ import { SessionState } from '../../core/auth/session-state';
 export class Settings implements OnDestroy {
   protected readonly session = inject(SessionState);
   private readonly api = inject(BookApi);
+  private readonly developmentRepositoryApi = inject(DevelopmentRepositoryApi);
+  protected readonly adminMemberships = computed(() => this.session.profile()?.memberships.filter(member => member.role === 'ADMIN') ?? []);
+  protected readonly registrationOrganization = signal('');
+  protected readonly remoteId = signal('');
+  protected readonly installationId = signal('');
+  protected readonly fullName = signal('');
+  protected readonly registrationLoading = signal(false);
+  protected readonly registrationError = signal('');
+  protected readonly registered = signal<RegisteredDevelopmentRepository | null>(null);
+  protected readonly canRegister = computed(() => !!this.registrationOrganization() && /^\d{1,16}$/.test(this.remoteId()) && Number.isSafeInteger(Number(this.remoteId())) && /^\d{1,16}$/.test(this.installationId()) && Number.isSafeInteger(Number(this.installationId())) && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(this.fullName().trim()));
   protected readonly isAdmin = computed(() => this.session.profile()?.memberships.some(member => member.role === 'ADMIN') ?? false);
   protected readonly repositories = signal<RepositoryList['repositories']>([]);
   protected readonly selectedRepository = signal('');
@@ -91,8 +123,34 @@ export class Settings implements OnDestroy {
     const authenticated = this.session.status() === 'authenticated' && this.isAdmin();
     this.session.logoutEpoch();
     this.reset();
-    if (authenticated) this.loadRepositories();
+    if (authenticated) {
+      const memberships = this.adminMemberships();
+      this.registrationOrganization.set(memberships[0]?.organization_id ?? '');
+      this.loadRepositories();
+    }
   });
+
+  inputValue(event: Event): string { return event.target instanceof HTMLInputElement ? event.target.value : ''; }
+  organizationChanged(event: Event): void { if (event.target instanceof HTMLSelectElement) this.registrationOrganization.set(event.target.value); }
+
+  registerDevelopmentRepository(): void {
+    const actor = this.session.profile()?.user_id;
+    if (!this.canRegister() || !this.isAdmin() || !actor || this.registrationLoading()) return;
+    this.registrationLoading.set(true); this.registrationError.set(''); this.registered.set(null);
+    this.developmentRepositoryApi.register(this.registrationOrganization(), {
+      remote_id: Number(this.remoteId()), installation_id: Number(this.installationId()), github_full_name: this.fullName().trim(),
+    }, actor).subscribe({
+      next: repository => { this.registrationLoading.set(false); this.registered.set(repository); },
+      error: (error: HttpErrorResponse) => {
+        this.registrationLoading.set(false);
+        this.registrationError.set(error.status === 403 ? 'נדרשת הרשאת מנהל עדכנית בארגון שנבחר.'
+          : error.status === 409 ? 'המאגר כבר רשום בארגון.'
+            : error.error?.error?.code === 'GITHUB_REPOSITORY_MISMATCH' ? 'מזהה המאגר והשם המלא אינם תואמים לפרטי GitHub.'
+              : error.status === 422 ? 'GitHub לא אישר את מזהי המאגר או ההתקנה.'
+                : 'רישום המאגר נכשל. אפשר לנסות שוב לאחר בדיקת הפרטים.');
+      },
+    });
+  }
 
   selectRepository(event: Event): void {
     const select = event.target;
@@ -162,6 +220,9 @@ export class Settings implements OnDestroy {
     this.checkLoading.set(false);
     this.checkError.set('');
     this.report.set(null);
+    this.registrationLoading.set(false);
+    this.registrationError.set('');
+    this.registered.set(null);
   }
 
   ngOnDestroy(): void {

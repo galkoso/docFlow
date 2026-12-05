@@ -5,6 +5,7 @@ pub mod comparisons;
 pub mod contract;
 pub mod creation_context;
 mod delivery;
+mod development_repositories;
 pub mod discussions;
 pub mod drafts;
 pub mod editor;
@@ -113,6 +114,8 @@ pub struct AppState {
     pr_lifecycle_source: Arc<dyn PrLifecycleProviderFactory>,
     development_repository_resolver:
         Arc<dyn specspace_application::delivery::DevelopmentRepositoryResolver>,
+    development_repository_registrar:
+        Arc<dyn specspace_application::delivery::DevelopmentRepositoryRegistrar>,
     check_source: Arc<dyn CheckProviderFactory>,
     required_check_source: Arc<dyn RequiredCheckProviderFactory>,
     enforcement_source: Arc<dyn EnforcementProviderFactory>,
@@ -212,6 +215,7 @@ impl AppState {
             pr_merge_source: source.clone(),
             pr_lifecycle_source: source.clone(),
             development_repository_resolver: source.clone(),
+            development_repository_registrar: source.clone(),
             bound_source: source.clone(),
             saves: Arc::new(PgSaves::new(database.clone())),
             drafts: Arc::new(PgDrafts::new(database.clone(), None)),
@@ -240,6 +244,7 @@ impl AppState {
         self.configure_pr_merge_source(source.clone());
         self.configure_pr_lifecycle_source(source.clone());
         self.configure_development_repository_resolver(source.clone());
+        self.configure_development_repository_registrar(source.clone());
         self.configure_check_source(source.clone());
         self.configure_required_check_source(source.clone());
         self.configure_enforcement_source(source.clone());
@@ -424,6 +429,17 @@ impl AppState {
     ) {
         self.development_repository_resolver = source;
     }
+    pub fn configure_development_repository_registrar(
+        &mut self,
+        source: Arc<dyn specspace_application::delivery::DevelopmentRepositoryRegistrar>,
+    ) {
+        self.development_repository_registrar = source;
+    }
+    pub fn development_repository_registrar(
+        &self,
+    ) -> Arc<dyn specspace_application::delivery::DevelopmentRepositoryRegistrar> {
+        self.development_repository_registrar.clone()
+    }
     pub fn development_repository_resolver(
         &self,
     ) -> Arc<dyn specspace_application::delivery::DevelopmentRepositoryResolver> {
@@ -541,6 +557,7 @@ pub fn router(state: AppState) -> Router {
         .merge(auth::routes())
         .merge(base_update::routes())
         .merge(github_webhooks::routes())
+        .merge(development_repositories::routes())
         .merge(ref_refresh::routes())
         .merge(specification::routes())
         .merge(proposals::routes())

@@ -5,14 +5,14 @@ import { JobStatus, ProposalChoices, ProposalDetail, ProposalSummary } from '../
 import { ProposalDetailState, ProposalListState } from './proposal-state';
 
 const summary: ProposalSummary = { proposal_id: 'p1', repository_id: 'repo', number: 25, title: 'הצעה חדשה', branch: 'change/25-new-proposal',
-  state: 'DRAFT', owner_id: 'owner', owner_name: 'בעלים', team_id: 'team', team_name: 'צוות', target_branch: 'main', version: 2,
+  state: 'DRAFT', delivery_status: 'PLANNED', owner_id: 'owner', owner_name: 'בעלים', team_id: 'team', team_name: 'צוות', target_branch: 'main', version: 2,
   updated_at: '2026-11-15T00:00:00Z', base_sha: 'a'.repeat(40), head_sha: 'a'.repeat(40), target_sha: 'a'.repeat(40) };
 const detail: ProposalDetail = { ...summary, description: 'תיאור הצעת השינוי', author_id: 'owner', initial_mode: 'manual', ui_impact: 'undecided', links: [],
-  capabilities: { can_edit: true, can_close: false, can_reopen: false }, synchronization: { state: 'in_sync', actual_head_sha: 'a'.repeat(40) } };
+  capabilities: { can_edit: true, can_close: false, can_reopen: false, can_attest_product: false, can_attest_development: false }, synchronization: { state: 'in_sync', actual_head_sha: 'a'.repeat(40) } };
 const choices: ProposalChoices = { repositories: [{ repository_id: 'repo', default_branch: 'main', can_create: true }],
   teams: [{ team_id: 'team', name: 'צוות', repository_ids: ['repo'] }], owners: [{ owner_id: 'owner', display_name: 'בעלים', repository_ids: ['repo'] }] };
 const pending: ProposalDetail = { ...detail, state: 'PROVISIONING', creation_job_id: 'job1', head_sha: null,
-  synchronization: { state: 'provisioning' }, capabilities: { can_edit: false, can_close: false, can_reopen: false } };
+  synchronization: { state: 'provisioning' }, capabilities: { can_edit: false, can_close: false, can_reopen: false, can_attest_product: false, can_attest_development: false } };
 function job(state = 'QUEUED'): JobStatus { return { job_id: 'job1', proposal_id: 'p1', kind: 'CREATE_PROPOSAL', state, attempts: 1, phase: state === 'SUCCEEDED' ? 'READY' : 'QUEUED' }; }
 
 describe('Scoped proposal read state', () => {

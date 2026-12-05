@@ -182,7 +182,28 @@ pub async fn assemble(
         .compression_method(zip::CompressionMethod::Deflated)
         .unix_permissions(0o600);
     let mut characters = 0usize;
+    let mut image_refs: std::collections::HashMap<String, HashSet<String>> =
+        std::collections::HashMap::new();
+    let mut link_refs: HashSet<(String, String, String, String, String)> = HashSet::new();
     for (id, baseline, proposed) in &selected {
+        for (side, document) in [("baseline", baseline), ("proposal", proposed)] {
+            let Some((repository_path, source)) = document else {
+                continue;
+            };
+            for (path, alt) in specspace_document_engine::media::image_references(source) {
+                image_refs.entry(path).or_default().insert(alt);
+            }
+            for (destination, label) in specspace_document_engine::markdown::link_references(source)
+            {
+                link_refs.insert((
+                    id.clone(),
+                    repository_path.clone(),
+                    side.to_owned(),
+                    destination,
+                    label,
+                ));
+            }
+        }
         let base_path = baseline.as_ref().map(|(path, _)| path.as_str());
         let proposal_path = proposed.as_ref().map(|(path, _)| path.as_str());
         let logical_path = proposal_path
@@ -243,7 +264,32 @@ pub async fn assemble(
             proposal_sha256: proposal_hash,
         });
     }
-    let context_files = proposal_context_files(lease)?;
+    let assets = collect_assets(provider.as_ref(), &base, &head, image_refs).await?;
+    let mut links: Vec<_> = link_refs.into_iter().collect();
+    links.sort();
+    let links_json = serde_json::json!({
+        "schema_version":"1.0",
+        "links":links.iter().map(|(document_id,path,snapshot,destination,label)| serde_json::json!({
+            "document_id":document_id,"repository_path":path,"snapshot":snapshot,
+            "destination":destination,"label":label,"fetched":false
+        })).collect::<Vec<_>>()
+    });
+    let mut context_files = proposal_context_files(lease, &links_json)?;
+    let asset_manifest = serde_json::to_vec_pretty(&serde_json::json!({
+        "schema_version":"1.0",
+        "images":assets.iter().map(|asset| serde_json::json!({
+            "repository_path":asset.repository_path,
+            "repository_sha256":asset.repository_sha256,
+            "archive_path":asset.archive_path,
+            "archive_sha256":sha256(&asset.display_png),
+            "alt_texts":asset.alt_texts
+        })).collect::<Vec<_>>()
+    }))
+    .map_err(|_| BundleAssemblyError::Archive)?;
+    context_files.push(("reference/assets/manifest.json".into(), asset_manifest));
+    for asset in assets {
+        context_files.push((asset.archive_path, asset.display_png));
+    }
     let context_manifest: Vec<BundleContextFile> = context_files
         .iter()
         .map(|(path, content)| BundleContextFile {
@@ -252,12 +298,14 @@ pub async fn assemble(
         })
         .collect();
     for (path, content) in &context_files {
-        characters = characters.saturating_add(
-            std::str::from_utf8(content)
-                .map_err(|_| BundleAssemblyError::InvalidSnapshot)?
-                .chars()
-                .count(),
-        );
+        if !path.ends_with(".png") {
+            characters = characters.saturating_add(
+                std::str::from_utf8(content)
+                    .map_err(|_| BundleAssemblyError::InvalidSnapshot)?
+                    .chars()
+                    .count(),
+            );
+        }
         write_entry(&mut zip, &options, path, content)?;
     }
     let baseline_catalog =
@@ -323,6 +371,9 @@ pub async fn assemble(
         ));
     }
     for (path, content) in &context_files {
+        if path.ends_with(".png") {
+            continue;
+        }
         let source =
             std::str::from_utf8(content).map_err(|_| BundleAssemblyError::InvalidSnapshot)?;
         combined.push_str(&format!("## {path}\n\n```text\n{source}\n```\n\n"));
@@ -370,6 +421,12 @@ pub async fn assemble(
         .put(&storage_key, bytes.clone())
         .await
         .map_err(BundleAssemblyError::Storage)?;
+    let document_entries: HashSet<_> = manifest
+        .files
+        .iter()
+        .flat_map(|file| [file.baseline_path.as_str(), file.proposal_path.as_str()])
+        .collect();
+    let archive_file_count = document_entries.len() + 2 + manifest.context_files.len() + 4;
     Ok(AssembledBundle {
         manifest: serde_json::to_value(&manifest).map_err(|_| BundleAssemblyError::Archive)?,
         manifest_hash: manifest
@@ -377,7 +434,7 @@ pub async fn assemble(
             .map_err(|_| BundleAssemblyError::Archive)?,
         storage_key,
         archive_bytes: i64::try_from(bytes.len()).map_err(|_| BundleAssemblyError::TooLarge)?,
-        file_count: i32::try_from(selected.len()).map_err(|_| BundleAssemblyError::TooLarge)?,
+        file_count: i32::try_from(archive_file_count).map_err(|_| BundleAssemblyError::TooLarge)?,
         character_count: i64::try_from(characters).map_err(|_| BundleAssemblyError::TooLarge)?,
     })
 }
@@ -471,8 +528,82 @@ fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+struct ExportAsset {
+    repository_path: String,
+    repository_sha256: String,
+    archive_path: String,
+    display_png: Vec<u8>,
+    alt_texts: Vec<String>,
+}
+
+async fn collect_assets(
+    provider: &dyn BundleGitSource,
+    base: &CommitSha,
+    head: &CommitSha,
+    references: std::collections::HashMap<String, HashSet<String>>,
+) -> Result<Vec<ExportAsset>, BundleAssemblyError> {
+    const MAX_ASSETS: usize = 100;
+    const MAX_SOURCE_BYTES: usize = 20 * 1024 * 1024;
+    let mut paths: Vec<_> = references.into_iter().collect();
+    paths.sort_by(|a, b| a.0.cmp(&b.0));
+    if paths.len() > MAX_ASSETS {
+        return Err(BundleAssemblyError::TooLarge);
+    }
+    let mut source_total = 0usize;
+    let mut display_total = 0usize;
+    let mut assets = Vec::with_capacity(paths.len());
+    for (repository_path, alt_texts) in paths {
+        let path = RepositoryPath::parse(repository_path.clone())
+            .map_err(|_| BundleAssemblyError::InvalidSnapshot)?;
+        let source = match provider
+            .read_bytes(
+                head,
+                &path,
+                specspace_document_engine::media::MAX_ASSET_BYTES,
+            )
+            .await
+        {
+            Ok(bytes) => bytes,
+            Err(_) => provider
+                .read_bytes(
+                    base,
+                    &path,
+                    specspace_document_engine::media::MAX_ASSET_BYTES,
+                )
+                .await
+                .map_err(BundleAssemblyError::Provider)?,
+        };
+        source_total = source_total.saturating_add(source.len());
+        if source_total > MAX_SOURCE_BYTES {
+            return Err(BundleAssemblyError::TooLarge);
+        }
+        let display = specspace_document_engine::media::display(&repository_path, &source)
+            .map_err(|_| BundleAssemblyError::InvalidSnapshot)?;
+        display_total = display_total.saturating_add(display.png.len());
+        if display_total > MAX_SOURCE_BYTES {
+            return Err(BundleAssemblyError::TooLarge);
+        }
+        let mut alt_texts: Vec<_> = alt_texts.into_iter().collect();
+        alt_texts.sort();
+        let archive_path = format!("reference/assets/{}.png", sha256(&display.png));
+        assets.push(ExportAsset {
+            repository_sha256: repository_path
+                .strip_prefix("assets/")
+                .and_then(|name| name.rsplit_once('.'))
+                .map(|(hash, _)| hash.to_owned())
+                .ok_or(BundleAssemblyError::InvalidSnapshot)?,
+            repository_path,
+            archive_path,
+            display_png: display.png,
+            alt_texts,
+        });
+    }
+    Ok(assets)
+}
+
 fn proposal_context_files(
     lease: &BundleExportLease,
+    links_json: &serde_json::Value,
 ) -> Result<Vec<(String, Vec<u8>)>, BundleAssemblyError> {
     let context = &lease.proposal_context;
     let string = |key: &str| {
@@ -543,10 +674,7 @@ fn proposal_context_files(
     let rules = format!(
         "# Product rules\n\nNo separate organization-level product-rules source is configured. Review the included specification documents and recorded product decisions; do not infer that missing rules are approved.\n\nProposal-specific UI impact context: {ui_impact} — {ui_reason}\n"
     );
-    let links = serde_json::to_vec_pretty(&serde_json::json!({
-        "schema_version":"1.0", "note":"References remain at their original locations in the included Markdown documents; this project has no separate reference registry.","links":[]
-    }))
-    .map_err(|_| BundleAssemblyError::Archive)?;
+    let links = serde_json::to_vec_pretty(links_json).map_err(|_| BundleAssemblyError::Archive)?;
     let templates = "# Output templates\n\nNo reusable output templates are configured for this proposal. Follow the document structure and stable identifiers already present in the included specification.\n";
     Ok(vec![
         ("proposal/proposal.md".into(), proposal.into_bytes()),
@@ -581,6 +709,7 @@ mod tests {
     struct Git {
         head: String,
         files: HashMap<(String, String), String>,
+        assets: HashMap<(String, String), Vec<u8>>,
     }
     #[async_trait]
     impl BundleGitSource for Git {
@@ -627,6 +756,14 @@ mod tests {
             path: &RepositoryPath,
             max: usize,
         ) -> Result<Vec<u8>, GitError> {
+            if let Some(bytes) = self
+                .assets
+                .get(&(sha.as_str().into(), path.as_str().into()))
+            {
+                return (bytes.len() <= max)
+                    .then(|| bytes.clone())
+                    .ok_or(GitError::ResponseTooLarge);
+            }
             let value = self.read_text(sha, path).await?;
             if value.len() > max {
                 return Err(GitError::ResponseTooLarge);
@@ -723,20 +860,38 @@ mod tests {
         );
         files.insert(
             (HEAD.into(), "docs/b.md".into()),
-            document("DOC-B", "after"),
+            document("DOC-B", "after [guide](https://example.org/spec)"),
         );
         Git {
             head: HEAD.into(),
             files,
+            assets: HashMap::new(),
         }
     }
     #[tokio::test]
     async fn full_export_has_exact_snapshot_sources_and_reuses_unchanged_files() {
-        let source: Arc<dyn BundleGitSource> = Arc::new(source());
+        let mut fixture = source();
+        let image = include_bytes!("../../../../fixtures/repository/assets/5e3d382db4dd83d59aa5742793ad6b7903409e865c83bcbc54835049f043bc15.png").to_vec();
+        let image_path = format!("assets/{}.png", sha256(&image));
+        let source_document = document(
+            "DOC-A",
+            &format!("unchanged\n\n![Receipt image]({image_path})"),
+        );
+        fixture
+            .files
+            .insert((BASE.into(), "docs/a.md".into()), source_document.clone());
+        fixture
+            .files
+            .insert((HEAD.into(), "docs/a.md".into()), source_document);
+        fixture
+            .assets
+            .insert((HEAD.into(), image_path.clone()), image.clone());
+        let source: Arc<dyn BundleGitSource> = Arc::new(fixture);
         let storage = Memory::default();
         let result = assemble(source, &storage, &lease(BundleScope::Full))
             .await
             .unwrap();
+        assert_eq!(result.file_count, 17);
         let objects = storage.objects.lock().unwrap();
         let bytes = objects.get(&result.storage_key).unwrap();
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -750,7 +905,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(manifest.files.len(), 2);
-        assert_eq!(manifest.context_files.len(), 6);
+        assert_eq!(manifest.context_files.len(), 8);
         for context_file in &manifest.context_files {
             let mut bytes = Vec::new();
             zip.by_name(&context_file.path)
@@ -773,6 +928,24 @@ mod tests {
             .unwrap();
         assert!(questions.contains("Imported — requires product review"));
         assert!(questions.contains("Reversible for one day."));
+        let mut asset_manifest = String::new();
+        zip.by_name("reference/assets/manifest.json")
+            .unwrap()
+            .read_to_string(&mut asset_manifest)
+            .unwrap();
+        assert!(asset_manifest.contains(&image_path));
+        assert!(asset_manifest.contains("Receipt image"));
+        let assets: serde_json::Value = serde_json::from_str(&asset_manifest).unwrap();
+        let display_path = assets["images"][0]["archive_path"].as_str().unwrap();
+        let mut display_bytes = Vec::new();
+        zip.by_name(display_path)
+            .unwrap()
+            .read_to_end(&mut display_bytes)
+            .unwrap();
+        let display_asset_path = format!("assets/{}.png", sha256(&display_bytes));
+        assert!(
+            specspace_document_engine::media::display(&display_asset_path, &display_bytes).is_ok()
+        );
         assert_eq!(
             manifest.files[0].proposal_path,
             manifest.files[0].baseline_path
@@ -786,6 +959,13 @@ mod tests {
             .read_to_string(&mut proposed)
             .unwrap();
         assert!(proposed.contains("after"));
+        let mut links = String::new();
+        zip.by_name("reference/links.json")
+            .unwrap()
+            .read_to_string(&mut links)
+            .unwrap();
+        assert!(links.contains("https://example.org/spec"));
+        assert!(links.contains("guide"));
     }
     #[tokio::test]
     async fn uncatalogued_markdown_blocks_export() {

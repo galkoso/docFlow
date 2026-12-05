@@ -19,6 +19,36 @@ pub fn valid_path(path: &str) -> bool {
     crate::markdown::allowed_destination(path, true)
 }
 
+/// Return only repository-local raster image destinations from Markdown.
+/// Remote destinations and unsafe paths are deliberately left unfetched.
+pub fn image_references(source: &str) -> Vec<(String, String)> {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let mut references = Vec::new();
+    let mut current: Option<(String, String)> = None;
+    for event in Parser::new_ext(
+        source,
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+    ) {
+        match event {
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                current = valid_path(&dest_url).then_some((dest_url.to_string(), String::new()));
+            }
+            Event::Text(text) | Event::Code(text) if current.is_some() => {
+                if let Some((_, alt)) = &mut current {
+                    alt.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::Image) => {
+                if let Some((path, alt)) = current.take() {
+                    references.push((path, alt));
+                }
+            }
+            _ => {}
+        }
+    }
+    references
+}
+
 /// The path hashes the original bytes. The response is a bounded PNG display
 /// derivative; originals are never returned by this function.
 pub fn display(path: &str, bytes: &[u8]) -> Result<DisplayImage, &'static str> {
@@ -179,6 +209,17 @@ mod tests {
         let reference = format!("assets/{}", path.file_name().unwrap().to_str().unwrap());
         let result = display(&reference, &bytes).unwrap();
         assert_eq!((result.width, result.height), (1, 1));
+    }
+
+    #[test]
+    fn extracts_only_local_hashed_image_destinations_and_keeps_alt_text() {
+        let hash = "a".repeat(64);
+        let source =
+            format!("![Signed receipt](assets/{hash}.png) ![remote](https://example.org/x.png)");
+        assert_eq!(
+            image_references(&source),
+            vec![(format!("assets/{hash}.png"), "Signed receipt".into())]
+        );
     }
 
     #[test]

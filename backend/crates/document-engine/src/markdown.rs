@@ -100,6 +100,33 @@ pub(crate) fn allowed_destination(destination: &str, image: bool) -> bool {
         || (destination.starts_with("docs/") && !destination.contains(".."))
 }
 
+/// Collect Markdown hyperlink targets without dereferencing or fetching them.
+pub fn link_references(source: &str) -> Vec<(String, String)> {
+    let mut links = Vec::new();
+    let mut current: Option<(String, String)> = None;
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    for event in Parser::new_ext(source, options) {
+        match event {
+            Event::Start(Tag::Link { dest_url, .. }) if allowed_destination(&dest_url, false) => {
+                current = Some((dest_url.to_string(), String::new()));
+            }
+            Event::Text(text) | Event::Code(text) if current.is_some() => {
+                if let Some((_, label)) = &mut current {
+                    label.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::Link) => {
+                if let Some((destination, label)) = current.take() {
+                    links.push((destination, label));
+                }
+            }
+            _ => {}
+        }
+    }
+    links
+}
+
 /// Read validated identity/metadata without expanding Markdown body references.
 /// The returned byte offset points to the exact unchanged body.
 pub fn front_matter(source: &str) -> Result<(FrontMatter, usize), &'static str> {
@@ -344,6 +371,19 @@ mod tests {
                 .blocks
                 .iter()
                 .all(|block| block.section_id == "SEC-ONE")
+        );
+    }
+
+    #[test]
+    fn link_references_keep_destination_and_label_without_fetching() {
+        let source =
+            "[Guide](https://docs.example/guide) [Section](#SEC-A) ![not a link](assets/image.png)";
+        assert_eq!(
+            link_references(source),
+            vec![
+                ("https://docs.example/guide".into(), "Guide".into()),
+                ("#SEC-A".into(), "Section".into())
+            ]
         );
     }
 

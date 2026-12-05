@@ -154,6 +154,8 @@ pub fn review_instructions(scope: BundleScope) -> String {
         "# SpecSpace external review instructions {INSTRUCTIONS_VERSION}\n\n{coverage}\n\n\
          Read README.md, proposal/proposal.md, proposal/decisions.md,\n\
          proposal/open-questions.json, reference/product-rules.md, reference/links.json,\n\
+         reference/output-templates.md,\n\
+         reference/assets/manifest.json and any listed sanitized image previews,\n\
          and every available document listed in manifest.json. The combined-context.md\n\
          file is a reading aid, not the source of truth. Report which files were read,\n\
          what was unavailable, and every excluded or out-of-scope area. Do not claim\n\

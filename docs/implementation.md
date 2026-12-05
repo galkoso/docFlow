@@ -3639,6 +3639,12 @@ Checkboxes represent verified work only.
   from a single group. These remain separate exports rather than a durable linked split
   set; focused tests pass and end-to-end Stage 3 acceptance remains open.
 
+- Export version pinning: new and renewed export records now use the same schema and
+  instruction version constants as the generated archive. A forward migration permits
+  existing immutable 1.0 records and new 1.3 instruction records. A PostgreSQL
+  integration test verifies both initial reservation and snapshot renewal carry the
+  current versions.
+
 - AI import question and decision suggestions: schema 1.0 open-question files are
   checked for proposal/export identity, bounded text, supported pending states and
   duplicate IDs. Decision Markdown is parsed by stable question UUID and explicit

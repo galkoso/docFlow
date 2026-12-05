@@ -1,5 +1,5 @@
 use specspace_application::{
-    ai_bundle::{BundleCoverageIndex, BundleScope},
+    ai_bundle::{BUNDLE_SCHEMA_VERSION, BundleCoverageIndex, BundleScope, INSTRUCTIONS_VERSION},
     proposal::IdempotencyKey,
 };
 use specspace_infrastructure::ai_bundles::{BundleExportError, BundleExportRequest, PgAiBundles};
@@ -140,6 +140,15 @@ async fn export_pins_proposal_context_and_renews_expired_snapshot_after_head_adv
     let store = PgAiBundles::new(pool.clone());
     let key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
     let original = store.reserve(&request(&f, vec![]), &key).await.unwrap();
+    let original_versions: (String, String) = sqlx::query_as(
+        "SELECT schema_version,instructions_version FROM export_bundles WHERE id=$1",
+    )
+    .bind(original.bundle_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(original_versions.0, BUNDLE_SCHEMA_VERSION);
+    assert_eq!(original_versions.1, INSTRUCTIONS_VERSION);
     sqlx::query("UPDATE proposals SET title='Changed after reservation' WHERE id=$1")
         .bind(f.proposal)
         .execute(&pool)
@@ -199,6 +208,15 @@ async fn export_pins_proposal_context_and_renews_expired_snapshot_after_head_adv
         .await
         .unwrap();
     assert_ne!(renewed.bundle_id, original.bundle_id);
+    let renewed_versions: (String, String) = sqlx::query_as(
+        "SELECT schema_version,instructions_version FROM export_bundles WHERE id=$1",
+    )
+    .bind(renewed.bundle_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(renewed_versions.0, BUNDLE_SCHEMA_VERSION);
+    assert_eq!(renewed_versions.1, INSTRUCTIONS_VERSION);
     let renewed_lease = store.claim(Uuid::new_v4()).await.unwrap().unwrap();
     assert_eq!(renewed_lease.bundle_id, renewed.bundle_id);
     assert_eq!(renewed_lease.renewal_of, Some(original.bundle_id));

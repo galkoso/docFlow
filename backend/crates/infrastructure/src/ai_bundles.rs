@@ -3,7 +3,7 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use specspace_application::{
-    ai_bundle::{BundleCoverageIndex, BundleScope},
+    ai_bundle::{BUNDLE_SCHEMA_VERSION, BundleCoverageIndex, BundleScope, INSTRUCTIONS_VERSION},
     proposal::IdempotencyKey,
 };
 use sqlx::{FromRow, PgPool};
@@ -220,8 +220,8 @@ impl PgAiBundles {
             .bind(audit).bind(org).bind(request.actor_id).bind(request.proposal_id).bind(bundle.to_string()).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
         sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'AI_BUNDLE_EXPORT_RESERVED',$3,$4)")
             .bind(event).bind(org).bind(request.proposal_id).bind(serde_json::json!({"bundle_id":bundle,"job_id":job})).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
-        sqlx::query("INSERT INTO export_bundles(id,organization_id,proposal_id,actor_id,idempotency_key,request_hash,base_sha,export_head_sha,branch,scope,related_document_ids,policy_version,schema_version,instructions_version,job_id,audit_id,event_id,expires_at,proposal_context) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'1.0','1.0',$13,$14,$15,clock_timestamp()+interval '7 days',$16)")
-            .bind(bundle).bind(org).bind(request.proposal_id).bind(request.actor_id).bind(key.as_str()).bind(&request_hash).bind(base).bind(&request.expected_head_sha).bind(branch).bind(scope).bind(serde_json::to_value(&related).map_err(|_|BundleExportError::Invalid)?).bind(policy).bind(job).bind(audit).bind(event).bind(proposal_context).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
+        sqlx::query("INSERT INTO export_bundles(id,organization_id,proposal_id,actor_id,idempotency_key,request_hash,base_sha,export_head_sha,branch,scope,related_document_ids,policy_version,schema_version,instructions_version,job_id,audit_id,event_id,expires_at,proposal_context) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,clock_timestamp()+interval '7 days',$18)")
+            .bind(bundle).bind(org).bind(request.proposal_id).bind(request.actor_id).bind(key.as_str()).bind(&request_hash).bind(base).bind(&request.expected_head_sha).bind(branch).bind(scope).bind(serde_json::to_value(&related).map_err(|_|BundleExportError::Invalid)?).bind(policy).bind(BUNDLE_SCHEMA_VERSION).bind(INSTRUCTIONS_VERSION).bind(job).bind(audit).bind(event).bind(proposal_context).execute(&mut *tx).await.map_err(|error| { eprintln!("bundle insert error: {error}"); BundleExportError::Unavailable })?;
         tx.commit().await.map_err(|error| {
             eprintln!("bundle sql error: {error}");
             BundleExportError::Unavailable
@@ -319,8 +319,8 @@ impl PgAiBundles {
             .bind(audit).bind(source.organization_id).bind(actor).bind(proposal).bind(bundle.to_string()).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
         sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'AI_BUNDLE_EXPORT_RESERVED',$3,$4)")
             .bind(event).bind(source.organization_id).bind(proposal).bind(serde_json::json!({"bundle_id":bundle,"job_id":job,"renewed_from":source_bundle})).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
-        sqlx::query("INSERT INTO export_bundles(id,organization_id,proposal_id,actor_id,idempotency_key,request_hash,base_sha,export_head_sha,branch,scope,related_document_ids,policy_version,schema_version,instructions_version,job_id,audit_id,event_id,expires_at,proposal_context,renewal_of) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'1.0','1.0',$13,$14,$15,clock_timestamp()+interval '7 days',$16,$17)")
-            .bind(bundle).bind(source.organization_id).bind(proposal).bind(actor).bind(key.as_str()).bind(&request_hash).bind(&source.source_base_sha).bind(&source.source_head_sha).bind(&source.source_branch).bind(&source.scope).bind(&source.related_document_ids).bind(source.source_policy_version).bind(job).bind(audit).bind(event).bind(&source.proposal_context).bind(source_bundle).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
+        sqlx::query("INSERT INTO export_bundles(id,organization_id,proposal_id,actor_id,idempotency_key,request_hash,base_sha,export_head_sha,branch,scope,related_document_ids,policy_version,schema_version,instructions_version,job_id,audit_id,event_id,expires_at,proposal_context,renewal_of) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,clock_timestamp()+interval '7 days',$18,$19)")
+            .bind(bundle).bind(source.organization_id).bind(proposal).bind(actor).bind(key.as_str()).bind(&request_hash).bind(&source.source_base_sha).bind(&source.source_head_sha).bind(&source.source_branch).bind(&source.scope).bind(&source.related_document_ids).bind(source.source_policy_version).bind(BUNDLE_SCHEMA_VERSION).bind(INSTRUCTIONS_VERSION).bind(job).bind(audit).bind(event).bind(&source.proposal_context).bind(source_bundle).execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
         tx.commit()
             .await
             .map_err(|_| BundleExportError::Unavailable)?;

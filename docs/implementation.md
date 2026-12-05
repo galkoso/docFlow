@@ -3644,6 +3644,10 @@ Checkboxes represent verified work only.
   existing immutable 1.0 records and new 1.3 instruction records. A PostgreSQL
   integration test verifies both initial reservation and snapshot renewal carry the
   current versions.
+- Import staging now checks the bundle's organization policy version and proposal
+  branch before accepting an upload, in addition to its READY/retention and actor
+  checks. A PostgreSQL integration test changes policy after staging and verifies
+  the stale bundle cannot start another import session.
 
 - AI import question and decision suggestions: schema 1.0 open-question files are
   checked for proposal/export identity, bounded text, supported pending states and

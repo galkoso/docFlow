@@ -551,4 +551,18 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
         )
         .await;
     assert!(matches!(other, Err(BundleExportError::NotFound)));
+    sqlx::query(
+        "UPDATE organizations SET policy_version=policy_version+1 WHERE id=(SELECT organization_id FROM proposals WHERE id=$1)",
+    )
+    .bind(f.proposal)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(
+        store
+            .import_bundle(f.actor, f.proposal, ticket.bundle_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

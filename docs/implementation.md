@@ -3464,3 +3464,13 @@ Checkboxes represent verified work only.
   authority, and GitHub metadata-token tests pass; workspace Clippy with
   warnings denied and formatting pass. Provider-backed registration has not
   yet been exercised against a live GitHub App installation.
+
+- Inverse restoration planning: a pure application planner now compares a
+  merged commit's parent tree, merged tree and current-main tree. It produces
+  bounded restore/delete actions for Markdown, catalog and media paths, and
+  refuses touched paths changed again on main, unmanaged paths, executable
+  mode changes, duplicate tree entries, more than 500 files, more than 20 MiB
+  total restoration data or an individual file above the adapter's 5 MiB read
+  limit. Four focused unit tests and application Clippy pass. This is planning
+  logic only; no history endpoint, proposal creation, commit worker or UI is
+  wired yet, so AC-15 restoration remains open.

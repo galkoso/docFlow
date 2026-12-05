@@ -29,6 +29,8 @@ mod provider_backoff;
 pub mod provisioning;
 pub mod ref_refresh;
 pub mod ref_sync;
+pub mod restoration_worker;
+pub mod restorations;
 mod review_approval_coverage;
 pub mod review_authorization;
 pub mod review_check_worker;

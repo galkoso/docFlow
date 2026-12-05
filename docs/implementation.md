@@ -3474,15 +3474,17 @@ Checkboxes represent verified work only.
   file above its 5 MiB read limit. It can materialize restore bytes from the
   pinned pre-merge commit through the provider's identity-checked blob reader.
   Four focused unit tests and application Clippy pass. History listing and
-  preview are now connected; durable inverse proposal creation and commit
-  journaling remain open, so AC-15 restoration is incomplete.
+  preview are now connected, along with the durable inverse proposal endpoint,
+  lease-fenced branch/commit worker and verified proposal finalization. AC-15
+  restoration remains subject to live PostgreSQL migration and provider-backed
+  recovery verification.
 
 - Provider-pinned restoration preflight: the application can now resolve a
   candidate squash commit's one exact parent, confirm the squash is an ancestor
   of current main, and load parent/merge/main trees before invoking the bounded
   planner. Tree indexing also rejects case-insensitive path collisions. This
-  is now called by an authorized read-only preview route. Proposal creation,
-  worker journaling and restore application remain outstanding. The planner
+  is now called by an authorized read-only preview route and by the worker from
+  the pinned main snapshot. The planner
   rereads main after tree comparison and rejects a preview if its SHA moved
   during provider reads. It now returns a stable SHA-256 fingerprint over the
   pinned commits and sorted inverse actions, suitable for durable submission
@@ -3493,20 +3495,24 @@ Checkboxes represent verified work only.
   active organization member and the repository remains a registered GitHub
   repository on `main`. Each item carries the immutable merge SHA and the main
   SHA observed at resolution so restoration can bind to recorded evidence.
-  The API is included in OpenAPI. This is only the history source: restore
-  preflight is now exposed as a read-only API operation. Durable inverse
-  proposal creation and commit execution remain open for AC-15. An additional
+  The API is included in OpenAPI. An additional
   persistence lookup now resolves the source proposal, team, merge parent and
   repository binding for current proposal creators only. The history UI
   lets members choose a repository and merge, then inspect file actions and the
-  current main SHA. API/UI test suites pass (838 frontend tests); no mutation is
-  offered until the durable restore job exists.
+  current main SHA and open an inverse proposal from the exact preview. The
+  request pins the fingerprint and main SHA, carries session/CSRF/actor and
+  idempotency authority, and returns the durable job ticket. API/UI tests pass
+  (838 frontend tests).
 
 - Restoration write journal schema: a migration now reserves immutable source
   merge/parent/main SHAs and the plan fingerprint for each inverse proposal,
   plus append-only fenced phases for branch creation, branch readiness, commit
   start and verified commit. The result row requires the verified commit, DRAFT
   proposal head, operation result, audit event and outbox event to agree. The
-  worker and reservation API are still being implemented. PostgreSQL is not
-  configured in this workspace, so the migration has not yet been exercised
-  against a live database.
+  reservation API rechecks current membership and source merge evidence, writes
+  an idempotent provisioning proposal, operation, job, audit, outbox and
+  immutable intent. The worker is started with the service, reconciles provider
+  results by operation trailer, verifies the exact resulting tree, and only
+  then marks the proposal DRAFT. PostgreSQL is not configured in this workspace,
+  so the migration and worker recovery have not been exercised against a live
+  database/provider.

@@ -46,7 +46,7 @@ pub struct CreationAccepted {
     pub operation_id: Uuid,
     pub job_id: Uuid,
 }
-fn accepted(ticket: CreationTicket) -> Response {
+pub(crate) fn accepted(ticket: CreationTicket) -> Response {
     let location = format!("/api/v1/jobs/{}", ticket.job_id);
     let mut response = (
         StatusCode::ACCEPTED,

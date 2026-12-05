@@ -120,6 +120,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proposal_worker = state
         .proposal_worker(Duration::from_secs(proposal_timeout))
         .map_err(|_| "PROPOSAL_WORKER_TIMEOUT_SECONDS must be between 30 and 3600")?;
+    let restoration_timeout = std::env::var("RESTORATION_WORKER_TIMEOUT_SECONDS")
+        .unwrap_or_else(|_| "120".into())
+        .parse::<u64>()?;
+    let restoration_worker = state
+        .restoration_worker(Duration::from_secs(restoration_timeout))
+        .map_err(|_| "RESTORATION_WORKER_TIMEOUT_SECONDS must be between 30 and 3600")?;
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let save_timeout = std::env::var("SAVE_WORKER_TIMEOUT_SECONDS")
         .unwrap_or_else(|_| "900".into())
@@ -233,6 +239,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     handles.push(tokio::spawn(
         async move { proposal_worker.run(stopped).await },
     ));
+    let restoration_stopped = stop.subscribe();
+    handles.push(tokio::spawn(async move {
+        restoration_worker.run(restoration_stopped).await
+    }));
     let shutdown_stop = stop.clone();
     tracing::info!(%address, index_workers = 2, proposal_workers = 1, save_workers=1, comparison_workers=1, review_workers=1, pr_sync_workers=1,review_check_workers=1,review_check_dispatchers=1,review_check_revocation_dispatchers=1,ref_synchronizers=1,pr_lifecycle_observers=1,provider_workflow_dispatchers=1,pr_dispatchers,github_webhooks_configured, "API listening");
     let result = axum::serve(listener, router(state))

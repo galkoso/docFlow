@@ -48,7 +48,10 @@ function message(error: unknown): string {
                     <p>גרסת בסיס: <code>{{ plan.before_commit_sha }}</code></p>
                     <p>הגרסה הנוכחית: <code>{{ plan.current_main_sha }}</code></p>
                     <ul>@for (change of plan.changes; track change.path) {<li><b>{{ change.action === 'delete' ? 'מחיקה' : 'שחזור' }}</b> · <code>{{ change.path }}</code></li>}</ul>
-                    <p>התוכנית נבדקה מול main. יצירת הצעת שחזור תתווסף בהמשך.</p>
+                    @if (!createdProposal()) {<button (click)="createProposal(item)" [disabled]="creating()">פתיחת הצעת שחזור</button>}
+                    @if (creating()) {<p role="status">פותחים הצעת שחזור…</p>}
+                    @if (createdProposal(); as created) {<p role="status">ההצעה #{{ created.number }} נפתחה. מזהה המעקב: <code>{{ created.job_id }}</code></p>}
+                    @if (createError()) {<p role="alert">{{ createError() }}</p>}
                   </div>
                 }
               }
@@ -82,6 +85,9 @@ export class History {
   readonly selectedMerge = signal<string | null>(null);
   readonly previewResult = signal<RestorationPreview | null>(null);
   readonly previewError = signal<string | null>(null);
+  readonly creating = signal(false);
+  readonly createdProposal = signal<import('../../core/api/history-api').CreationAccepted | null>(null);
+  readonly createError = signal<string | null>(null);
 
   constructor() {
     effect(() => {
@@ -120,11 +126,23 @@ export class History {
   }
 
   preview(item: MergeHistoryItem): void {
-    const repository = this.repository(); this.selectedMerge.set(item.merge_commit_sha); this.previewResult.set(null); this.previewError.set(null);
+    const repository = this.repository(); this.selectedMerge.set(item.merge_commit_sha); this.previewResult.set(null); this.previewError.set(null); this.createdProposal.set(null); this.createError.set(null);
     this.previewing.set(item.merge_commit_sha);
     this.requests.add(this.api.preview(repository, item.merge_commit_sha).subscribe({
       next: plan => { this.previewing.set(null); if (this.selectedMerge() === item.merge_commit_sha) this.previewResult.set(plan); },
       error: error => { this.previewing.set(null); if (this.selectedMerge() === item.merge_commit_sha) this.previewError.set(message(error)); },
+    }));
+  }
+
+  createProposal(item: MergeHistoryItem): void {
+    const actor = this.session.profile()?.user_id;
+    const plan = this.previewResult();
+    const repository = this.repository();
+    if (!actor || !plan || this.creating() || this.selectedMerge() !== item.merge_commit_sha) return;
+    this.creating.set(true); this.createError.set(null);
+    this.requests.add(this.api.createProposal(item.merge_commit_sha, repository, plan, actor, crypto.randomUUID()).subscribe({
+      next: accepted => { this.creating.set(false); this.createdProposal.set(accepted); },
+      error: error => { this.creating.set(false); this.createError.set(message(error)); },
     }));
   }
 }

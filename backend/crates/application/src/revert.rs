@@ -75,6 +75,25 @@ pub async fn prepare_revert(
     {
         return Err(RevertPreparationError::MergeNotOnMain);
     }
+    let prepared = prepare_revert_at_main(provider, merged_commit, &current_main).await?;
+    if provider
+        .main_head()
+        .await
+        .map_err(RevertPreparationError::Provider)?
+        != current_main
+    {
+        return Err(RevertPreparationError::MainAdvanced);
+    }
+    Ok(prepared)
+}
+
+/// Rebuild a plan against an immutable main snapshot for worker recovery,
+/// including after a successful write when main has since advanced.
+pub async fn prepare_revert_at_main(
+    provider: &dyn GitProvider,
+    merged_commit: &CommitSha,
+    current_main: &CommitSha,
+) -> Result<RevertPreparation, RevertPreparationError> {
     let receipt = provider
         .commit_receipt(merged_commit)
         .await
@@ -96,18 +115,10 @@ pub async fn prepare_revert(
         .await
         .map_err(RevertPreparationError::Provider)?;
     let current = provider
-        .list_files(&current_main)
+        .list_files(current_main)
         .await
         .map_err(RevertPreparationError::Provider)?;
     let mut plan = plan_revert(&before, &merged, &current).map_err(RevertPreparationError::Plan)?;
-    if provider
-        .main_head()
-        .await
-        .map_err(RevertPreparationError::Provider)?
-        != current_main
-    {
-        return Err(RevertPreparationError::MainAdvanced);
-    }
     plan.changes
         .sort_by(|left, right| change_path(left).cmp(change_path(right)));
     let plan_fingerprint = fingerprint(
@@ -119,7 +130,7 @@ pub async fn prepare_revert(
     Ok(RevertPreparation {
         merged_commit: merged_commit.clone(),
         before_commit,
-        current_main,
+        current_main: current_main.clone(),
         plan_fingerprint,
         plan,
     })

@@ -21,6 +21,7 @@ pub mod proposal_reads;
 pub mod proposals;
 mod ref_refresh;
 mod restoration_preview;
+mod restoration_proposal;
 pub mod review_configuration;
 mod review_readiness;
 mod review_visits;
@@ -502,6 +503,22 @@ impl AppState {
     ) -> Result<SaveWorker, SaveJournalError> {
         SaveWorker::new(self.saves.clone(), self.book_source.clone(), timeout)
     }
+
+    pub fn restoration_worker(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<
+        specspace_infrastructure::restoration_worker::RestorationWorker,
+        specspace_infrastructure::restorations::RestorationJournalError,
+    > {
+        specspace_infrastructure::restoration_worker::RestorationWorker::new(
+            Arc::new(specspace_infrastructure::restorations::PgRestorations::new(
+                self.database.clone(),
+            )),
+            self.book_source.clone(),
+            timeout,
+        )
+    }
 }
 
 fn source_visits(
@@ -585,6 +602,7 @@ pub fn router(state: AppState) -> Router {
         .merge(merge::routes())
         .merge(merge_history::routes())
         .merge(restoration_preview::routes())
+        .merge(restoration_proposal::routes())
         .merge(product_questions::routes())
         .merge(review_visits::routes())
         .merge(unit_approvals::routes())

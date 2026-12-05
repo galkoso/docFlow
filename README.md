@@ -31,7 +31,9 @@ Run `cargo fmt --all -- --check` and
 
 The API runs with `DATABASE_URL=postgres://... cargo run -p specspace-api`
 from `backend`. It binds to `127.0.0.1:3000` by default; set
-`APP_LISTEN_ADDRESS` to change this. `/api/v1/health/live` reports process health;
+`APP_LISTEN_ADDRESS` to change this. `APP_PROCESS_ROLE` defaults to `all`; set it
+to `api` to serve HTTP without background workers, or `worker` to run background
+workers without binding an HTTP port. `/api/v1/health/live` reports API process health;
 `/api/v1/health/ready` checks PostgreSQL and returns 503 when unavailable.
 These are infrastructure endpoints; product routes are still being implemented.
 

@@ -8,7 +8,7 @@ all edge cases in section 22. The supplied requirements remain authoritative.
 - [x] Preserve the original specification without changes.
 - [x] Angular strict standalone application and Rust workspace; locked dependencies.
 - [x] Local PostgreSQL and private S3-compatible object storage in Compose (development only).
-- [ ] Separately selectable API/worker process roles for deployed operation.
+- [x] Separately selectable API/worker process roles; default `all` preserves local combined operation.
 - [ ] Editor feasibility: Hebrew, tables, images, stable IDs, protected unsupported blocks.
 - [ ] GitHub App feasibility: atomic commits, branches, PRs, required-check enforcement.
 - [ ] 20MiB book search including content outside the rendered DOM.
@@ -95,6 +95,9 @@ Checkboxes represent verified work only.
   credentials. The Garage health check passes; `BundleStorage` using the configured
   endpoint and secret references completed S3 PUT/GET/DELETE against it. This is a
   single-node development store, not production redundancy or backup evidence.
+- Process roles: an isolated migrated database smoke run confirmed `api` serves
+  liveness with zero workers, `worker` starts all 17 workers without an HTTP
+  listener, and the default `all` role serves liveness while starting those workers.
 
 - Rust domain foundation: `cargo test --workspace` passes three behavioral tests
   for branch validation, case-insensitive reservation keys and path traversal

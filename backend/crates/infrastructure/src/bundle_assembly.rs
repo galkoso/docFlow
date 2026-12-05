@@ -92,6 +92,207 @@ pub struct AssembledBundle {
     pub character_count: i64,
 }
 
+pub struct BundleEstimate {
+    pub document_count: usize,
+    pub referenced_asset_count: usize,
+    pub source_bytes: usize,
+    pub character_count: usize,
+    pub approximate_context_tokens: usize,
+    pub estimated_archive_bytes: usize,
+    pub suggested_document_groups: Vec<Vec<String>>,
+}
+
+/// Preview source and archive sizes without creating a reservation or writing
+/// an object. Compression is variable, so the archive figure is an uncompressed
+/// estimate with ZIP overhead rather than a promise about token capacity.
+pub async fn estimate(
+    provider: Arc<dyn BundleGitSource>,
+    lease: &BundleExportLease,
+) -> Result<BundleEstimate, BundleAssemblyError> {
+    if provider
+        .branch_head(
+            &BranchName::parse(lease.branch.clone())
+                .map_err(|_| BundleAssemblyError::InvalidSnapshot)?,
+        )
+        .await
+        .map_err(BundleAssemblyError::Provider)?
+        != CommitSha::parse(lease.head_sha.clone()).map_err(BundleAssemblyError::Provider)?
+    {
+        return Err(BundleAssemblyError::InvalidSnapshot);
+    }
+    let base = CommitSha::parse(lease.base_sha.clone()).map_err(BundleAssemblyError::Provider)?;
+    let head = CommitSha::parse(lease.head_sha.clone()).map_err(BundleAssemblyError::Provider)?;
+    let (base_catalog, base_files) = load_snapshot(provider.as_ref(), &base).await?;
+    let (proposal_catalog, proposal_files) = load_snapshot(provider.as_ref(), &head).await?;
+    let base_by_id: std::collections::HashMap<_, _> = base_files
+        .iter()
+        .map(|(id, path, source)| (id.to_lowercase(), (id, path, source)))
+        .collect();
+    let proposal_by_id: std::collections::HashMap<_, _> = proposal_files
+        .iter()
+        .map(|(id, path, source)| (id.to_lowercase(), (id, path, source)))
+        .collect();
+    let mut ids: Vec<_> = base_by_id
+        .keys()
+        .chain(proposal_by_id.keys())
+        .cloned()
+        .collect();
+    ids.sort();
+    ids.dedup();
+    let related: HashSet<_> = lease
+        .related_document_ids
+        .iter()
+        .map(|id| id.to_lowercase())
+        .collect();
+    let selected: Vec<_> = ids
+        .iter()
+        .filter(|id| lease.scope == BundleScope::Full || related.contains(*id))
+        .map(|id| {
+            let display_id = base_by_id
+                .get(id)
+                .map(|(id, _, _)| *id)
+                .or_else(|| proposal_by_id.get(id).map(|(id, _, _)| *id))
+                .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+            Ok((
+                display_id.clone(),
+                base_by_id.get(id),
+                proposal_by_id.get(id),
+            ))
+        })
+        .collect::<Result<_, BundleAssemblyError>>()?;
+    if selected.is_empty()
+        || (lease.scope == BundleScope::Related && selected.len() != related.len())
+    {
+        return Err(BundleAssemblyError::InvalidSnapshot);
+    }
+    let mut source_bytes = 0usize;
+    let mut characters = 0usize;
+    let mut per_document = Vec::new();
+    let mut image_refs: std::collections::HashMap<String, HashSet<String>> =
+        std::collections::HashMap::new();
+    let mut link_refs: HashSet<(String, String, String, String, String)> = HashSet::new();
+    for (id, baseline, proposed) in &selected {
+        let mut document_bytes = 0usize;
+        for (side, document) in [("baseline", baseline), ("proposal", proposed)] {
+            let Some((_, path, source)) = document else {
+                continue;
+            };
+            characters = characters.saturating_add(source.chars().count());
+            for (asset, alt) in specspace_document_engine::media::image_references(source) {
+                image_refs.entry(asset).or_default().insert(alt);
+            }
+            for (destination, label) in specspace_document_engine::markdown::link_references(source)
+            {
+                link_refs.insert((id.clone(), (*path).clone(), side.into(), destination, label));
+            }
+        }
+        if let Some((_, _, baseline_source)) = baseline {
+            document_bytes = document_bytes.saturating_add(baseline_source.len());
+        }
+        if let Some((_, _, proposed_source)) = proposed
+            && baseline.is_none_or(|(_, _, baseline_source)| baseline_source != proposed_source)
+        {
+            document_bytes = document_bytes.saturating_add(proposed_source.len());
+        }
+        source_bytes = source_bytes.saturating_add(document_bytes);
+        per_document.push((id.clone(), document_bytes));
+    }
+    let assets = collect_assets(provider.as_ref(), &base, &head, image_refs).await?;
+    let mut links: Vec<_> = link_refs.into_iter().collect();
+    links.sort();
+    let links_json = serde_json::json!({
+        "schema_version":"1.0",
+        "links":links.iter().map(|(document_id,path,snapshot,destination,label)| serde_json::json!({
+            "document_id":document_id,"repository_path":path,"snapshot":snapshot,
+            "destination":destination,"label":label,"fetched":false
+        })).collect::<Vec<_>>()
+    });
+    let mut context_files = proposal_context_files(lease, &links_json)?;
+    let asset_manifest = serde_json::to_vec(&serde_json::json!({
+        "schema_version":"1.0","images":assets.iter().map(|asset| serde_json::json!({
+            "repository_path":asset.repository_path,"repository_sha256":asset.repository_sha256,
+            "archive_path":asset.archive_path,"archive_sha256":sha256(&asset.display_png),"alt_texts":asset.alt_texts
+        })).collect::<Vec<_>>()
+    })).map_err(|_| BundleAssemblyError::Archive)?;
+    context_files.push(("reference/assets/manifest.json".into(), asset_manifest));
+    for asset in &assets {
+        context_files.push((asset.archive_path.clone(), asset.display_png.clone()));
+    }
+    let mut context_bytes = 0usize;
+    let mut combined_chars = 100usize;
+    for (path, content) in &context_files {
+        context_bytes = context_bytes.saturating_add(content.len());
+        if !path.ends_with(".png") {
+            combined_chars = combined_chars.saturating_add(
+                std::str::from_utf8(content)
+                    .map_err(|_| BundleAssemblyError::InvalidSnapshot)?
+                    .chars()
+                    .count(),
+            );
+        }
+    }
+    for (_, baseline, proposed) in &selected {
+        let source = proposed
+            .map(|(_, _, source)| *source)
+            .or_else(|| baseline.map(|(_, _, source)| *source))
+            .ok_or(BundleAssemblyError::InvalidSnapshot)?;
+        combined_chars = combined_chars.saturating_add(source.chars().count());
+    }
+    let context_text_bytes = context_files
+        .iter()
+        .filter(|(path, _)| !path.ends_with(".png"))
+        .map(|(_, content)| content.len())
+        .sum::<usize>();
+    let catalog_bytes = serde_json::to_vec(&base_catalog)
+        .map_err(|_| BundleAssemblyError::Archive)?
+        .len()
+        + serde_json::to_vec(&proposal_catalog)
+            .map_err(|_| BundleAssemblyError::Archive)?
+            .len();
+    let instructions = review_instructions(lease.scope);
+    let character_count = characters
+        .saturating_add(combined_chars)
+        .saturating_add(context_text_bytes)
+        .saturating_add(instructions.chars().count());
+    let entries = selected
+        .len()
+        .saturating_mul(2)
+        .saturating_add(context_files.len())
+        .saturating_add(6);
+    let manifest_estimate = 2048usize
+        .saturating_add(selected.len().saturating_mul(512))
+        .saturating_add(context_files.len().saturating_mul(256));
+    let estimated_archive_bytes = source_bytes
+        .saturating_add(context_bytes)
+        .saturating_add(catalog_bytes)
+        .saturating_add(character_count)
+        .saturating_add(manifest_estimate)
+        .saturating_add(entries.saturating_mul(128));
+    let mut groups = Vec::new();
+    let mut current = Vec::new();
+    let mut current_bytes = 0usize;
+    for (id, bytes) in per_document {
+        if !current.is_empty() && current_bytes.saturating_add(bytes) > 8 * 1024 * 1024 {
+            groups.push(std::mem::take(&mut current));
+            current_bytes = 0;
+        }
+        current.push(id);
+        current_bytes = current_bytes.saturating_add(bytes);
+    }
+    if !current.is_empty() {
+        groups.push(current);
+    }
+    Ok(BundleEstimate {
+        document_count: selected.len(),
+        referenced_asset_count: assets.len(),
+        source_bytes,
+        character_count,
+        approximate_context_tokens: character_count.saturating_add(3) / 4,
+        estimated_archive_bytes,
+        suggested_document_groups: groups,
+    })
+}
+
 pub async fn assemble(
     provider: Arc<dyn BundleGitSource>,
     storage: &dyn BundleObjectStore,
@@ -888,9 +1089,18 @@ mod tests {
             .insert((HEAD.into(), image_path.clone()), image.clone());
         let source: Arc<dyn BundleGitSource> = Arc::new(fixture);
         let storage = Memory::default();
-        let result = assemble(source, &storage, &lease(BundleScope::Full))
-            .await
-            .unwrap();
+        let lease = lease(BundleScope::Full);
+        let estimate = estimate(Arc::clone(&source), &lease).await.unwrap();
+        assert_eq!(estimate.document_count, 2);
+        assert_eq!(estimate.referenced_asset_count, 1);
+        assert!(estimate.source_bytes > 0);
+        assert!(estimate.character_count > 0);
+        assert_eq!(
+            estimate.approximate_context_tokens,
+            estimate.character_count.div_ceil(4)
+        );
+        assert_eq!(estimate.suggested_document_groups.len(), 1);
+        let result = assemble(source, &storage, &lease).await.unwrap();
         assert_eq!(result.file_count, 17);
         let objects = storage.objects.lock().unwrap();
         let bytes = objects.get(&result.storage_key).unwrap();

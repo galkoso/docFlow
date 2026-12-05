@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, effect, inject, OnDestroy, signal, untracked } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -11,9 +11,10 @@ import { preparationError, stateLabel } from './proposal-labels';
 import { RefRefreshState } from './ref-refresh-state';
 import { BaseUpdateState } from './base-update-state';
 import { AiImportApi, type ImportFolderUpload, type ImportPreview } from '../../core/api/ai-import-api';
+import { AiBundleApi, type ExportAccepted, type ExportPreview, type ExportStatus } from '../../core/api/ai-bundle-api';
 
 @Component({
-  selector: 'app-proposal-detail', imports: [DatePipe, RouterLink], providers: [ProposalDetailState, RefRefreshState, BaseUpdateState],
+  selector: 'app-proposal-detail', imports: [DatePipe, DecimalPipe, RouterLink], providers: [ProposalDetailState, RefRefreshState, BaseUpdateState],
   changeDetection: ChangeDetectionStrategy.OnPush, templateUrl: './proposal-detail.html', styleUrl: './proposal-detail.css',
 })
 export class ProposalDetailPage implements OnDestroy {
@@ -23,6 +24,7 @@ export class ProposalDetailPage implements OnDestroy {
   readonly baseUpdate = inject(BaseUpdateState);
   private readonly proposalApi = inject(ProposalApi);
   private readonly aiImportApi = inject(AiImportApi);
+  private readonly aiBundleApi = inject(AiBundleApi);
   private lifecycleRequest?: Subscription;
   private deliveryRequest?: Subscription;
   readonly closeReason = signal('');
@@ -43,6 +45,14 @@ export class ProposalDetailPage implements OnDestroy {
   readonly importBusy = signal(false);
   readonly importError = signal<string | null>(null);
   readonly importMessage = signal<string | null>(null);
+  readonly exportScope = signal<'full' | 'related'>('full');
+  readonly exportRelatedIds = signal('');
+  readonly exportPreview = signal<ExportPreview | null>(null);
+  readonly exportTicket = signal<ExportAccepted | null>(null);
+  readonly exportStatus = signal<ExportStatus | null>(null);
+  readonly exportBusy = signal(false);
+  readonly exportError = signal<string | null>(null);
+  readonly exportMessage = signal<string | null>(null);
   private readonly route = inject(ActivatedRoute);
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   readonly stateLabel = stateLabel;
@@ -91,6 +101,33 @@ export class ProposalDetailPage implements OnDestroy {
     } catch(error) {this.importBusy.set(false);this.importError.set(error instanceof Error?error.message:'לא ניתן לקרוא את תיקיית התוצאה.');}
   }
   private toBase64(bytes: Uint8Array): string { let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(binary); }
+  setExportScope(value: 'full' | 'related'): void { this.exportScope.set(value); this.exportPreview.set(null); this.exportTicket.set(null); this.exportStatus.set(null); }
+  setExportRelatedIds(value: string): void { this.exportRelatedIds.set(value); this.exportPreview.set(null); this.exportTicket.set(null); this.exportStatus.set(null); }
+  previewExport(proposal: ProposalDetail): void {
+    const actor=this.session.profile()?.user_id;if(!actor||!proposal.capabilities.can_edit||!proposal.head_sha||this.exportBusy())return;
+    const related=this.exportRelatedIds().split(/[\s,]+/).map(id=>id.trim()).filter(Boolean);
+    const body={expected_head_sha:proposal.head_sha,scope:this.exportScope(),related_document_ids:this.exportScope()==='related'?related:[]};
+    if(body.scope==='related'&&!related.length){this.exportError.set('יש להזין לפחות מזהה מסמך אחד עבור היקף קשור.');return;}
+    this.exportBusy.set(true);this.exportError.set(null);this.exportMessage.set(null);this.exportPreview.set(null);this.exportTicket.set(null);this.exportStatus.set(null);
+    this.aiBundleApi.preview(actor,proposal.proposal_id,body).subscribe({next:preview=>{this.exportPreview.set(preview);this.exportBusy.set(false);},error:error=>{this.exportBusy.set(false);this.exportError.set(error?.error?.error?.message_he??'לא ניתן לחשב תצוגה מקדימה. יש לרענן את ההצעה ולנסות שוב.');}});
+  }
+  reserveExport(proposal: ProposalDetail): void {
+    const actor=this.session.profile()?.user_id,preview=this.exportPreview();if(!actor||!preview||!proposal.head_sha||!proposal.capabilities.can_edit||this.exportBusy())return;
+    const related=this.exportRelatedIds().split(/[\s,]+/).map(id=>id.trim()).filter(Boolean);
+    const body={expected_head_sha:proposal.head_sha,scope:this.exportScope(),related_document_ids:this.exportScope()==='related'?related:[]};
+    this.exportBusy.set(true);this.exportError.set(null);this.exportMessage.set(null);
+    this.aiBundleApi.reserve(actor,proposal.proposal_id,crypto.randomUUID(),body).subscribe({next:ticket=>{this.exportTicket.set(ticket);this.exportStatus.set(null);this.exportBusy.set(false);this.exportMessage.set('הייצוא נשמר. בדקו את מצב ההכנה לקבלת החבילה.');},error:error=>{this.exportBusy.set(false);this.exportError.set(error?.error?.error?.message_he??'לא ניתן להתחיל את הייצוא. יש ליצור תצוגה מקדימה חדשה.');}});
+  }
+  checkExport(proposal: ProposalDetail): void {
+    const actor=this.session.profile()?.user_id,ticket=this.exportTicket();if(!actor||!ticket||!proposal.capabilities.can_edit||this.exportBusy())return;
+    this.exportBusy.set(true);this.exportError.set(null);
+    this.aiBundleApi.status(actor,proposal.proposal_id,ticket.bundle_id).subscribe({next:status=>{this.exportStatus.set(status);this.exportBusy.set(false);},error:error=>{this.exportBusy.set(false);this.exportError.set(error?.error?.error?.message_he??'לא ניתן לקרוא את מצב הייצוא.');}});
+  }
+  downloadExport(proposal: ProposalDetail): void {
+    const actor=this.session.profile()?.user_id,ticket=this.exportTicket();if(!actor||!ticket||!proposal.capabilities.can_edit||this.exportBusy())return;
+    this.exportBusy.set(true);this.exportError.set(null);
+    this.aiBundleApi.download(actor,proposal.proposal_id,ticket.bundle_id).subscribe({next:result=>{this.exportBusy.set(false);window.location.assign(result.url);},error:error=>{this.exportBusy.set(false);this.exportError.set(error?.error?.error?.message_he??'לא ניתן ליצור קישור להורדה.');}});
+  }
   loadImportPreview(proposal: string, actor: string, session: string): void {
     this.aiImportApi.preview(actor, proposal, session).subscribe({
       next: preview => { this.importPreview.set(preview); this.importSelection.set(Object.fromEntries(preview.actions.map(action => [action.action_id, true]))); this.importDeleteConfirmed.set({}); this.importBusy.set(false); },

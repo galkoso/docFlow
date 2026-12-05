@@ -31,12 +31,109 @@ pub(crate) struct ExportAccepted {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/v1/proposals/{proposal}/exports/preview",
+            post(preview),
+        )
         .route("/api/v1/proposals/{proposal}/exports", post(reserve))
         .route("/api/v1/proposals/{proposal}/exports/{bundle}", get(status))
         .route(
             "/api/v1/proposals/{proposal}/exports/{bundle}/download",
             post(download),
         )
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct ExportPreview {
+    scope: String,
+    document_count: usize,
+    referenced_asset_count: usize,
+    source_bytes: usize,
+    character_count: usize,
+    rough_token_estimate: usize,
+    estimated_uncompressed_archive_bytes: usize,
+    suggested_document_groups: Vec<Vec<String>>,
+}
+
+#[utoipa::path(post,path="/api/v1/proposals/{proposal}/exports/preview",operation_id="previewAiBundleExport",security(("sessionCookie"=[])),params(("proposal"=Uuid,Path),("X-Expected-Actor"=String,Header),("Origin"=String,Header),("X-XSRF-TOKEN"=String,Header)),request_body=ExportRequest,responses((status=200,body=ExportPreview),(status=400,body=ErrorBody),(status=401,body=ErrorBody),(status=403,body=ErrorBody),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=503,body=ErrorBody)))]
+pub(crate) async fn preview(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+    body: Result<Json<ExportRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let actor = match auth::authenticate(&state, &headers).await {
+        Ok(actor) => actor,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = auth::verify_actor(&headers, &actor) {
+        return error.into_response();
+    }
+    if let Err(error) = auth::verify_write(&state, &headers, &actor) {
+        return error.into_response();
+    }
+    let Ok(Path(proposal_id)) = path else {
+        return proposals::invalid_query();
+    };
+    let request = match body {
+        Ok(Json(request)) => request,
+        Err(_) => return export_problem(StatusCode::BAD_REQUEST, "INVALID_BUNDLE_EXPORT"),
+    };
+    let intent = BundleExportRequest {
+        proposal_id,
+        actor_id: actor.user_id,
+        expected_head_sha: request.expected_head_sha,
+        scope: request.scope,
+        related_document_ids: request.related_document_ids,
+    };
+    let lease = match PgAiBundles::new(state.database.clone())
+        .preview_export(&intent)
+        .await
+    {
+        Ok(lease) => lease,
+        Err(error) => return export_error(error),
+    };
+    let provider = match state.books.provider_for_worker(lease.repository_id).await {
+        Ok(provider) => provider,
+        Err(_) => return export_problem(StatusCode::SERVICE_UNAVAILABLE, "PROVIDER_UNAVAILABLE"),
+    };
+    let estimate = match specspace_infrastructure::bundle_assembly::estimate(
+        std::sync::Arc::new(
+            specspace_infrastructure::bundle_assembly::GitProviderBundleSource(provider),
+        ),
+        &lease,
+    )
+    .await
+    {
+        Ok(estimate) => estimate,
+        Err(specspace_infrastructure::bundle_assembly::BundleAssemblyError::InvalidSnapshot) => {
+            return export_problem(StatusCode::CONFLICT, "EXPORT_CONTEXT_CHANGED");
+        }
+        Err(specspace_infrastructure::bundle_assembly::BundleAssemblyError::TooLarge) => {
+            return export_problem(StatusCode::UNPROCESSABLE_ENTITY, "EXPORT_SIZE_LIMIT");
+        }
+        Err(_) => {
+            return export_problem(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "EXPORT_PREVIEW_UNAVAILABLE",
+            );
+        }
+    };
+    Json(ExportPreview {
+        scope: match intent.scope {
+            BundleScope::Full => "full",
+            BundleScope::Related => "related",
+        }
+        .into(),
+        document_count: estimate.document_count,
+        referenced_asset_count: estimate.referenced_asset_count,
+        source_bytes: estimate.source_bytes,
+        character_count: estimate.character_count,
+        rough_token_estimate: estimate.approximate_context_tokens,
+        estimated_uncompressed_archive_bytes: estimate.estimated_archive_bytes,
+        suggested_document_groups: estimate.suggested_document_groups,
+    })
+    .into_response()
 }
 
 #[utoipa::path(post,path="/api/v1/proposals/{proposal}/exports",operation_id="reserveAiBundleExport",security(("sessionCookie"=[])),params(("proposal"=Uuid,Path),("X-Expected-Actor"=String,Header),("Origin"=String,Header),("X-XSRF-TOKEN"=String,Header),("Idempotency-Key"=String,Header)),request_body=ExportRequest,responses((status=202,body=ExportAccepted),(status=400,body=ErrorBody),(status=401,body=ErrorBody),(status=403,body=ErrorBody),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=503,body=ErrorBody)))]
@@ -276,4 +373,33 @@ async fn download(
             None,
         ),
     }
+}
+
+fn export_error(error: BundleExportError) -> Response {
+    match error {
+        BundleExportError::Invalid => {
+            export_problem(StatusCode::BAD_REQUEST, "INVALID_BUNDLE_EXPORT")
+        }
+        BundleExportError::NotFound => export_problem(StatusCode::NOT_FOUND, "NOT_FOUND"),
+        BundleExportError::Forbidden => {
+            export_problem(StatusCode::FORBIDDEN, "PROPOSAL_EDIT_FORBIDDEN")
+        }
+        BundleExportError::Stale | BundleExportError::IdempotencyMismatch => {
+            export_problem(StatusCode::CONFLICT, "EXPORT_CONTEXT_CHANGED")
+        }
+        BundleExportError::Unavailable => export_problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "EXPORT_PREVIEW_UNAVAILABLE",
+        ),
+    }
+}
+
+fn export_problem(status: StatusCode, code: &'static str) -> Response {
+    proposals::problem(
+        status,
+        code,
+        "לא ניתן להכין אומדן ייצוא. יש לבדוק הרשאות ואת מצב הענף.",
+        status.is_server_error(),
+        None,
+    )
 }

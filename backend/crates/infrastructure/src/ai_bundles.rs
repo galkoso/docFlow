@@ -45,6 +45,7 @@ struct Existing {
 #[derive(FromRow)]
 struct ExportScope {
     organization_id: Uuid,
+    repository_id: Uuid,
     role: String,
     state: String,
     branch: String,
@@ -108,7 +109,7 @@ impl PgAiBundles {
             BundleExportError::Unavailable
         })?;
         let access: Option<ExportScope> = sqlx::query_as(
-            "SELECT p.organization_id,m.role,p.state,p.branch,p.base_sha,p.head_sha,g.policy_version FROM proposals p JOIN organizations g ON g.id=p.organization_id JOIN memberships m ON m.organization_id=p.organization_id JOIN users u ON u.id=m.user_id WHERE p.id=$1 AND m.user_id=$2 AND u.status='ACTIVE' AND (p.owner_id=$2 OR p.author_id=$2 OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=p.organization_id AND c.proposal_id=p.id AND c.user_id=$2 AND c.access='EDIT')) FOR UPDATE OF p",
+            "SELECT p.organization_id,p.repository_id,m.role,p.state,p.branch,p.base_sha,p.head_sha,g.policy_version FROM proposals p JOIN organizations g ON g.id=p.organization_id JOIN memberships m ON m.organization_id=p.organization_id JOIN users u ON u.id=m.user_id WHERE p.id=$1 AND m.user_id=$2 AND u.status='ACTIVE' AND (p.owner_id=$2 OR p.author_id=$2 OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=p.organization_id AND c.proposal_id=p.id AND c.user_id=$2 AND c.access='EDIT')) FOR UPDATE OF p",
         )
         .bind(request.proposal_id)
         .bind(request.actor_id)
@@ -117,6 +118,7 @@ impl PgAiBundles {
         .map_err(|_| BundleExportError::Unavailable)?;
         let Some(ExportScope {
             organization_id: org,
+            repository_id: _,
             role,
             state,
             branch,
@@ -192,6 +194,90 @@ impl PgAiBundles {
             job_id: job,
             state: "PREPARING".into(),
             replayed: false,
+        })
+    }
+
+    pub async fn preview_export(
+        &self,
+        request: &BundleExportRequest,
+    ) -> Result<BundleExportLease, BundleExportError> {
+        if request.proposal_id.is_nil()
+            || request.actor_id.is_nil()
+            || !valid_sha(&request.expected_head_sha)
+            || request.related_document_ids.len() > 1000
+            || (request.scope == BundleScope::Full && !request.related_document_ids.is_empty())
+            || (request.scope == BundleScope::Related && request.related_document_ids.is_empty())
+        {
+            return Err(BundleExportError::Invalid);
+        }
+        let mut related = request.related_document_ids.clone();
+        related.sort_by_key(|value| value.to_lowercase());
+        if related
+            .iter()
+            .any(|id| id.trim().is_empty() || id.len() > 200 || id.chars().any(char::is_control))
+            || related
+                .windows(2)
+                .any(|pair| pair[0].eq_ignore_ascii_case(&pair[1]))
+        {
+            return Err(BundleExportError::Invalid);
+        }
+        let access: Option<ExportScope> = sqlx::query_as(
+            "SELECT p.organization_id,p.repository_id,m.role,p.state,p.branch,p.base_sha,p.head_sha,g.policy_version FROM proposals p JOIN organizations g ON g.id=p.organization_id JOIN memberships m ON m.organization_id=p.organization_id JOIN users u ON u.id=m.user_id WHERE p.id=$1 AND m.user_id=$2 AND u.status='ACTIVE' AND (p.owner_id=$2 OR p.author_id=$2 OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=p.organization_id AND c.proposal_id=p.id AND c.user_id=$2 AND c.access='EDIT'))",
+        )
+        .bind(request.proposal_id)
+        .bind(request.actor_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| BundleExportError::Unavailable)?;
+        let Some(ExportScope {
+            organization_id,
+            repository_id,
+            role,
+            state,
+            branch,
+            base_sha,
+            head_sha,
+            policy_version,
+        }) = access
+        else {
+            return Err(BundleExportError::NotFound);
+        };
+        if role == "READER" {
+            return Err(BundleExportError::Forbidden);
+        }
+        let base_sha = base_sha.ok_or(BundleExportError::Stale)?;
+        if !matches!(
+            state.as_str(),
+            "DRAFT" | "IN_REVIEW" | "CHANGES_REQUESTED" | "APPROVED"
+        ) || head_sha.as_deref() != Some(request.expected_head_sha.as_str())
+            || !valid_sha(&base_sha)
+        {
+            return Err(BundleExportError::Stale);
+        }
+        let proposal_context: serde_json::Value = sqlx::query_scalar(
+            "SELECT jsonb_build_object('title',p.title,'description',p.description,'ui_impact',p.ui_impact,'ui_impact_reason',p.ui_impact_reason,'product_questions',COALESCE((SELECT jsonb_agg(item ORDER BY sequence) FROM (SELECT q.sequence,jsonb_build_object('id',q.id,'text',r.question_text,'blocking',r.blocking,'state',r.state,'answer',r.answer,'source',q.source) AS item FROM product_questions q JOIN LATERAL (SELECT question_text,blocking,state,answer FROM product_question_revisions WHERE organization_id=q.organization_id AND proposal_id=q.proposal_id AND question_id=q.id ORDER BY version DESC LIMIT 1) r ON true WHERE q.organization_id=p.organization_id AND q.proposal_id=p.id ORDER BY q.sequence DESC LIMIT 500) questions),'[]'::jsonb)) FROM proposals p WHERE p.organization_id=$1 AND p.id=$2",
+        )
+        .bind(organization_id)
+        .bind(request.proposal_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|_| BundleExportError::Unavailable)?;
+        Ok(BundleExportLease {
+            bundle_id: Uuid::new_v4(),
+            job_id: Uuid::new_v4(),
+            organization_id,
+            proposal_id: request.proposal_id,
+            repository_id,
+            actor_id: request.actor_id,
+            branch,
+            base_sha,
+            head_sha: request.expected_head_sha.clone(),
+            scope: request.scope,
+            related_document_ids: related,
+            policy_version,
+            proposal_context,
+            worker: Uuid::new_v4(),
+            attempt: 1,
         })
     }
 

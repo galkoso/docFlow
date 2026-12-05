@@ -40,6 +40,29 @@
   @if (proposal.head_sha) {<p><a class="button" [routerLink]="['/changes', proposal.proposal_id, 'book']" [queryParams]="{ commit: proposal.head_sha }">קריאת תוכן ההצעה</a></p>}
   @if (proposal.head_sha) {<p><a [routerLink]="['/changes', proposal.proposal_id, 'diff']">השוואת לפני ואחרי</a></p>}
   @if (proposal.capabilities.can_edit && ['DRAFT', 'IN_REVIEW', 'CHANGES_REQUESTED', 'APPROVED'].includes(proposal.state)) {
+    <section aria-label="ייצוא חבילת AI" class="ai-export">
+      <h2>הכנת חבילת עבודה ל־AI</h2>
+      <p>תחילה מוצגת הערכת גודל ותוכן. אומדן הטוקנים מקורב בלבד, והייצוא לעולם אינו מקצר תוכן.</p>
+      <label for="ai-export-scope">היקף</label>
+      <select id="ai-export-scope" [value]="exportScope()" (change)="setExportScope($any($event.target).value)">
+        <option value="full">כל מסמכי האפיון</option><option value="related">מסמכים קשורים בלבד</option>
+      </select>
+      @if (exportScope() === 'related') {<label for="ai-export-related">מזהי מסמכים, מופרדים בפסיקים או ברווחים</label><input id="ai-export-related" [value]="exportRelatedIds()" (input)="setExportRelatedIds($any($event.target).value)" autocomplete="off">}
+      <button type="button" (click)="previewExport(proposal)" [disabled]="exportBusy() || !proposal.head_sha">{{ exportBusy() ? 'מחשבים…' : 'חישוב תצוגה מקדימה' }}</button>
+      @if (exportPreview(); as preview) {
+        <dl><dt>מסמכים</dt><dd>{{ preview.document_count }}</dd><dt>תמונות מקומיות מקושרות</dt><dd>{{ preview.referenced_asset_count }}</dd>
+          <dt>גודל מקורות</dt><dd>{{ preview.source_bytes | number }} בתים</dd><dt>תווים בהקשר</dt><dd>{{ preview.character_count | number }}</dd>
+          <dt>אומדן טוקנים גס</dt><dd>כ־{{ preview.rough_token_estimate | number }}</dd><dt>גודל ZIP לא דחוס משוער</dt><dd>{{ preview.estimated_uncompressed_archive_bytes | number }} בתים</dd></dl>
+        @if (preview.suggested_document_groups.length > 1) {<p>מומלץ לפצל ל־{{ preview.suggested_document_groups.length }} קבוצות מסמכים כדי לעבוד בחלקים. החבילה השלמה עדיין זמינה ללא קיטוע.</p>}
+        @if (!exportTicket()) {<button type="button" (click)="reserveExport(proposal)" [disabled]="exportBusy()">הכנת ZIP מלא</button>}
+      }
+      @if (exportTicket()) {<p>מזהה חבילה: <bdi>{{ exportTicket()?.bundle_id }}</bdi></p><button type="button" (click)="checkExport(proposal)" [disabled]="exportBusy()">בדיקת מצב הכנה</button>}
+      @if (exportStatus(); as status) {<p role="status">מצב: {{ status.state }}@if (status.error_code) { · {{ status.error_code }}}</p>
+        @if (status.state === 'READY') {<button type="button" (click)="downloadExport(proposal)" [disabled]="exportBusy()">הורדת חבילת ZIP</button>}
+      }
+      @if (exportError(); as error) {<p role="alert">{{ error }}</p>}
+      @if (exportMessage(); as message) {<p role="status">{{ message }}</p>}
+    </section>
     <section aria-label="ייבוא תוצאת AI" class="ai-import">
       <h2>בדיקת תוצאת AI</h2>
       <p>הזן את מזהה חבילת הייצוא המתאימה להצעה זו והעלה את ZIP התוצאה. התצוגה המקדימה לא משנה את הענף.</p>

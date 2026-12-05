@@ -4241,6 +4241,129 @@
         ]
       }
     },
+    "/api/v1/proposals/{proposal}/exports/preview": {
+      "post": {
+        "tags": [
+          "crate::ai_bundle_exports"
+        ],
+        "operationId": "previewAiBundleExport",
+        "parameters": [
+          {
+            "name": "proposal",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Expected-Actor",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-XSRF-TOKEN",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/proposals/{proposal}/exports/{bundle}": {
       "get": {
         "tags": [
@@ -14232,6 +14355,57 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "ExportPreview": {
+        "type": "object",
+        "required": [
+          "scope",
+          "document_count",
+          "referenced_asset_count",
+          "source_bytes",
+          "character_count",
+          "rough_token_estimate",
+          "estimated_uncompressed_archive_bytes",
+          "suggested_document_groups"
+        ],
+        "properties": {
+          "character_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "document_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "estimated_uncompressed_archive_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "referenced_asset_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rough_token_estimate": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "scope": {
+            "type": "string"
+          },
+          "source_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "suggested_document_groups": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         }
       },

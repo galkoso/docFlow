@@ -5,6 +5,7 @@ import type { components } from './generated/schema';
 export type MergeHistoryItem = components['schemas']['MergeHistoryItem'];
 export type RestorationPreview = components['schemas']['RestorationPreview'];
 export type CreationAccepted = components['schemas']['CreationAccepted'];
+export type RestorationJobStatus = components['schemas']['RestorationJobStatus'];
 
 @Injectable({ providedIn: 'root' })
 export class HistoryApi {
@@ -21,5 +22,8 @@ export class HistoryApi {
       repository_id: repository, expected_main_sha: preview.current_main_sha, plan_fingerprint: preview.plan_fingerprint,
     }, { headers: { 'X-Expected-Actor': actor, 'Idempotency-Key': key,
       ...(csrf ? { 'X-XSRF-TOKEN': decodeURIComponent(csrf) } : {}) } });
+  }
+  restorationJob(job: string) {
+    return this.http.get<RestorationJobStatus>(`/api/v1/jobs/${encodeURIComponent(job)}/restoration`);
   }
 }

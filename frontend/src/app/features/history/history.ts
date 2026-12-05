@@ -2,10 +2,10 @@ import { ChangeDetectionStrategy, Component, effect, inject, signal, untracked }
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Subscription } from 'rxjs';
+import { Subscription, catchError, of, switchMap, takeWhile, timer } from 'rxjs';
 import { SessionState } from '../../core/auth/session-state';
 import { ProposalApi, ProposalChoices } from '../../core/api/proposal-api';
-import { HistoryApi, MergeHistoryItem, RestorationPreview } from '../../core/api/history-api';
+import { HistoryApi, MergeHistoryItem, RestorationJobStatus, RestorationPreview } from '../../core/api/history-api';
 
 function message(error: unknown): string {
   const value: unknown = error instanceof HttpErrorResponse ? error.error?.error?.message_he : null;
@@ -50,7 +50,11 @@ function message(error: unknown): string {
                     <ul>@for (change of plan.changes; track change.path) {<li><b>{{ change.action === 'delete' ? 'מחיקה' : 'שחזור' }}</b> · <code>{{ change.path }}</code></li>}</ul>
                     @if (!createdProposal()) {<button (click)="createProposal(item)" [disabled]="creating()">פתיחת הצעת שחזור</button>}
                     @if (creating()) {<p role="status">פותחים הצעת שחזור…</p>}
-                    @if (createdProposal(); as created) {<p role="status">ההצעה #{{ created.number }} נפתחה. מזהה המעקב: <code>{{ created.job_id }}</code></p>}
+                    @if (createdProposal(); as created) {
+                      <p role="status">ההצעה #{{ created.number }} · {{ jobStatusText() }}</p>
+                      @if (jobError()) {<p role="alert">{{ jobError() }} <button (click)="watchJob(created.job_id)">בדיקה מחדש</button></p>}
+                      @if (jobStatus()?.state === 'SUCCEEDED') {<a class="button" [routerLink]="['/proposals', created.proposal_id]">פתיחת ההצעה</a>}
+                    }
                     @if (createError()) {<p role="alert">{{ createError() }}</p>}
                   </div>
                 }
@@ -74,6 +78,7 @@ export class History {
   private readonly proposals = inject(ProposalApi);
   private readonly api = inject(HistoryApi);
   private requests = new Subscription();
+  private jobWatch?: Subscription;
   private lastProfile: unknown;
   readonly choices = signal<ProposalChoices | null>(null);
   readonly choicesError = signal<string | null>(null);
@@ -87,6 +92,16 @@ export class History {
   readonly previewError = signal<string | null>(null);
   readonly creating = signal(false);
   readonly createdProposal = signal<{ proposal_id: string; number: number; operation_id: string; job_id: string } | null>(null);
+  readonly jobStatus = signal<RestorationJobStatus | null>(null);
+  readonly jobError = signal<string | null>(null);
+  readonly jobStatusText = () => {
+    const status = this.jobStatus();
+    if (!status) return 'ממתינים ליצירת הענף וההצעה…';
+    if (status.state === 'SUCCEEDED') return 'הצעת השחזור מוכנה לבדיקה';
+    if (status.state === 'FAILED') return 'יצירת הצעת השחזור נכשלה';
+    if (status.state === 'RUNNING') return 'יוצרים ומאמתים את הצעת השחזור…';
+    return 'הצעת השחזור ממתינה לעיבוד…';
+  };
   readonly createError = signal<string | null>(null);
 
   constructor() {
@@ -96,7 +111,8 @@ export class History {
         if (profile !== this.lastProfile) {
           this.lastProfile = profile;
           this.requests.unsubscribe(); this.requests = new Subscription();
-          this.choices.set(null); this.repository.set(''); this.merges.set([]); this.previewResult.set(null);
+          this.jobWatch = undefined;
+          this.choices.set(null); this.repository.set(''); this.merges.set([]); this.previewResult.set(null); this.createdProposal.set(null); this.jobStatus.set(null); this.jobError.set(null);
           if (profile) this.loadChoices();
         }
       });
@@ -126,7 +142,8 @@ export class History {
   }
 
   preview(item: MergeHistoryItem): void {
-    const repository = this.repository(); this.selectedMerge.set(item.merge_commit_sha); this.previewResult.set(null); this.previewError.set(null); this.createdProposal.set(null); this.createError.set(null);
+    this.jobWatch?.unsubscribe(); this.jobWatch = undefined;
+    const repository = this.repository(); this.selectedMerge.set(item.merge_commit_sha); this.previewResult.set(null); this.previewError.set(null); this.createdProposal.set(null); this.jobStatus.set(null); this.jobError.set(null); this.createError.set(null);
     this.previewing.set(item.merge_commit_sha);
     this.requests.add(this.api.preview(repository, item.merge_commit_sha).subscribe({
       next: plan => { this.previewing.set(null); if (this.selectedMerge() === item.merge_commit_sha) this.previewResult.set(plan); },
@@ -141,8 +158,23 @@ export class History {
     if (!actor || !plan || this.creating() || this.selectedMerge() !== item.merge_commit_sha) return;
     this.creating.set(true); this.createError.set(null);
     this.requests.add(this.api.createProposal(item.merge_commit_sha, repository, plan, actor, crypto.randomUUID()).subscribe({
-      next: accepted => { this.creating.set(false); this.createdProposal.set(accepted); },
+      next: accepted => { this.creating.set(false); this.createdProposal.set(accepted); this.watchJob(accepted.job_id); },
       error: error => { this.creating.set(false); this.createError.set(message(error)); },
     }));
+  }
+
+  watchJob(job: string): void {
+    this.jobWatch?.unsubscribe();
+    this.jobError.set(null);
+    this.jobWatch = timer(0, 2500).pipe(
+      switchMap(() => this.api.restorationJob(job).pipe(catchError(error => {
+        this.jobError.set(message(error));
+        return of(null);
+      }))),
+      takeWhile(status => !status || !['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(status.state), true),
+    ).subscribe(status => {
+      if (status && this.createdProposal()?.job_id === job) { this.jobStatus.set(status); this.jobError.set(null); }
+    });
+    this.requests.add(this.jobWatch);
   }
 }

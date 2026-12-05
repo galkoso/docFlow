@@ -63,15 +63,25 @@ async fn job_status(
     if let Err(error) = auth::verify_actor(&headers, &actor) {
         return error.into_response();
     }
-    let row: Option<(Uuid, String, i32, Option<serde_json::Value>)> = sqlx::query_as(
+    let row: Option<(Uuid, String, i32, Option<serde_json::Value>)> = match sqlx::query_as(
         "SELECT j.id,j.state,j.attempts,j.result FROM jobs j JOIN proposal_restorations x ON x.job_id=j.id JOIN proposals p ON p.id=x.proposal_id AND p.organization_id=x.organization_id JOIN memberships m ON m.organization_id=x.organization_id AND m.user_id=$2 JOIN users u ON u.id=m.user_id WHERE j.id=$1 AND j.organization_id=p.organization_id AND u.status='ACTIVE' AND (x.actor_id=$2 OR m.role IN ('MAINTAINER','ADMIN') OR p.owner_id=$2 OR p.author_id=$2)",
     )
     .bind(job)
     .bind(actor.user_id)
     .fetch_optional(&state.database)
     .await
-    .ok()
-    .flatten();
+    {
+        Ok(row) => row,
+        Err(_) => {
+            return proposals::problem(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "UNAVAILABLE",
+                "לא ניתן לקרוא את מצב הפעולה כעת.",
+                true,
+                None,
+            );
+        }
+    };
     match row {
         Some((job_id, state, attempts, result)) => Json(RestorationJobStatus {
             job_id,

@@ -1512,6 +1512,11 @@ export interface components {
             new_head_sha?: string | null;
             observed_main_sha?: string | null;
         };
+        BundleCoverageIndex: {
+            /** @description One-based group number represented by this export bundle. */
+            group_number: number;
+            groups: string[][];
+        };
         /** @enum {string} */
         BundleScope: "full" | "related";
         Change: {
@@ -2124,6 +2129,7 @@ export interface components {
             suggested_document_groups: string[][];
         };
         ExportRequest: {
+            coverage_index?: components["schemas"]["BundleCoverageIndex"] | null;
             expected_head_sha: string;
             related_document_ids?: string[];
             scope: components["schemas"]["BundleScope"];

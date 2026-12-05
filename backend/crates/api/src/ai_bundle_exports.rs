@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
-use specspace_application::ai_bundle::BundleScope;
+use specspace_application::ai_bundle::{BundleCoverageIndex, BundleScope};
 use specspace_infrastructure::ai_bundles::{BundleExportError, BundleExportRequest, PgAiBundles};
 use uuid::Uuid;
 
@@ -18,6 +18,8 @@ pub(crate) struct ExportRequest {
     scope: BundleScope,
     #[serde(default)]
     related_document_ids: Vec<String>,
+    #[serde(default)]
+    coverage_index: Option<BundleCoverageIndex>,
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -144,6 +146,7 @@ pub(crate) async fn preview(
         expected_head_sha: request.expected_head_sha,
         scope: request.scope,
         related_document_ids: request.related_document_ids,
+        coverage_index: request.coverage_index,
     };
     let lease = match PgAiBundles::new(state.database.clone())
         .preview_export(&intent)
@@ -246,6 +249,7 @@ pub(crate) async fn reserve(
         expected_head_sha: request.expected_head_sha,
         scope: request.scope,
         related_document_ids: request.related_document_ids,
+        coverage_index: request.coverage_index,
     };
     match PgAiBundles::new(state.database.clone())
         .reserve(&intent, &key)

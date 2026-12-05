@@ -11,7 +11,7 @@ import { preparationError, stateLabel } from './proposal-labels';
 import { RefRefreshState } from './ref-refresh-state';
 import { BaseUpdateState } from './base-update-state';
 import { AiImportApi, type ImportFolderUpload, type ImportPreview } from '../../core/api/ai-import-api';
-import { AiBundleApi, type ExportAccepted, type ExportPreview, type ExportStatus } from '../../core/api/ai-bundle-api';
+import { AiBundleApi, type ExportAccepted, type ExportPreview, type ExportRequest, type ExportStatus } from '../../core/api/ai-bundle-api';
 
 @Component({
   selector: 'app-proposal-detail', imports: [DatePipe, DecimalPipe, RouterLink], providers: [ProposalDetailState, RefRefreshState, BaseUpdateState],
@@ -49,6 +49,7 @@ export class ProposalDetailPage implements OnDestroy {
   readonly importMessage = signal<string | null>(null);
   readonly exportScope = signal<'full' | 'related'>('full');
   readonly exportRelatedIds = signal('');
+  readonly exportCoverageIndex = signal<ExportRequest['coverage_index']>(undefined);
   readonly exportPreview = signal<ExportPreview | null>(null);
   readonly exportTicket = signal<ExportAccepted | null>(null);
   readonly exportStatus = signal<ExportStatus | null>(null);
@@ -103,9 +104,14 @@ export class ProposalDetailPage implements OnDestroy {
     } catch(error) {this.importBusy.set(false);this.importError.set(error instanceof Error?error.message:'לא ניתן לקרוא את תיקיית התוצאה.');}
   }
   private toBase64(bytes: Uint8Array): string { let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(binary); }
-  setExportScope(value: 'full' | 'related'): void { this.exportScope.set(value); this.exportPreview.set(null); this.exportTicket.set(null); this.exportStatus.set(null); }
-  setExportRelatedIds(value: string): void { this.exportRelatedIds.set(value); this.exportPreview.set(null); this.exportTicket.set(null); this.exportStatus.set(null); }
-  previewExportGroup(proposal: ProposalDetail, group: string[]): void { this.setExportScope('related'); this.setExportRelatedIds(group.join(', ')); this.previewExport(proposal); }
+  setExportScope(value: 'full' | 'related'): void { this.exportScope.set(value); this.exportCoverageIndex.set(undefined); this.exportPreview.set(null); this.exportTicket.set(null); this.exportStatus.set(null); }
+  setExportRelatedIds(value: string): void { this.exportRelatedIds.set(value); this.exportCoverageIndex.set(undefined); this.exportPreview.set(null); this.exportTicket.set(null); this.exportStatus.set(null); }
+  previewExportGroup(proposal: ProposalDetail, group: string[], groups: string[][], groupNumber: number): void {
+    this.setExportScope('related');
+    this.setExportRelatedIds(group.join(', '));
+    this.exportCoverageIndex.set({ groups, group_number: groupNumber });
+    this.previewExport(proposal);
+  }
   downloadCoverageIndex(proposal: ProposalDetail, groups: string[][]): void {
     const lines = [
       '# Shared AI review coverage index',
@@ -136,7 +142,7 @@ export class ProposalDetailPage implements OnDestroy {
   previewExport(proposal: ProposalDetail): void {
     const actor=this.session.profile()?.user_id;if(!actor||!proposal.capabilities.can_edit||!proposal.head_sha||this.exportBusy())return;
     const related=this.exportRelatedIds().split(/[\s,]+/).map(id=>id.trim()).filter(Boolean);
-    const body={expected_head_sha:proposal.head_sha,scope:this.exportScope(),related_document_ids:this.exportScope()==='related'?related:[]};
+    const body: ExportRequest={expected_head_sha:proposal.head_sha,scope:this.exportScope(),related_document_ids:this.exportScope()==='related'?related:[],...(this.exportCoverageIndex()?{coverage_index:this.exportCoverageIndex()}: {})};
     if(body.scope==='related'&&!related.length){this.exportError.set('יש להזין לפחות מזהה מסמך אחד עבור היקף קשור.');return;}
     this.exportBusy.set(true);this.exportError.set(null);this.exportMessage.set(null);this.exportPreview.set(null);this.exportTicket.set(null);this.exportStatus.set(null);
     this.aiBundleApi.preview(actor,proposal.proposal_id,body).subscribe({next:preview=>{this.exportPreview.set(preview);this.exportBusy.set(false);},error:error=>{this.exportBusy.set(false);this.exportError.set(error?.error?.error?.message_he??'לא ניתן לחשב תצוגה מקדימה. יש לרענן את ההצעה ולנסות שוב.');}});
@@ -144,7 +150,7 @@ export class ProposalDetailPage implements OnDestroy {
   reserveExport(proposal: ProposalDetail): void {
     const actor=this.session.profile()?.user_id,preview=this.exportPreview();if(!actor||!preview||!proposal.head_sha||!proposal.capabilities.can_edit||this.exportBusy())return;
     const related=this.exportRelatedIds().split(/[\s,]+/).map(id=>id.trim()).filter(Boolean);
-    const body={expected_head_sha:proposal.head_sha,scope:this.exportScope(),related_document_ids:this.exportScope()==='related'?related:[]};
+    const body: ExportRequest={expected_head_sha:proposal.head_sha,scope:this.exportScope(),related_document_ids:this.exportScope()==='related'?related:[],...(this.exportCoverageIndex()?{coverage_index:this.exportCoverageIndex()}: {})};
     this.exportBusy.set(true);this.exportError.set(null);this.exportMessage.set(null);
     this.aiBundleApi.reserve(actor,proposal.proposal_id,crypto.randomUUID(),body).subscribe({next:ticket=>{this.exportTicket.set(ticket);this.exportStatus.set(null);this.exportBusy.set(false);this.exportMessage.set('הייצוא נשמר. בדקו את מצב ההכנה לקבלת החבילה.');},error:error=>{this.exportBusy.set(false);this.exportError.set(error?.error?.error?.message_he??'לא ניתן להתחיל את הייצוא. יש ליצור תצוגה מקדימה חדשה.');}});
   }

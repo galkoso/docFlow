@@ -2,7 +2,10 @@
 //! Git and object storage work must happen only after this reservation commits.
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use specspace_application::{ai_bundle::BundleScope, proposal::IdempotencyKey};
+use specspace_application::{
+    ai_bundle::{BundleCoverageIndex, BundleScope},
+    proposal::IdempotencyKey,
+};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
@@ -34,6 +37,7 @@ pub struct BundleExportRequest {
     pub expected_head_sha: String,
     pub scope: BundleScope,
     pub related_document_ids: Vec<String>,
+    pub coverage_index: Option<BundleCoverageIndex>,
 }
 
 #[derive(FromRow)]
@@ -89,6 +93,10 @@ impl PgAiBundles {
             || request.actor_id.is_nil()
             || !valid_sha(&request.expected_head_sha)
             || request.related_document_ids.len() > 1000
+            || request.coverage_index.as_ref().is_some_and(|index| {
+                request.scope != BundleScope::Related
+                    || !index.validate_for_group(&request.related_document_ids)
+            })
         {
             return Err(BundleExportError::Invalid);
         }
@@ -118,6 +126,7 @@ impl PgAiBundles {
                     request.expected_head_sha.as_str(),
                     scope,
                     &related,
+                    &request.coverage_index,
                 ))
                 .map_err(|_| BundleExportError::Invalid)?,
             )
@@ -190,12 +199,17 @@ impl PgAiBundles {
             return Err(BundleExportError::Stale);
         }
         let base = base.expect("validated base SHA");
-        let proposal_context: serde_json::Value = sqlx::query_scalar(PROPOSAL_CONTEXT_SQL)
+        let mut proposal_context: serde_json::Value = sqlx::query_scalar(PROPOSAL_CONTEXT_SQL)
             .bind(org)
             .bind(request.proposal_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(|_| BundleExportError::Unavailable)?;
+        if let Some(index) = &request.coverage_index {
+            proposal_context["coverage_index_markdown"] = serde_json::Value::String(
+                index.render(request.proposal_id, &request.expected_head_sha),
+            );
+        }
         let bundle = Uuid::new_v4();
         let job = Uuid::new_v4();
         let audit = Uuid::new_v4();
@@ -327,6 +341,10 @@ impl PgAiBundles {
             || request.actor_id.is_nil()
             || !valid_sha(&request.expected_head_sha)
             || request.related_document_ids.len() > 1000
+            || request.coverage_index.as_ref().is_some_and(|index| {
+                request.scope != BundleScope::Related
+                    || !index.validate_for_group(&request.related_document_ids)
+            })
             || (request.scope == BundleScope::Full && !request.related_document_ids.is_empty())
             || (request.scope == BundleScope::Related && request.related_document_ids.is_empty())
         {
@@ -376,12 +394,17 @@ impl PgAiBundles {
         {
             return Err(BundleExportError::Stale);
         }
-        let proposal_context: serde_json::Value = sqlx::query_scalar(PROPOSAL_CONTEXT_SQL)
+        let mut proposal_context: serde_json::Value = sqlx::query_scalar(PROPOSAL_CONTEXT_SQL)
             .bind(organization_id)
             .bind(request.proposal_id)
             .fetch_one(&self.pool)
             .await
             .map_err(|_| BundleExportError::Unavailable)?;
+        if let Some(index) = &request.coverage_index {
+            proposal_context["coverage_index_markdown"] = serde_json::Value::String(
+                index.render(request.proposal_id, &request.expected_head_sha),
+            );
+        }
         Ok(BundleExportLease {
             bundle_id: Uuid::new_v4(),
             job_id: Uuid::new_v4(),

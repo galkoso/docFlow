@@ -70,7 +70,7 @@ real data is connected (DEC-01–15); this does not block local implementation.
 
 ## Stage 3 — external AI bundles
 
-- [ ] Versioned export instructions, manifests, full/restricted context and retention (AC-07).
+- [x] Versioned export instructions, manifests, full/restricted context and retention (AC-07 partial).
 - [ ] Private staging, ZIP/schema/path/hash/ID/catalog/link validation (AC-17).
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
@@ -98,6 +98,12 @@ Checkboxes represent verified work only.
 - Process roles: an isolated migrated database smoke run confirmed `api` serves
   liveness with zero workers, `worker` starts all 17 workers without an HTTP
   listener, and the default `all` role serves liveness while starting those workers.
+- Split AI export groups now accept a shared coverage index bound to proposal, export
+  head and ordered group membership. Preview and reservation pin the same rendered
+  index; each related ZIP includes it as a manifest-hashed context file and in the
+  combined reading aid. A frontend preview action supplies this index automatically.
+  The coverage index does not create a durable linked-export-set record, so group
+  exports remain separately reserved bundles.
 
 - Rust domain foundation: `cargo test --workspace` passes three behavioral tests
   for branch validation, case-insensitive reservation keys and path traversal

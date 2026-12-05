@@ -878,7 +878,7 @@ fn proposal_context_files(
     );
     let links = serde_json::to_vec_pretty(links_json).map_err(|_| BundleAssemblyError::Archive)?;
     let templates = "# Output templates\n\nNo reusable output templates are configured for this proposal. Follow the document structure and stable identifiers already present in the included specification.\n";
-    Ok(vec![
+    let mut files = vec![
         ("proposal/proposal.md".into(), proposal.into_bytes()),
         ("proposal/decisions.md".into(), decisions.into_bytes()),
         ("proposal/open-questions.json".into(), open_json),
@@ -888,7 +888,20 @@ fn proposal_context_files(
             "reference/output-templates.md".into(),
             templates.as_bytes().to_vec(),
         ),
-    ])
+    ];
+    if let Some(coverage_index) = context
+        .get("coverage_index_markdown")
+        .and_then(serde_json::Value::as_str)
+    {
+        if coverage_index.len() > 512 * 1024 {
+            return Err(BundleAssemblyError::TooLarge);
+        }
+        files.push((
+            "reference/coverage-index.md".into(),
+            coverage_index.as_bytes().to_vec(),
+        ));
+    }
+    Ok(files)
 }
 
 #[cfg(test)]
@@ -1180,6 +1193,56 @@ mod tests {
             .unwrap();
         assert!(links.contains("https://example.org/spec"));
         assert!(links.contains("guide"));
+    }
+
+    #[tokio::test]
+    async fn related_export_embeds_manifest_hashed_shared_coverage_index() {
+        let source: Arc<dyn BundleGitSource> = Arc::new(source());
+        let storage = Memory::default();
+        let mut export_lease = lease(BundleScope::Related);
+        let index = specspace_application::ai_bundle::BundleCoverageIndex {
+            groups: vec![vec!["DOC-A".into()], vec!["DOC-B".into()]],
+            group_number: 1,
+        };
+        export_lease.proposal_context["coverage_index_markdown"] =
+            serde_json::Value::String(index.render(export_lease.proposal_id, HEAD));
+        let expected = export_lease.proposal_context["coverage_index_markdown"]
+            .as_str()
+            .unwrap()
+            .as_bytes()
+            .to_vec();
+
+        let result = assemble(source, &storage, &export_lease).await.unwrap();
+        let objects = storage.objects.lock().unwrap();
+        let bytes = objects.get(&result.storage_key).unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let manifest: BundleManifest = serde_json::from_slice(&{
+            let mut out = Vec::new();
+            zip.by_name("manifest.json")
+                .unwrap()
+                .read_to_end(&mut out)
+                .unwrap();
+            out
+        })
+        .unwrap();
+        let entry = manifest
+            .context_files
+            .iter()
+            .find(|file| file.path == "reference/coverage-index.md")
+            .unwrap();
+        assert_eq!(entry.sha256, sha256(&expected));
+        let mut actual = Vec::new();
+        zip.by_name(&entry.path)
+            .unwrap()
+            .read_to_end(&mut actual)
+            .unwrap();
+        assert_eq!(actual, expected);
+        let mut combined = String::new();
+        zip.by_name("combined-context.md")
+            .unwrap()
+            .read_to_string(&mut combined)
+            .unwrap();
+        assert!(combined.contains("Current group: 1/2"));
     }
     #[tokio::test]
     async fn uncatalogued_markdown_blocks_export() {

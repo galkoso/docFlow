@@ -1,4 +1,7 @@
-use specspace_application::{ai_bundle::BundleScope, proposal::IdempotencyKey};
+use specspace_application::{
+    ai_bundle::{BundleCoverageIndex, BundleScope},
+    proposal::IdempotencyKey,
+};
 use specspace_infrastructure::ai_bundles::{BundleExportError, BundleExportRequest, PgAiBundles};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -59,6 +62,7 @@ fn request(f: &Fixture, ids: Vec<String>) -> BundleExportRequest {
             BundleScope::Related
         },
         related_document_ids: ids,
+        coverage_index: None,
     }
 }
 
@@ -90,6 +94,42 @@ async fn export_reservation_is_atomic_idempotent_and_head_pinned(pool: PgPool) {
     let rows: (i64, i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM export_bundles WHERE id=$1),(SELECT count(*) FROM audit_events WHERE entity_id=$2 AND action='AI_BUNDLE_EXPORT_RESERVED'),(SELECT count(*) FROM outbox WHERE entity_id=$2 AND event_type='AI_BUNDLE_EXPORT_RESERVED')")
         .bind(first.bundle_id).bind(f.proposal).fetch_one(&query_pool).await.unwrap();
     assert_eq!(rows, (1, 1, 1));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn related_group_export_pins_the_same_coverage_index_in_preview_and_worker_lease(
+    pool: PgPool,
+) {
+    let f = fixture(&pool).await;
+    let store = PgAiBundles::new(pool);
+    let mut request = request(&f, vec!["DOC-A".into()]);
+    request.coverage_index = Some(BundleCoverageIndex {
+        groups: vec![vec!["DOC-A".into()], vec!["DOC-B".into()]],
+        group_number: 1,
+    });
+    let preview = store.preview_export(&request).await.unwrap();
+    let preview_index = preview.proposal_context["coverage_index_markdown"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(preview_index.contains("Current group: 1/2"));
+
+    let key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
+    let accepted = store.reserve(&request, &key).await.unwrap();
+    let lease = store.claim(Uuid::new_v4()).await.unwrap().unwrap();
+    assert_eq!(lease.bundle_id, accepted.bundle_id);
+    assert_eq!(
+        lease.proposal_context["coverage_index_markdown"],
+        preview_index
+    );
+
+    let mut mismatched = request.clone();
+    mismatched.coverage_index.as_mut().unwrap().group_number = 2;
+    let mismatch_key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
+    assert_eq!(
+        store.reserve(&mismatched, &mismatch_key).await,
+        Err(BundleExportError::Invalid)
+    );
 }
 
 #[sqlx::test(migrations = "../../migrations")]

@@ -60,7 +60,7 @@
           <ol>
             @for (group of preview.suggested_document_groups; track $index) {
               <li><span>קבוצה {{ $index + 1 }}: {{ group.length }} מסמכים — <bdi>{{ group.join(', ') }}</bdi></span>
-                <button type="button" (click)="previewExportGroup(proposal, group)" [disabled]="exportBusy()">תצוגה מקדימה לקבוצה זו</button>
+                <button type="button" (click)="previewExportGroup(proposal, group, preview.suggested_document_groups, $index + 1)" [disabled]="exportBusy()">תצוגה מקדימה לקבוצה זו</button>
               </li>
             }
           </ol>

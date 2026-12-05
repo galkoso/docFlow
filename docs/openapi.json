@@ -12210,6 +12210,30 @@
           }
         }
       },
+      "BundleCoverageIndex": {
+        "type": "object",
+        "required": [
+          "groups",
+          "group_number"
+        ],
+        "properties": {
+          "group_number": {
+            "type": "integer",
+            "description": "One-based group number represented by this export bundle.",
+            "minimum": 0
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "BundleScope": {
         "type": "string",
         "enum": [
@@ -14552,6 +14576,16 @@
           "scope"
         ],
         "properties": {
+          "coverage_index": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BundleCoverageIndex"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expected_head_sha": {
             "type": "string"
           },

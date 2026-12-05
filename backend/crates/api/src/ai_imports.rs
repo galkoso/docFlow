@@ -834,6 +834,11 @@ pub(crate) async fn apply(
             },
             Err(_) => return problem(StatusCode::CONFLICT, "IMPORT_CATALOG_INVALID"),
         };
+    let original_catalog_order: Vec<String> = catalog
+        .documents
+        .iter()
+        .map(|entry| entry.document_id.clone())
+        .collect();
     let mut docs: std::collections::HashMap<String, (String, String)> = current
         .iter()
         .map(|d| (d.document_id.clone(), (d.path.clone(), d.markdown.clone())))
@@ -871,16 +876,15 @@ pub(crate) async fn apply(
             }
         }
     }
-    catalog.documents = docs
-        .iter()
-        .map(
-            |(id, (path, _))| specspace_document_engine::catalog::CatalogEntry {
-                document_id: id.clone(),
-                path: path.clone(),
-            },
-        )
-        .collect();
-    catalog.documents.sort_by(|a, b| a.path.cmp(&b.path));
+    catalog.documents = match catalog_after_import(
+        &original_catalog_order,
+        &plan.actions,
+        &request.action_ids,
+        &docs,
+    ) {
+        Some(entries) => entries,
+        None => return problem(StatusCode::CONFLICT, "IMPORT_CATALOG_INVALID"),
+    };
     let mut sources = Vec::new();
     for entry in &catalog.documents {
         let Some((_, text)) = docs.get(&entry.document_id) else {
@@ -1588,6 +1592,47 @@ async fn finalize_import_database(
     tx.commit().await.map_err(|_| "IMPORT_FINALIZE_PENDING")?;
     Ok(version)
 }
+fn catalog_after_import(
+    original_order: &[String],
+    actions: &[ai_import::PlannedAction],
+    selected_action_ids: &[String],
+    documents: &HashMap<String, (String, String)>,
+) -> Option<Vec<specspace_document_engine::catalog::CatalogEntry>> {
+    use ai_import::PlannedAction;
+
+    let mut ordered_ids: Vec<String> = original_order
+        .iter()
+        .filter(|id| documents.contains_key(*id))
+        .cloned()
+        .collect();
+    for (index, action) in actions.iter().enumerate() {
+        if !selected_action_ids
+            .iter()
+            .any(|selected| selected == &index.to_string())
+        {
+            continue;
+        }
+        if let PlannedAction::Create { document_id, .. } = action
+            && !ordered_ids.contains(document_id)
+        {
+            ordered_ids.push(document_id.clone());
+        }
+    }
+    if ordered_ids.len() != documents.len() {
+        return None;
+    }
+    ordered_ids
+        .into_iter()
+        .map(|document_id| {
+            let (path, _) = documents.get(&document_id)?;
+            Some(specspace_document_engine::catalog::CatalogEntry {
+                document_id,
+                path: path.clone(),
+            })
+        })
+        .collect()
+}
+
 fn render_actions(plan: &ai_import::ImportPlan, current: &[CurrentDocument]) -> Vec<PreviewAction> {
     use ai_import::PlannedAction::*;
     plan.actions
@@ -1841,6 +1886,50 @@ mod import_recovery_tests {
     use super::*;
     use specspace_git_adapter::{CommitMetadata, CommitReceipt, FileEntry, FileMode};
     use std::sync::Mutex;
+
+    #[test]
+    fn imported_catalog_keeps_book_order_and_appends_selected_creations() {
+        use ai_import::PlannedAction;
+
+        let original = vec!["DOC-C".into(), "DOC-A".into(), "DOC-B".into()];
+        let actions = vec![
+            PlannedAction::Rename {
+                from_path: "docs/c.md".into(),
+                path: "docs/renamed-c.md".into(),
+                document_id: "DOC-C".into(),
+                markdown: String::new(),
+            },
+            PlannedAction::Delete {
+                path: "docs/a.md".into(),
+                document_id: "DOC-A".into(),
+            },
+            PlannedAction::Create {
+                path: "docs/a-new.md".into(),
+                document_id: "DOC-D".into(),
+                markdown: String::new(),
+            },
+        ];
+        let selected = vec!["0".into(), "1".into(), "2".into()];
+        let documents = HashMap::from([
+            ("DOC-C".into(), ("docs/renamed-c.md".into(), String::new())),
+            ("DOC-B".into(), ("docs/b.md".into(), String::new())),
+            ("DOC-D".into(), ("docs/a-new.md".into(), String::new())),
+        ]);
+
+        let catalog = catalog_after_import(&original, &actions, &selected, &documents).unwrap();
+        let actual: Vec<_> = catalog
+            .iter()
+            .map(|entry| (entry.document_id.as_str(), entry.path.as_str()))
+            .collect();
+        assert_eq!(
+            actual,
+            vec![
+                ("DOC-C", "docs/renamed-c.md"),
+                ("DOC-B", "docs/b.md"),
+                ("DOC-D", "docs/a-new.md"),
+            ]
+        );
+    }
 
     struct Node {
         parents: Vec<specspace_git_adapter::CommitSha>,

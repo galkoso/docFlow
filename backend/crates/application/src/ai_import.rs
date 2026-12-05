@@ -954,6 +954,58 @@ mod tests {
     }
 
     #[test]
+    fn catalog_reorder_tracks_documents_created_by_the_same_result() {
+        let new_document = markdown("DOC-B", "B");
+        let files = HashMap::from([("files/docs/b.md".into(), new_document.clone().into_bytes())]);
+        let create_and_order = serde_json::json!({
+            "operations": [
+                {
+                    "action": "create",
+                    "path": "docs/b.md",
+                    "document_id": "DOC-B",
+                    "expected_export_sha256": null,
+                    "content_path": "files/docs/b.md",
+                    "reason": "Add the related section"
+                },
+                {
+                    "action": "reorder_catalog",
+                    "document_ids": ["DOC-B", "DOC-A"],
+                    "reason": "Place the new section before access rules"
+                }
+            ]
+        });
+        assert!(matches!(
+            run(create_and_order, files.clone()).unwrap().actions.as_slice(),
+            [
+                PlannedAction::Create { document_id, .. },
+                PlannedAction::ReorderCatalog { document_ids }
+            ] if document_id == "DOC-B" && document_ids == &["DOC-B", "DOC-A"]
+        ));
+
+        let incomplete_order = serde_json::json!({
+            "operations": [
+                {
+                    "action": "create",
+                    "path": "docs/b.md",
+                    "document_id": "DOC-B",
+                    "expected_export_sha256": null,
+                    "content_path": "files/docs/b.md",
+                    "reason": "Add the related section"
+                },
+                {
+                    "action": "reorder_catalog",
+                    "document_ids": ["DOC-A"],
+                    "reason": "Place the new section before access rules"
+                }
+            ]
+        });
+        assert_eq!(
+            run(incomplete_order, files).unwrap_err(),
+            ImportError::InvalidChanges
+        );
+    }
+
+    #[test]
     fn requires_reviewed_and_unreviewed_ids_to_partition_exported_documents() {
         let current = vec![CurrentDocument {
             document_id: "DOC-A".into(),

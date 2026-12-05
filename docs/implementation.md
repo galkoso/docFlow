@@ -3513,6 +3513,9 @@ Checkboxes represent verified work only.
   an idempotent provisioning proposal, operation, job, audit, outbox and
   immutable intent. The worker is started with the service, reconciles provider
   results by operation trailer, verifies the exact resulting tree, and only
-  then marks the proposal DRAFT. PostgreSQL is not configured in this workspace,
-  so the migration and worker recovery have not been exercised against a live
-  database/provider.
+  then marks the proposal DRAFT. The live SQLx migration test validates the
+  shared proposal-number sequence; a focused worker test enforces that only a
+  BRANCH_READY phase can authorize the commit write. A reclaimed COMMIT_STARTED
+  job only observes Git and defers if the operation receipt is not visible.
+  Provider-backed branch/commit recovery and the full reservation journal still
+  need dedicated PostgreSQL integration coverage.

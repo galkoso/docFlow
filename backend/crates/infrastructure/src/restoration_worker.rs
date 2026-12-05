@@ -180,6 +180,13 @@ impl RestorationWorker {
             self.journal.complete(lease, &commit, &committed_at).await?;
             return Ok(());
         }
+        if lease.phase() == Some("COMMIT_STARTED") {
+            return Err(TaskError::Stop(
+                "RESTORATION_RESULT_UNKNOWN",
+                Some(backoff(lease.attempts)),
+                true,
+            ));
+        }
 
         let current_main = provider.main_head().await.map_err(TaskError::Provider)?;
         if current_main != *lease.expected_main() {
@@ -233,7 +240,7 @@ impl RestorationWorker {
             phase = Some("BRANCH_READY");
         }
 
-        if phase == Some("BRANCH_READY") || phase == Some("COMMIT_STARTED") {
+        if commit_write_authorized(phase) {
             let branch_head = provider
                 .branch_head(lease.branch())
                 .await
@@ -609,4 +616,22 @@ fn provider_failure(error: GitError, attempts: i32) -> Failure {
 }
 fn backoff(attempts: i32) -> u32 {
     2u32.saturating_pow(attempts.clamp(1, 6) as u32).min(60)
+}
+
+fn commit_write_authorized(phase: Option<&str>) -> bool {
+    phase == Some("BRANCH_READY")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::commit_write_authorized;
+
+    #[test]
+    fn only_a_verified_ready_branch_can_start_a_commit_write() {
+        assert!(!commit_write_authorized(None));
+        assert!(!commit_write_authorized(Some("BRANCH_STARTED")));
+        assert!(commit_write_authorized(Some("BRANCH_READY")));
+        assert!(!commit_write_authorized(Some("COMMIT_STARTED")));
+        assert!(!commit_write_authorized(Some("COMMIT_VERIFIED")));
+    }
 }

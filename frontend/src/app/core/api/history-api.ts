@@ -6,6 +6,7 @@ export type MergeHistoryItem = components['schemas']['MergeHistoryItem'];
 export type RestorationPreview = components['schemas']['RestorationPreview'];
 export type CreationAccepted = components['schemas']['CreationAccepted'];
 export type RestorationJobStatus = components['schemas']['RestorationJobStatus'];
+export type RestorationRecoveryAccepted = components['schemas']['RestorationRecoveryAccepted'];
 
 @Injectable({ providedIn: 'root' })
 export class HistoryApi {
@@ -25,5 +26,11 @@ export class HistoryApi {
   }
   restorationJob(job: string) {
     return this.http.get<RestorationJobStatus>(`/api/v1/jobs/${encodeURIComponent(job)}/restoration`);
+  }
+  recoverRestoration(proposal: string, actor: string, requestId: string) {
+    const csrf = document.cookie.split('; ').find(cookie => cookie.startsWith('XSRF-TOKEN='))?.slice('XSRF-TOKEN='.length);
+    return this.http.post<RestorationRecoveryAccepted>(`/api/v1/proposals/${encodeURIComponent(proposal)}/restoration/recover`,
+      { request_id: requestId }, { headers: { 'X-Expected-Actor': actor,
+        ...(csrf ? { 'X-XSRF-TOKEN': decodeURIComponent(csrf) } : {}) } });
   }
 }

@@ -4,6 +4,21 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { HistoryApi } from './history-api';
 
 describe('History API', () => {
+  it('submits an actor-bound, CSRF-protected restoration recovery request', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const api = TestBed.inject(HistoryApi), http = TestBed.inject(HttpTestingController);
+    document.cookie = 'XSRF-TOKEN=csrf%2Btoken';
+    api.recoverRestoration('proposal/one', 'actor-id', 'request-id').subscribe();
+    const request = http.expectOne('/api/v1/proposals/proposal%2Fone/restoration/recover');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ request_id: 'request-id' });
+    expect(request.request.headers.get('X-Expected-Actor')).toBe('actor-id');
+    expect(request.request.headers.get('X-XSRF-TOKEN')).toBe('csrf+token');
+    request.flush({ proposal_id: 'proposal', request_id: 'request-id', replayed: false });
+    http.verify();
+    document.cookie = 'XSRF-TOKEN=; Max-Age=0';
+  });
+
   it('loads merge history and requests a read-only preview for an encoded repository and commit', () => {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     const api = TestBed.inject(HistoryApi), http = TestBed.inject(HttpTestingController);

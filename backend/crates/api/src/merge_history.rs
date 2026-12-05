@@ -1,14 +1,21 @@
 use crate::{AppState, ErrorBody, auth, proposals};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::get,
 };
+use serde::Deserialize;
 use serde::Serialize;
 use specspace_infrastructure::merges::MergeStoreError;
 use uuid::Uuid;
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct HistoryQuery {
+    repository_id: Uuid,
+}
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct MergeHistoryItem {
@@ -22,30 +29,40 @@ pub struct MergeHistoryItem {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route(
-        "/api/v1/repositories/{repository}/merge-history",
-        get(history),
-    )
+    Router::new().route("/api/v1/history", get(history))
 }
 
 #[utoipa::path(
     get,
-    path = "/api/v1/repositories/{repository}/merge-history",
+    path = "/api/v1/history",
     operation_id = "listMergeHistory",
     security(("sessionCookie" = [])),
-    params(("repository" = Uuid, Path)),
+    params(HistoryQuery),
     responses((status = 200, body = [MergeHistoryItem]), (status = 401, body = ErrorBody), (status = 404, body = ErrorBody), (status = 503, body = ErrorBody))
 )]
 async fn history(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
-    Path(repository): Path<Uuid>,
+    query: Result<Query<HistoryQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let actor = match auth::authenticate(&state, &headers).await {
         Ok(actor) => actor,
         Err(error) => return error.into_response(),
     };
-    match state.merges.history(actor.user_id, repository).await {
+    let Ok(Query(query)) = query else {
+        return proposals::problem(
+            StatusCode::BAD_REQUEST,
+            "INVALID_HISTORY_QUERY",
+            "יש לבחור מאגר תקין.",
+            false,
+            None,
+        );
+    };
+    match state
+        .merges
+        .history(actor.user_id, query.repository_id)
+        .await
+    {
         Ok(items) => Json(
             items
                 .into_iter()

@@ -8,7 +8,7 @@ describe('History API', () => {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     const api = TestBed.inject(HistoryApi), http = TestBed.inject(HttpTestingController);
     api.merges('repo/one').subscribe();
-    const list = http.expectOne('/api/v1/repositories/repo%2Fone/merge-history');
+    const list = http.expectOne(req => req.url === '/api/v1/history' && req.params.get('repository_id') === 'repo/one');
     expect(list.request.method).toBe('GET'); list.flush([]);
     api.preview('repo/one', 'sha/with?reserved').subscribe();
     const preview = http.expectOne('/api/v1/repositories/repo%2Fone/restorations/preview');

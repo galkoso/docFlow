@@ -9,7 +9,7 @@ export type RestorationPreview = components['schemas']['RestorationPreview'];
 export class HistoryApi {
   private readonly http = inject(HttpClient);
   merges(repository: string) {
-    return this.http.get<MergeHistoryItem[]>(`/api/v1/repositories/${encodeURIComponent(repository)}/merge-history`);
+    return this.http.get<MergeHistoryItem[]>('/api/v1/history', { params: { repository_id: repository } });
   }
   preview(repository: string, mergeCommitSha: string) {
     return this.http.post<RestorationPreview>(`/api/v1/repositories/${encodeURIComponent(repository)}/restorations/preview`, { merge_commit_sha: mergeCommitSha });

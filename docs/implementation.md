@@ -3486,7 +3486,7 @@ Checkboxes represent verified work only.
   rereads main after tree comparison and rejects a preview if its SHA moved
   during provider reads.
 
-- Authorized merge history read: `GET /api/v1/repositories/{repository}/merge-history`
+- Authorized merge history read: `GET /api/v1/history?repository_id=…`
   returns recent successful, journaled merges only when the caller is still an
   active organization member and the repository remains a registered GitHub
   repository on `main`. Each item carries the immutable merge SHA and the main

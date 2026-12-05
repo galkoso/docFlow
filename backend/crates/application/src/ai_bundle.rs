@@ -161,9 +161,10 @@ pub fn review_instructions(scope: BundleScope) -> String {
          what was unavailable, and every excluded or out-of-scope area. Do not claim\n\
          complete coverage from partial context.\n\n\
          If a shared coverage index is provided with this bundle, use it to identify\n\
-         the assigned group and its exact document boundary. Report that group and\n\
-         covered document IDs in result.json; do not mark documents from other groups\n\
-         as reviewed. A group result alone is not a full-book review.\n\n\
+         the assigned group and its exact document boundary. Name the group in the\n\
+         result.json summary and list its covered IDs in reviewed_document_ids; do not\n\
+         mark documents from other groups as reviewed.\n\
+         A group result alone is not a full-book review.\n\n\
          Review authorization, preconditions, states, loading, failures, partial success,\n\
          retries, concurrency, cancellation, and related flows when relevant. Cite each\n\
          conflict by document, stable section ID, and a short evidence excerpt. Mark an\n\

@@ -359,6 +359,17 @@ mod tests {
                 .unwrap()
                 .changes
         );
+        let digest = fingerprint("merge", "before", "main", &plan);
+        assert_eq!(
+            digest,
+            fingerprint(
+                "merge",
+                "before",
+                "main",
+                &plan_revert(&reversed_before, &reversed_merged, &reversed_current).unwrap()
+            )
+        );
+        assert_ne!(digest, fingerprint("merge", "before", "advanced", &plan));
     }
 
     #[test]

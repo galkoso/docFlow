@@ -3576,3 +3576,10 @@ Checkboxes represent verified work only.
   structured import of decisions/questions into their product tables, renewal from
   retained export snapshots, and end-to-end acceptance coverage. These gaps keep
   Stage 3 incomplete.
+
+- AI bundle retention: the service cleanup worker now deletes expired export ZIPs
+  after their seven-day retention and staged import results after 24 hours. Export
+  expiry transitions the durable bundle to EXPIRED only after object deletion, clears
+  the private storage key, and writes audit/outbox evidence while retaining the
+  manifest and source hashes. The migration-backed bundle suite passes. Snapshot-based
+  regeneration for a newly authorized download remains unimplemented.

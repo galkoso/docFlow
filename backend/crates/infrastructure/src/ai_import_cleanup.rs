@@ -23,6 +23,14 @@ impl AiImportCleanup {
                 removed += 1;
             }
         }
+        let rows = self.journal.expired_export_objects(100).await?;
+        for (id, key) in rows {
+            if self.storage.delete(&key).await.is_ok()
+                && self.journal.expire_export(id, &key).await?
+            {
+                removed += 1;
+            }
+        }
         Ok(removed)
     }
     pub async fn run(&self, mut stop: watch::Receiver<bool>) {

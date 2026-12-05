@@ -311,6 +311,52 @@ impl PgAiBundles {
         sqlx::query("UPDATE ai_import_sessions SET state='EXPIRED' WHERE id=$1 AND object_key=$2 AND state='READY' AND expires_at<=clock_timestamp()").bind(id).bind(key).execute(&self.pool).await.map_err(|_|BundleExportError::Unavailable)?;
         Ok(())
     }
+
+    pub async fn expired_export_objects(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<(Uuid, String)>, BundleExportError> {
+        if !(1..=500).contains(&limit) {
+            return Err(BundleExportError::Invalid);
+        }
+        sqlx::query_as("SELECT id,storage_key FROM export_bundles WHERE status='READY' AND expires_at<=clock_timestamp() AND storage_key IS NOT NULL ORDER BY expires_at,id LIMIT $1")
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|_| BundleExportError::Unavailable)
+    }
+
+    pub async fn expire_export(&self, id: Uuid, key: &str) -> Result<bool, BundleExportError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| BundleExportError::Unavailable)?;
+        let expired: Option<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+            "UPDATE export_bundles SET status='EXPIRED',storage_key=NULL WHERE id=$1 AND status='READY' AND expires_at<=clock_timestamp() AND storage_key=$2 RETURNING organization_id,proposal_id,actor_id",
+        )
+        .bind(id)
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| BundleExportError::Unavailable)?;
+        let Some((organization, proposal, actor)) = expired else {
+            tx.commit()
+                .await
+                .map_err(|_| BundleExportError::Unavailable)?;
+            return Ok(false);
+        };
+        sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,after_ref,result) VALUES($1,$2,$3,'AI_BUNDLE_EXPORT_EXPIRED',$4,$5,'ARCHIVE_DELETED')")
+            .bind(Uuid::new_v4()).bind(organization).bind(actor).bind(proposal).bind(id.to_string())
+            .execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
+        sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'AI_BUNDLE_EXPORT_EXPIRED',$3,$4)")
+            .bind(Uuid::new_v4()).bind(organization).bind(proposal).bind(serde_json::json!({"bundle_id":id,"state":"EXPIRED"}))
+            .execute(&mut *tx).await.map_err(|_| BundleExportError::Unavailable)?;
+        tx.commit()
+            .await
+            .map_err(|_| BundleExportError::Unavailable)?;
+        Ok(true)
+    }
 }
 
 #[derive(Clone, Debug, FromRow)]

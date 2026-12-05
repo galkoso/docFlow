@@ -35,8 +35,15 @@ from `backend`. It binds to `127.0.0.1:3000` by default; set
 `/api/v1/health/ready` checks PostgreSQL and returns 503 when unavailable.
 These are infrastructure endpoints; product routes are still being implemented.
 
-For local PostgreSQL, run `docker compose up -d --wait`. Copy `.env.example` to
-`.env` and load its values into your shell. From `backend`, run
+For local PostgreSQL and S3-compatible object storage, run
+`docker compose up -d --wait`. Compose starts PostgreSQL and a single-node Garage
+instance; Garage's S3 API is bound to `127.0.0.1:3900` and its admin UI to
+`127.0.0.1:3903`. Copy `.env.example` to `.env` and load its values into your
+shell before starting the API. The sample object-storage credentials and Garage
+admin tokens are for local development only. Garage's single-node setup is not a
+production storage topology; use a managed or redundant private object store for
+deployed environments. This uses the documented [Garage v2.6.0 Docker quick start](https://garagehq.deuxfleurs.fr/documentation/quick-start/).
+From `backend`, run
 `cargo run -p specspace-infrastructure --bin migrate` to apply migrations, and
 `cargo test --workspace --all-features --locked` to include PostgreSQL integration
 tests. Integration tests create and remove isolated databases; use a dedicated

@@ -7,7 +7,8 @@ all edge cases in section 22. The supplied requirements remain authoritative.
 
 - [x] Preserve the original specification without changes.
 - [x] Angular strict standalone application and Rust workspace; locked dependencies.
-- [ ] Local PostgreSQL and private S3-compatible storage; API/worker process roles.
+- [x] Local PostgreSQL and private S3-compatible object storage in Compose (development only).
+- [ ] Separately selectable API/worker process roles for deployed operation.
 - [ ] Editor feasibility: Hebrew, tables, images, stable IDs, protected unsupported blocks.
 - [ ] GitHub App feasibility: atomic commits, branches, PRs, required-check enforcement.
 - [ ] 20MiB book search including content outside the rendered DOM.
@@ -88,6 +89,12 @@ real data is connected (DEC-01–15); this does not block local implementation.
 ## Evidence
 
 Checkboxes represent verified work only.
+
+- Local infrastructure: Compose starts PostgreSQL and Garage `v2.6.0` with
+  loopback-only S3/admin ports, persistent data, and explicitly development-only
+  credentials. The Garage health check passes; `BundleStorage` using the configured
+  endpoint and secret references completed S3 PUT/GET/DELETE against it. This is a
+  single-node development store, not production redundancy or backup evidence.
 
 - Rust domain foundation: `cargo test --workspace` passes three behavioral tests
   for branch validation, case-insensitive reservation keys and path traversal

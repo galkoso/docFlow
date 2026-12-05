@@ -46,8 +46,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   phases. Started commits are never repeated; uncertain outcomes remain UNKNOWN.
   Exhausted uncertain commits now have an admin-only, idempotent recovery route with
   an audited eight-attempt observation window; the recorded write marker continues
-  to prohibit a second commit. Restoration still lacks dedicated PostgreSQL worker
-  recovery integration coverage.
+  to prohibit a second commit. PostgreSQL integration tests cover the admin gate and
+  missing-job rejection; the successful requeue/replay path still needs a fully
+  journaled `COMMIT_STARTED` fixture.
 - [x] Durable PLANNED/IMPLEMENTED/RELEASED decisions with domain-qualified
   Product/Development reviewer attestations, HTTPS evidence references, replay
   protection, audit/outbox and stale-snapshot invalidation (AC-20 partial).

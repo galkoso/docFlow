@@ -23,6 +23,42 @@ use uuid::Uuid;
 
 const MAX_UPLOAD: usize = 50 * 1024 * 1024;
 
+trait ImportRecoveryProvider: Send + Sync {
+    async fn commit_receipt(
+        &self,
+        commit: &specspace_git_adapter::CommitSha,
+    ) -> Result<specspace_git_adapter::CommitReceipt, specspace_git_adapter::GitError>;
+    async fn commit_metadata(
+        &self,
+        commit: &specspace_git_adapter::CommitSha,
+    ) -> Result<specspace_git_adapter::CommitMetadata, specspace_git_adapter::GitError>;
+    async fn list_files(
+        &self,
+        commit: &specspace_git_adapter::CommitSha,
+    ) -> Result<Vec<specspace_git_adapter::FileEntry>, specspace_git_adapter::GitError>;
+}
+
+impl<T: specspace_git_adapter::GitProvider + ?Sized> ImportRecoveryProvider for T {
+    async fn commit_receipt(
+        &self,
+        commit: &specspace_git_adapter::CommitSha,
+    ) -> Result<specspace_git_adapter::CommitReceipt, specspace_git_adapter::GitError> {
+        specspace_git_adapter::GitProvider::commit_receipt(self, commit).await
+    }
+    async fn commit_metadata(
+        &self,
+        commit: &specspace_git_adapter::CommitSha,
+    ) -> Result<specspace_git_adapter::CommitMetadata, specspace_git_adapter::GitError> {
+        specspace_git_adapter::GitProvider::commit_metadata(self, commit).await
+    }
+    async fn list_files(
+        &self,
+        commit: &specspace_git_adapter::CommitSha,
+    ) -> Result<Vec<specspace_git_adapter::FileEntry>, specspace_git_adapter::GitError> {
+        specspace_git_adapter::GitProvider::list_files(self, commit).await
+    }
+}
+
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FolderUpload {
@@ -602,10 +638,11 @@ pub(crate) async fn apply(
             Ok(v) => v,
             Err(_) => return problem(StatusCode::SERVICE_UNAVAILABLE, "IMPORT_RESULT_UNKNOWN"),
         };
-        if observed == expected
-            || !verify_recovered_import(
+        let imported_commit = if observed == expected {
+            None
+        } else {
+            find_recovered_import_commit(
                 provider.as_ref(),
-                &branch,
                 record.id,
                 actor.user_id,
                 &expected,
@@ -613,7 +650,11 @@ pub(crate) async fn apply(
                 &expected_tree,
             )
             .await
-        {
+        };
+        let Some(imported_commit) = imported_commit else {
+            return problem(StatusCode::CONFLICT, "IMPORT_RECONCILIATION_REQUIRED");
+        };
+        if provider.branch_head(&branch).await.ok().as_ref() != Some(&observed) {
             return problem(StatusCode::CONFLICT, "IMPORT_RECONCILIATION_REQUIRED");
         }
         if let Err(code) = finalize_import_database(
@@ -624,6 +665,7 @@ pub(crate) async fn apply(
             &expected_head,
             expected_version,
             &intent_digest,
+            imported_commit.as_str(),
             observed.as_str(),
         )
         .await
@@ -1332,43 +1374,47 @@ fn expected_import_tree(
     Ok(value)
 }
 
-async fn verify_recovered_import(
-    provider: &dyn specspace_git_adapter::GitProvider,
-    branch: &specspace_domain::BranchName,
+async fn find_recovered_import_commit<P: ImportRecoveryProvider + ?Sized>(
+    provider: &P,
     operation: Uuid,
     actor: Uuid,
     expected: &specspace_git_adapter::CommitSha,
-    commit: &specspace_git_adapter::CommitSha,
+    observed: &specspace_git_adapter::CommitSha,
     expected_tree: &[ExpectedTreeEntry],
-) -> bool {
+) -> Option<specspace_git_adapter::CommitSha> {
     use specspace_git_adapter::FileMode;
-    if provider.branch_head(branch).await.ok().as_ref() != Some(commit) {
-        return false;
+    let mut pending = std::collections::VecDeque::from([observed.clone()]);
+    let mut visited = std::collections::HashSet::new();
+    while let Some(cursor) = pending.pop_front() {
+        if !visited.insert(cursor.clone()) || cursor == *expected {
+            continue;
+        }
+        if visited.len() > 500 {
+            return None;
+        }
+        let receipt = provider.commit_receipt(&cursor).await.ok()?;
+        if receipt.matches_operation(operation, actor, expected) {
+            let entries = provider.list_files(&cursor).await.ok()?;
+            let mut actual: Vec<_> = entries
+                .into_iter()
+                .map(|entry| ExpectedTreeEntry {
+                    path: entry.path.as_str().to_owned(),
+                    blob_sha: entry.blob_sha.as_str().to_owned(),
+                    size: entry.size,
+                    mode: match entry.mode {
+                        FileMode::Regular => "REGULAR",
+                        FileMode::Executable => "EXECUTABLE",
+                    }
+                    .into(),
+                })
+                .collect();
+            actual.sort_by(|a, b| a.path.cmp(&b.path));
+            return (actual == expected_tree).then_some(cursor);
+        }
+        let metadata = provider.commit_metadata(&cursor).await.ok()?;
+        pending.extend(metadata.parents);
     }
-    let Ok(receipt) = provider.commit_receipt(commit).await else {
-        return false;
-    };
-    if !receipt.matches_operation(operation, actor, expected) {
-        return false;
-    }
-    let Ok(entries) = provider.list_files(commit).await else {
-        return false;
-    };
-    let mut actual: Vec<_> = entries
-        .into_iter()
-        .map(|entry| ExpectedTreeEntry {
-            path: entry.path.as_str().to_owned(),
-            blob_sha: entry.blob_sha.as_str().to_owned(),
-            size: entry.size,
-            mode: match entry.mode {
-                FileMode::Regular => "REGULAR",
-                FileMode::Executable => "EXECUTABLE",
-            }
-            .into(),
-        })
-        .collect();
-    actual.sort_by(|a, b| a.path.cmp(&b.path));
-    actual == expected_tree
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1381,6 +1427,7 @@ async fn finalize_import_database(
     expected_version: i64,
     digest: &str,
     commit: &str,
+    current_head: &str,
 ) -> Result<i64, &'static str> {
     let mut tx = state
         .database
@@ -1409,7 +1456,7 @@ async fn finalize_import_database(
     )
     .bind(record.proposal_id)
     .bind(organization)
-    .bind(commit)
+    .bind(current_head)
     .bind(expected_head)
     .bind(expected_version)
     .fetch_optional(&mut *tx)
@@ -1436,7 +1483,7 @@ async fn finalize_import_database(
         .map_err(|_| "IMPORT_FINALIZE_PENDING")?;
     sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'PROPOSAL_CONTENT_CHANGED',$3,$4)")
         .bind(Uuid::new_v4()).bind(organization).bind(record.proposal_id)
-        .bind(serde_json::json!({"operation_id":record.id,"before_head_sha":expected_head,"head_sha":commit,"proposal_version":version,"invalidate_review":true}))
+        .bind(serde_json::json!({"operation_id":record.id,"before_head_sha":expected_head,"head_sha":current_head,"import_commit_sha":commit,"proposal_version":version,"invalidate_review":true}))
         .execute(&mut *tx).await.map_err(|_| "IMPORT_FINALIZE_PENDING")?;
     tx.commit().await.map_err(|_| "IMPORT_FINALIZE_PENDING")?;
     Ok(version)
@@ -1601,6 +1648,7 @@ fn result_hash(result: &[u8], changes: &[u8], files: &HashMap<String, Vec<u8>>) 
     }
     format!("{:x}", digest.finalize())
 }
+
 fn import_error(error: ai_import::ImportError) -> Response {
     match error {
         ai_import::ImportError::UnsupportedSchema => proposals::problem(
@@ -1662,4 +1710,203 @@ async fn session_scope(
         return Err(proposals::invalid_query());
     };
     Ok((actor.user_id, proposal, session))
+}
+
+#[cfg(test)]
+mod import_recovery_tests {
+    use super::*;
+    use specspace_git_adapter::{CommitMetadata, CommitReceipt, FileEntry, FileMode};
+    use std::sync::Mutex;
+
+    struct Node {
+        parents: Vec<specspace_git_adapter::CommitSha>,
+        message: String,
+        files: Vec<FileEntry>,
+    }
+    #[derive(Default)]
+    struct History(Mutex<HashMap<String, Node>>);
+
+    impl ImportRecoveryProvider for History {
+        async fn commit_receipt(
+            &self,
+            commit: &specspace_git_adapter::CommitSha,
+        ) -> Result<CommitReceipt, specspace_git_adapter::GitError> {
+            let nodes = self.0.lock().unwrap();
+            let node = nodes
+                .get(commit.as_str())
+                .ok_or(specspace_git_adapter::GitError::FileMissing)?;
+            Ok(CommitReceipt {
+                sha: commit.clone(),
+                tree: specspace_git_adapter::CommitSha::parse("f".repeat(40)).unwrap(),
+                parents: node.parents.clone(),
+                committed_at: "2026-12-05T00:00:00Z".parse().unwrap(),
+                message: node.message.clone(),
+            })
+        }
+        async fn commit_metadata(
+            &self,
+            commit: &specspace_git_adapter::CommitSha,
+        ) -> Result<CommitMetadata, specspace_git_adapter::GitError> {
+            let nodes = self.0.lock().unwrap();
+            let node = nodes
+                .get(commit.as_str())
+                .ok_or(specspace_git_adapter::GitError::FileMissing)?;
+            Ok(CommitMetadata {
+                sha: commit.clone(),
+                committed_at: "2026-12-05T00:00:00Z".parse().unwrap(),
+                parents: node.parents.clone(),
+            })
+        }
+        async fn list_files(
+            &self,
+            commit: &specspace_git_adapter::CommitSha,
+        ) -> Result<Vec<FileEntry>, specspace_git_adapter::GitError> {
+            self.0
+                .lock()
+                .unwrap()
+                .get(commit.as_str())
+                .map(|node| node.files.clone())
+                .ok_or(specspace_git_adapter::GitError::FileMissing)
+        }
+    }
+
+    fn sha(byte: char) -> specspace_git_adapter::CommitSha {
+        specspace_git_adapter::CommitSha::parse(byte.to_string().repeat(40)).unwrap()
+    }
+    fn sha_text(commit: &specspace_git_adapter::CommitSha) -> String {
+        commit.as_str().to_owned()
+    }
+    fn file(blob: char) -> FileEntry {
+        FileEntry {
+            path: specspace_domain::RepositoryPath::parse("docs/a.md").unwrap(),
+            blob_sha: sha(blob),
+            size: 5,
+            mode: FileMode::Regular,
+        }
+    }
+
+    #[tokio::test]
+    async fn recovery_finds_exact_import_receipt_behind_unrelated_and_merge_commits() {
+        let expected = sha('a');
+        let imported = sha('b');
+        let observed = sha('c');
+        let side = sha('d');
+        let operation = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let history = History::default();
+        let valid_message = format!(
+            "Import reviewed AI result\n\nSpecSpace-Operation: {operation}\nSpecSpace-Actor: {actor}"
+        );
+        {
+            let mut nodes = history.0.lock().unwrap();
+            nodes.insert(
+                sha_text(&expected),
+                Node {
+                    parents: vec![],
+                    message: "base".into(),
+                    files: vec![file('e')],
+                },
+            );
+            nodes.insert(
+                sha_text(&imported),
+                Node {
+                    parents: vec![expected.clone()],
+                    message: valid_message,
+                    files: vec![file('f')],
+                },
+            );
+            nodes.insert(
+                sha_text(&side),
+                Node {
+                    parents: vec![expected],
+                    message: "unrelated".into(),
+                    files: vec![file('e')],
+                },
+            );
+            nodes.insert(
+                sha_text(&observed),
+                Node {
+                    parents: vec![imported.clone(), side],
+                    message: "merge unrelated work".into(),
+                    files: vec![file('f')],
+                },
+            );
+        }
+        let expected_tree = vec![ExpectedTreeEntry {
+            path: "docs/a.md".into(),
+            blob_sha: "f".repeat(40),
+            size: 5,
+            mode: "REGULAR".into(),
+        }];
+        assert_eq!(
+            find_recovered_import_commit(
+                &history,
+                operation,
+                actor,
+                &sha('a'),
+                &observed,
+                &expected_tree
+            )
+            .await,
+            Some(imported)
+        );
+    }
+
+    #[tokio::test]
+    async fn recovery_rejects_matching_operation_receipt_with_different_tree() {
+        let expected = sha('a');
+        let imported = sha('b');
+        let observed = sha('c');
+        let operation = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let history = History::default();
+        let message = format!(
+            "Import reviewed AI result\n\nSpecSpace-Operation: {operation}\nSpecSpace-Actor: {actor}"
+        );
+        {
+            let mut nodes = history.0.lock().unwrap();
+            nodes.insert(
+                sha_text(&expected),
+                Node {
+                    parents: vec![],
+                    message: "base".into(),
+                    files: vec![file('e')],
+                },
+            );
+            nodes.insert(
+                sha_text(&imported),
+                Node {
+                    parents: vec![expected.clone()],
+                    message,
+                    files: vec![file('f')],
+                },
+            );
+            nodes.insert(
+                sha_text(&observed),
+                Node {
+                    parents: vec![imported],
+                    message: "later".into(),
+                    files: vec![file('f')],
+                },
+            );
+        }
+        let wrong_tree = vec![ExpectedTreeEntry {
+            path: "docs/a.md".into(),
+            blob_sha: "1".repeat(40),
+            size: 5,
+            mode: "REGULAR".into(),
+        }];
+        assert_eq!(
+            find_recovered_import_commit(
+                &history,
+                operation,
+                actor,
+                &expected,
+                &observed,
+                &wrong_tree
+            )
+            .await,
+            None
+        );
+    }
 }

@@ -148,7 +148,7 @@ async fn merge(
     assert_eq!(number, 7);
     assert_eq!(body["sha"], HEAD);
     assert_eq!(body["merge_method"], "squash");
-    assert_eq!(body.as_object().unwrap().len(), 2);
+    assert_eq!(body.as_object().unwrap().len(), 4);
     state.merge_writes.lock().unwrap().push(body);
     if let Some(error) = failure(state.mode.load(Ordering::SeqCst)) {
         return error;

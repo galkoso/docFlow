@@ -3572,10 +3572,12 @@ Checkboxes represent verified work only.
   result schema errors report supported version 1.0. A durable apply intent stores
   the expected proposal version and complete expected Git tree before the write;
   retries reconcile an exact provider operation receipt and tree before finalizing
-  PostgreSQL, without repeating the write. Remaining gaps include reconciliation if
-  unrelated commits advance the branch after the import commit, structured import of
-  decisions/questions into their product tables, renewal from retained export
-  snapshots, and end-to-end acceptance coverage. These gaps keep
+  PostgreSQL, without repeating the write. If later commits advance the branch, recovery
+  now searches bounded ancestry for the exact operation receipt, verifies its complete
+  tree, rereads the branch tip and finalizes PostgreSQL to that current descendant head.
+  Remaining gaps include structured import of decisions/questions into their product
+  tables, renewal from retained export snapshots, and end-to-end acceptance coverage.
+  These remaining gaps keep
   Stage 3 incomplete.
 
 - AI bundle retention: the service cleanup worker now deletes expired export ZIPs
@@ -3591,8 +3593,7 @@ Checkboxes represent verified work only.
   server-owned manifest and included in combined context. The repository has no
   separate organization product-rules registry, reference registry, or reusable
   output-template source; their bundle files say so explicitly and direct the reviewer
-  to the included specification. Renewal, pre-generation size preview, and full
-  AC-07/08/09/17 coverage remain open.
+  to the included specification. Renewal and full AC-07/08/09/17 coverage remain open.
 
 - AI bundle references and media: export scans the selected baseline and proposal
   Markdown for approved hyperlink destinations and local hashed raster images. It
@@ -3601,6 +3602,9 @@ Checkboxes represent verified work only.
   PNG previews, and paired with their source hash and alt text in an asset manifest.
   At most 100 images and 20 MiB of source or preview bytes are included. The ZIP
   manifest hashes the link and image files; file-count telemetry now counts actual
-  ZIP entries. Focused extraction/assembly tests and the migration-backed bundle suite
-  pass. Renewal from pinned snapshots, pre-generation sizing/splitting UI, structured
-  import of AI questions/decisions, and end-to-end Stage 3 acceptance remain open.
+  ZIP entries. A read-only export preflight reports document/asset counts, source bytes,
+  characters, rough tokens and suggested document groups before reservation; the
+  proposal page can reserve, inspect and download a ready bundle. It does not yet
+  create a split set with a shared coverage index. Focused tests pass. Renewal from
+  pinned snapshots, structured import of AI questions/decisions, and end-to-end Stage 3
+  acceptance remain open.

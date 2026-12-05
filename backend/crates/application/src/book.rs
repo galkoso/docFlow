@@ -396,6 +396,7 @@ mod tests {
             Ok(specspace_git_adapter::CommitMetadata {
                 sha: commit.clone(),
                 committed_at: "2026-11-14T10:00:00Z".parse().unwrap(),
+                parents: vec![],
             })
         }
         async fn merge_into_branch(

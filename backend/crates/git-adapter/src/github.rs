@@ -693,6 +693,15 @@ impl GitProvider for GitHub {
         Ok(CommitMetadata {
             sha: commit.clone(),
             committed_at,
+            parents: data["parents"]
+                .as_array()
+                .ok_or(GitError::InvalidResponse)?
+                .iter()
+                .map(|parent| {
+                    CommitSha::parse(parent["sha"].as_str().ok_or(GitError::InvalidResponse)?)
+                        .map_err(|_| GitError::InvalidResponse)
+                })
+                .collect::<Result<_, _>>()?,
         })
     }
 
@@ -996,7 +1005,7 @@ mod tests {
             return Json(data);
         }
         Json(
-            json!({"sha": if state.mode.load(Ordering::SeqCst) == 5 { NEW } else { OLD }, "committer": {"date": "2026-11-14T10:00:00+02:00"}}),
+            json!({"sha": if state.mode.load(Ordering::SeqCst) == 5 { NEW } else { OLD }, "parents": [], "committer": {"date": "2026-11-14T10:00:00+02:00"}}),
         )
     }
 
@@ -1480,6 +1489,7 @@ mod tests {
         assert!(fixture.adapter.is_ancestor(&old, &old).await.unwrap());
         let info = fixture.adapter.commit_metadata(&old).await.unwrap();
         assert_eq!(info.committed_at.to_rfc3339(), "2026-11-14T08:00:00+00:00");
+        assert!(info.parents.is_empty());
         fixture.state.mode.store(5, Ordering::SeqCst);
         assert!(matches!(
             fixture.adapter.commit_metadata(&old).await,

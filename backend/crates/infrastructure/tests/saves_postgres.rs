@@ -286,6 +286,7 @@ impl GitProvider for Provider {
         Ok(CommitMetadata {
             sha: commit.clone(),
             committed_at: "2026-11-16T00:00:00Z".parse().unwrap(),
+            parents: vec![],
         })
     }
     async fn commit_receipt(&self, commit: &CommitSha) -> Result<CommitReceipt, GitError> {

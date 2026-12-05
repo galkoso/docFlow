@@ -142,6 +142,7 @@ impl GitProvider for Provider {
             }
             .parse()
             .unwrap(),
+            parents: vec![],
         })
     }
     async fn merge_into_branch(

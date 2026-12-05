@@ -115,6 +115,7 @@ pub struct MergeConflictEntry {
     pub theirs_blob: Option<CommitSha>,
 }
 
+#[derive(Clone)]
 pub struct FileEntry {
     pub path: RepositoryPath,
     pub blob_sha: CommitSha,
@@ -125,6 +126,7 @@ pub struct FileEntry {
 pub struct CommitMetadata {
     pub sha: CommitSha,
     pub committed_at: chrono::DateTime<chrono::Utc>,
+    pub parents: Vec<CommitSha>,
 }
 
 pub struct CommitRequest<'a> {

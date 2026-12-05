@@ -921,6 +921,7 @@ mod tests {
             Ok(CommitMetadata {
                 sha: sha.clone(),
                 committed_at: Utc::now(),
+                parents: vec![],
             })
         }
         async fn read_text(

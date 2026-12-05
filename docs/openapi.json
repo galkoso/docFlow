@@ -648,6 +648,68 @@
         ]
       }
     },
+    "/api/v1/jobs/{job}/restoration": {
+      "get": {
+        "tags": [
+          "crate::restoration_proposal"
+        ],
+        "operationId": "getRestorationJobStatus",
+        "parameters": [
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestorationJobStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "tags": [
@@ -15908,6 +15970,28 @@
             }
           }
         ]
+      },
+      "RestorationJobStatus": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "state",
+          "attempts"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "result": {},
+          "state": {
+            "type": "string"
+          }
+        }
       },
       "RestorationPreview": {
         "type": "object",

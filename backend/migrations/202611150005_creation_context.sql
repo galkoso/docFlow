@@ -1,5 +1,16 @@
 -- Form preparation consumes the same non-recycling sequence as final proposals.
 -- A number is a preview reservation, never a claim that a Git branch exists.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_class s
+    JOIN pg_namespace n ON n.oid=s.relnamespace
+    WHERE s.relkind='S' AND s.relname='proposals_number_seq'
+      AND n.nspname=current_schema()
+  ) THEN
+    EXECUTE format('CREATE SEQUENCE %I.proposals_number_seq OWNED BY %I.proposals.number', current_schema(), current_schema());
+  END IF;
+END $$;
 CREATE TABLE proposal_creation_contexts (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL REFERENCES organizations(id),

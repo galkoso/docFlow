@@ -81,6 +81,27 @@ impl RestorationWorker {
             Err(TaskError::Journal(RestorationJournalError::Unavailable)) => {
                 Err(RestorationJournalError::Unavailable)
             }
+            Err(TaskError::Stop(code, delay, uncertain))
+                if code == "RESTORATION_RESULT_UNKNOWN" && uncertain =>
+            {
+                let failure = Failure {
+                    code,
+                    delay,
+                    uncertain,
+                };
+                match self
+                    .journal
+                    .fail(&lease, failure.code, failure.delay, failure.uncertain)
+                    .await
+                {
+                    Ok(true) => Ok(RestorationWork::Deferred(lease.id)),
+                    Ok(false) => Ok(RestorationWork::Failed(lease.id)),
+                    Err(RestorationJournalError::LeaseLost) => {
+                        Ok(RestorationWork::LeaseLost(lease.id))
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             Err(error) => {
                 let failure = classify(error, lease.attempts);
                 match self
@@ -164,6 +185,17 @@ impl RestorationWorker {
         if current_main != *lease.expected_main() {
             return Err(TaskError::Stop("RESTORATION_MAIN_MOVED", None, false));
         }
+        if !provider
+            .is_ancestor(lease.merged_commit(), &current_main)
+            .await
+            .map_err(TaskError::Provider)?
+        {
+            return Err(TaskError::Stop(
+                "RESTORATION_SOURCE_NOT_ON_MAIN",
+                None,
+                false,
+            ));
+        }
 
         let mut phase = lease.phase();
         if phase.is_none() {
@@ -231,7 +263,13 @@ impl RestorationWorker {
                 actor_id: lease.actor(),
                 changes: &changes,
             };
-            let write_result = provider.commit(request).await;
+            let write_result = tokio::time::timeout(self.timeout, provider.commit(request)).await;
+            let write_result = match write_result {
+                Ok(result) => result,
+                Err(_) => {
+                    return Err(TaskError::Stop("RESTORATION_RESULT_UNKNOWN", None, true));
+                }
+            };
             if let Err(error) = &write_result
                 && !matches!(
                     error,

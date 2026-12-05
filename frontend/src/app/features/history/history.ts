@@ -86,7 +86,7 @@ export class History {
   readonly previewResult = signal<RestorationPreview | null>(null);
   readonly previewError = signal<string | null>(null);
   readonly creating = signal(false);
-  readonly createdProposal = signal<import('../../core/api/history-api').CreationAccepted | null>(null);
+  readonly createdProposal = signal<{ proposal_id: string; number: number; operation_id: string; job_id: string } | null>(null);
   readonly createError = signal<string | null>(null);
 
   constructor() {

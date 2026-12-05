@@ -27,7 +27,67 @@ pub struct RestoreProposalRequest {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/v1/history/{commit}/revert-proposal", post(create))
+    Router::new()
+        .route("/api/v1/history/{commit}/revert-proposal", post(create))
+        .route(
+            "/api/v1/jobs/{job}/restoration",
+            axum::routing::get(job_status),
+        )
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct RestorationJobStatus {
+    job_id: Uuid,
+    state: String,
+    attempts: i32,
+    result: Option<serde_json::Value>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/jobs/{job}/restoration",
+    operation_id = "getRestorationJobStatus",
+    security(("sessionCookie" = [])),
+    params(("job" = Uuid, Path)),
+    responses((status = 200, body = RestorationJobStatus), (status = 401, body = ErrorBody), (status = 404, body = ErrorBody), (status = 503, body = ErrorBody))
+)]
+async fn job_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(job): Path<Uuid>,
+) -> Response {
+    let actor = match auth::authenticate(&state, &headers).await {
+        Ok(actor) => actor,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = auth::verify_actor(&headers, &actor) {
+        return error.into_response();
+    }
+    let row: Option<(Uuid, String, i32, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT j.id,j.state,j.attempts,j.result FROM jobs j JOIN proposal_restorations x ON x.job_id=j.id JOIN proposals p ON p.id=x.proposal_id AND p.organization_id=x.organization_id JOIN memberships m ON m.organization_id=x.organization_id AND m.user_id=$2 JOIN users u ON u.id=m.user_id WHERE j.id=$1 AND j.organization_id=p.organization_id AND u.status='ACTIVE' AND (x.actor_id=$2 OR m.role IN ('MAINTAINER','ADMIN') OR p.owner_id=$2 OR p.author_id=$2)",
+    )
+    .bind(job)
+    .bind(actor.user_id)
+    .fetch_optional(&state.database)
+    .await
+    .ok()
+    .flatten();
+    match row {
+        Some((job_id, state, attempts, result)) => Json(RestorationJobStatus {
+            job_id,
+            state,
+            attempts,
+            result,
+        })
+        .into_response(),
+        None => proposals::problem(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "הפעולה המבוקשת אינה זמינה.",
+            false,
+            None,
+        ),
+    }
 }
 
 #[utoipa::path(

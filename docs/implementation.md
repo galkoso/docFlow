@@ -76,6 +76,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] Admin-controlled external export policy; disabling export advances the organization
   policy version and blocks new exports, renewals, downloads, staged imports and worker
   completion (SEC-06/AC-17 partial; internal hosting and production policy choice remain).
+- [x] Component coverage for bounded ZIP decoding and result planning: traversal,
+  symlink, duplicate/case-colliding and unsupported entries, high compression ratio,
+  entry-count limit, unlisted files, complete catalog reorder and overlapping edits
+  are rejected or surfaced (AC-17 partial; end-to-end acceptance remains open).
 - [ ] Private staging, ZIP/schema/path/hash/ID/catalog/link validation (AC-17).
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).

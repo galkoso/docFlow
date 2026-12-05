@@ -118,6 +118,45 @@ async fn disabled_external_export_policy_blocks_preview_and_reservation(pool: Pg
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn disabling_external_export_fences_in_flight_worker_publication(pool: PgPool) {
+    use specspace_infrastructure::ai_bundles::{BundleExportResult, BundleLeaseError};
+
+    let f = fixture(&pool).await;
+    let store = PgAiBundles::new(pool.clone());
+    let key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
+    let ticket = store.reserve(&request(&f, vec![]), &key).await.unwrap();
+    let lease = store.claim(Uuid::new_v4()).await.unwrap().unwrap();
+    sqlx::query("UPDATE organizations SET external_ai_export_enabled=false WHERE id=(SELECT organization_id FROM proposals WHERE id=$1)")
+        .bind(f.proposal)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!store.authorize(&lease).await.unwrap());
+    assert_eq!(
+        store
+            .complete(
+                &lease,
+                BundleExportResult {
+                    manifest: serde_json::json!({"bundle_id":ticket.bundle_id}),
+                    manifest_hash: "e".repeat(64),
+                    storage_key: format!("specspace/exports/{}.zip", ticket.bundle_id),
+                    archive_bytes: 100,
+                    file_count: 1,
+                    character_count: 10,
+                },
+            )
+            .await,
+        Err(BundleLeaseError::LeaseLost)
+    );
+    let status: String = sqlx::query_scalar("SELECT status FROM export_bundles WHERE id=$1")
+        .bind(ticket.bundle_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "PREPARING");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn related_group_export_pins_the_same_coverage_index_in_preview_and_worker_lease(
     pool: PgPool,
 ) {

@@ -80,6 +80,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   symlink, duplicate/case-colliding and unsupported entries, high compression ratio,
   entry-count limit, unlisted files, complete catalog reorder and overlapping edits
   are rejected or surfaced (AC-17 partial; end-to-end acceptance remains open).
+- [x] PostgreSQL coverage confirms disabled policy blocks preview/reservation and fences
+  already-running export workers before authorization or bundle publication.
 - [ ] Private staging, ZIP/schema/path/hash/ID/catalog/link validation (AC-17).
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).

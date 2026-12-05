@@ -120,6 +120,7 @@ async fn preview(
         Err(
             RevertPreparationError::Plan(_)
             | RevertPreparationError::MergeNotOnMain
+            | RevertPreparationError::MainAdvanced
             | RevertPreparationError::InvalidMergeCommit,
         ) => {
             return proposals::problem(

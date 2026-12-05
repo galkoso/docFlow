@@ -52,6 +52,7 @@ pub enum RevertPreparationError {
     Provider(GitError),
     InvalidMergeCommit,
     MergeNotOnMain,
+    MainAdvanced,
     Plan(RevertPlanError),
 }
 
@@ -97,6 +98,14 @@ pub async fn prepare_revert(
         .await
         .map_err(RevertPreparationError::Provider)?;
     let plan = plan_revert(&before, &merged, &current).map_err(RevertPreparationError::Plan)?;
+    if provider
+        .main_head()
+        .await
+        .map_err(RevertPreparationError::Provider)?
+        != current_main
+    {
+        return Err(RevertPreparationError::MainAdvanced);
+    }
     Ok(RevertPreparation {
         merged_commit: merged_commit.clone(),
         before_commit,

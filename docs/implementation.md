@@ -3482,7 +3482,9 @@ Checkboxes represent verified work only.
   of current main, and load parent/merge/main trees before invoking the bounded
   planner. Tree indexing also rejects case-insensitive path collisions. This
   is now called by an authorized read-only preview route. Proposal creation,
-  worker journaling and restore application remain outstanding.
+  worker journaling and restore application remain outstanding. The planner
+  rereads main after tree comparison and rejects a preview if its SHA moved
+  during provider reads.
 
 - Authorized merge history read: `GET /api/v1/repositories/{repository}/merge-history`
   returns recent successful, journaled merges only when the caller is still an

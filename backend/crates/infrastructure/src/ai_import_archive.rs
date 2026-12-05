@@ -170,4 +170,67 @@ mod tests {
         ]);
         assert_eq!(decode(&extra).unwrap_err(), ArchiveError::UnsupportedEntry);
     }
+
+    #[test]
+    fn rejects_case_insensitive_duplicate_entries() {
+        let duplicate = zip(&[
+            ("result.json", b"{}"),
+            ("RESULT.JSON", b"{}"),
+            ("changes.json", b"{}"),
+        ]);
+        assert_eq!(
+            decode(&duplicate).unwrap_err(),
+            ArchiveError::DuplicateEntry
+        );
+    }
+
+    #[test]
+    fn rejects_symlink_entries() {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in [
+            ("result.json", b"{}".as_slice()),
+            ("changes.json", b"{}".as_slice()),
+        ] {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(content).unwrap();
+        }
+        writer
+            .add_symlink(
+                "files/docs/link.md",
+                "target.md",
+                SimpleFileOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            decode(&writer.finish().unwrap().into_inner()).unwrap_err(),
+            ArchiveError::UnsupportedEntry
+        );
+    }
+
+    #[test]
+    fn rejects_high_compression_ratio_and_excessive_entry_count() {
+        let bomb = zip(&[
+            ("result.json", b"{}"),
+            ("changes.json", b"{}"),
+            ("files/docs/a.md", &vec![b'a'; 32 * 1024]),
+        ]);
+        assert_eq!(decode(&bomb).unwrap_err(), ArchiveError::CompressionRatio);
+
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..=MAX_ENTRIES {
+            writer
+                .start_file(
+                    format!("files/docs/{index}.md"),
+                    SimpleFileOptions::default(),
+                )
+                .unwrap();
+            writer.write_all(b"x").unwrap();
+        }
+        assert_eq!(
+            decode(&writer.finish().unwrap().into_inner()).unwrap_err(),
+            ArchiveError::TooManyEntries
+        );
+    }
 }

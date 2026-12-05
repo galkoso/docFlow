@@ -3650,6 +3650,10 @@ Checkboxes represent verified work only.
   branch before accepting an upload, in addition to its READY/retention and actor
   checks. A PostgreSQL integration test changes policy after staging and verifies
   the stale bundle cannot start another import session.
+- AI result ZIP decoder tests now exercise case-insensitive duplicate entries,
+  actual symlink entries, high compression ratios and excessive entry counts, in
+  addition to traversal and unsupported-file rejection. All four focused decoder
+  tests pass; provider-level and complete AC-17 acceptance remain open.
 
 - AI import question and decision suggestions: schema 1.0 open-question files are
   checked for proposal/export identity, bounded text, supported pending states and

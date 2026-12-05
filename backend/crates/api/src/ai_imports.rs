@@ -866,6 +866,7 @@ pub(crate) async fn apply(
             Delete { document_id, .. } => {
                 docs.remove(document_id);
             }
+            ReorderCatalog { .. } => {}
             Rename {
                 path,
                 document_id,
@@ -1003,6 +1004,7 @@ pub(crate) async fn apply(
                     content: markdown.as_bytes().to_vec(),
                 });
             }
+            ReorderCatalog { .. } => {}
         }
     }
     let catalog_content = match serde_json::to_vec_pretty(&catalog) {
@@ -1600,11 +1602,27 @@ fn catalog_after_import(
 ) -> Option<Vec<specspace_document_engine::catalog::CatalogEntry>> {
     use ai_import::PlannedAction;
 
-    let mut ordered_ids: Vec<String> = original_order
-        .iter()
-        .filter(|id| documents.contains_key(*id))
-        .cloned()
-        .collect();
+    let explicit_order = actions.iter().enumerate().find_map(|(index, action)| {
+        if !selected_action_ids
+            .iter()
+            .any(|selected| selected == &index.to_string())
+        {
+            return None;
+        }
+        if let PlannedAction::ReorderCatalog { document_ids } = action {
+            Some(document_ids.clone())
+        } else {
+            None
+        }
+    });
+    let has_explicit_order = explicit_order.is_some();
+    let mut ordered_ids: Vec<String> = explicit_order.unwrap_or_else(|| {
+        original_order
+            .iter()
+            .filter(|id| documents.contains_key(*id))
+            .cloned()
+            .collect()
+    });
     for (index, action) in actions.iter().enumerate() {
         if !selected_action_ids
             .iter()
@@ -1612,13 +1630,19 @@ fn catalog_after_import(
         {
             continue;
         }
-        if let PlannedAction::Create { document_id, .. } = action
+        if !has_explicit_order
+            && let PlannedAction::Create { document_id, .. } = action
             && !ordered_ids.contains(document_id)
         {
             ordered_ids.push(document_id.clone());
         }
     }
-    if ordered_ids.len() != documents.len() {
+    let ordered_set: std::collections::HashSet<_> = ordered_ids.iter().collect();
+    if ordered_set.len() != documents.len()
+        || documents
+            .keys()
+            .any(|document_id| !ordered_set.contains(document_id))
+    {
         return None;
     }
     ordered_ids
@@ -1644,33 +1668,70 @@ fn render_actions(plan: &ai_import::ImportPlan, current: &[CurrentDocument]) -> 
                     path,
                     document_id,
                     markdown,
-                } => ("create", path, None, document_id, Some(markdown)),
+                } => (
+                    "create",
+                    path.clone(),
+                    None,
+                    document_id.clone(),
+                    Some(markdown.clone()),
+                ),
                 Update {
                     path,
                     document_id,
                     markdown,
-                } => ("update", path, None, document_id, Some(markdown)),
-                Delete { path, document_id } => ("delete", path, None, document_id, None),
+                } => (
+                    "update",
+                    path.clone(),
+                    None,
+                    document_id.clone(),
+                    Some(markdown.clone()),
+                ),
+                Delete { path, document_id } => {
+                    ("delete", path.clone(), None, document_id.clone(), None)
+                }
                 Rename {
                     from_path,
                     path,
                     document_id,
                     markdown,
-                } => ("rename", path, Some(from_path), document_id, Some(markdown)),
+                } => (
+                    "rename",
+                    path.clone(),
+                    Some(from_path.clone()),
+                    document_id.clone(),
+                    Some(markdown.clone()),
+                ),
+                ReorderCatalog { document_ids } => (
+                    "catalog order",
+                    ".specspace/catalog.json".to_owned(),
+                    None,
+                    "BOOK".to_owned(),
+                    Some(document_ids.join(" → ")),
+                ),
             };
-            let before = current
-                .iter()
-                .find(|doc| doc.document_id == *id)
-                .map(|doc| doc.markdown.clone());
+            let before = if kind == "catalog order" {
+                Some(
+                    current
+                        .iter()
+                        .map(|doc| doc.document_id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" → "),
+                )
+            } else {
+                current
+                    .iter()
+                    .find(|doc| doc.document_id == id)
+                    .map(|doc| doc.markdown.clone())
+            };
             let action_id = format!("{}", i);
             PreviewAction {
                 action_id,
                 action: kind.into(),
-                path: path.clone(),
-                from_path: from.cloned(),
-                document_id: id.clone(),
+                path,
+                from_path: from,
+                document_id: id,
                 before,
-                after: after.cloned(),
+                after,
                 requires_delete_confirmation: kind == "delete",
             }
         })
@@ -1709,6 +1770,7 @@ fn conflict_details(
                     ..
                 } => (document_id, from_path, Some(content_path)),
                 Create { .. } => (String::new(), String::new(), None),
+                ReorderCatalog { .. } => return None,
             };
             if change_path != path {
                 return None;
@@ -1748,6 +1810,13 @@ fn plan_digest(plan: &ai_import::ImportPlan, head: &str) -> String {
                 hash.update(path);
                 hash.update(document_id);
                 hash.update(markdown)
+            }
+            ai_import::PlannedAction::ReorderCatalog { document_ids } => {
+                hash.update(b"catalog-order");
+                for document_id in document_ids {
+                    hash.update((document_id.len() as u64).to_be_bytes());
+                    hash.update(document_id);
+                }
             }
             ai_import::PlannedAction::Update {
                 path,
@@ -1928,6 +1997,33 @@ mod import_recovery_tests {
                 ("DOC-B", "docs/b.md"),
                 ("DOC-D", "docs/a-new.md"),
             ]
+        );
+    }
+
+    #[test]
+    fn selected_catalog_reorder_applies_only_to_the_complete_resulting_book() {
+        use ai_import::PlannedAction;
+
+        let actions = vec![PlannedAction::ReorderCatalog {
+            document_ids: vec!["DOC-B".into(), "DOC-A".into()],
+        }];
+        let documents = HashMap::from([
+            ("DOC-A".into(), ("docs/a.md".into(), String::new())),
+            ("DOC-B".into(), ("docs/b.md".into(), String::new())),
+        ]);
+        let reordered = catalog_after_import(
+            &["DOC-A".into(), "DOC-B".into()],
+            &actions,
+            &["0".into()],
+            &documents,
+        )
+        .unwrap();
+        assert_eq!(reordered[0].document_id, "DOC-B");
+        assert_eq!(reordered[1].document_id, "DOC-A");
+
+        let incomplete = HashMap::from([("DOC-A".into(), ("docs/a.md".into(), String::new()))]);
+        assert!(
+            catalog_after_import(&["DOC-A".into()], &actions, &["0".into()], &incomplete).is_none()
         );
     }
 

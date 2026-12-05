@@ -36,6 +36,11 @@ pub struct Changes {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ChangeOperation {
+    #[serde(rename = "reorder_catalog")]
+    ReorderCatalog {
+        document_ids: Vec<String>,
+        reason: String,
+    },
     Create {
         path: String,
         document_id: String,
@@ -84,6 +89,9 @@ pub struct ExportedDocument {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlannedAction {
+    ReorderCatalog {
+        document_ids: Vec<String>,
+    },
     Create {
         path: String,
         document_id: String,
@@ -239,8 +247,31 @@ pub fn plan(
     let mut seen_paths = HashSet::new();
     let mut used_files = HashSet::new();
     let mut actions = Vec::new();
+    let mut catalog_order = None;
     for operation in changes.operations {
+        let operation = match operation {
+            ChangeOperation::ReorderCatalog {
+                document_ids,
+                reason,
+            } => {
+                if catalog_order.is_some()
+                    || !valid_reason(&reason)
+                    || document_ids.len() > 1000
+                    || document_ids
+                        .iter()
+                        .any(|id| !crate::draft::valid_document_id(id))
+                    || document_ids.iter().collect::<HashSet<_>>().len() != document_ids.len()
+                {
+                    return Err(ImportError::InvalidChanges);
+                }
+                catalog_order = Some(document_ids.clone());
+                actions.push(PlannedAction::ReorderCatalog { document_ids });
+                continue;
+            }
+            other => other,
+        };
         let (id, path, from_path, content_path, expected, action) = match operation {
+            ChangeOperation::ReorderCatalog { .. } => unreachable!("handled above"),
             ChangeOperation::Create {
                 path,
                 document_id,
@@ -437,6 +468,26 @@ pub fn plan(
             },
             _ => return Err(ImportError::InvalidChanges),
         });
+    }
+    if let Some(order) = catalog_order {
+        let mut final_ids: HashSet<String> = current
+            .iter()
+            .map(|document| document.document_id.clone())
+            .collect();
+        for action in &actions {
+            match action {
+                PlannedAction::Create { document_id, .. } => {
+                    final_ids.insert(document_id.clone());
+                }
+                PlannedAction::Delete { document_id, .. } => {
+                    final_ids.remove(document_id);
+                }
+                _ => {}
+            }
+        }
+        if order.iter().cloned().collect::<HashSet<_>>() != final_ids {
+            return Err(ImportError::InvalidChanges);
+        }
     }
     if let Some(extra) = files.keys().find(|path| {
         !used_files.contains(*path)
@@ -868,6 +919,38 @@ mod tests {
             run(changes("docs/a.md"), files),
             Err(ImportError::ExtraFile(_))
         ));
+    }
+
+    #[test]
+    fn accepts_only_complete_valid_catalog_reorders() {
+        let valid = serde_json::json!({
+            "operations": [{
+                "action": "reorder_catalog",
+                "document_ids": ["DOC-A"],
+                "reason": "Keep the requested reading sequence"
+            }]
+        });
+        assert!(matches!(
+            run(valid, HashMap::new()).unwrap().actions.as_slice(),
+            [PlannedAction::ReorderCatalog { document_ids }] if document_ids == &["DOC-A"]
+        ));
+        for document_ids in [
+            serde_json::json!(["DOC-MISSING"]),
+            serde_json::json!(["DOC-A", "DOC-A"]),
+            serde_json::json!(["doc-a"]),
+        ] {
+            let invalid = serde_json::json!({
+                "operations": [{
+                    "action": "reorder_catalog",
+                    "document_ids": document_ids,
+                    "reason": "Keep the requested reading sequence"
+                }]
+            });
+            assert_eq!(
+                run(invalid, HashMap::new()).unwrap_err(),
+                ImportError::InvalidChanges
+            );
+        }
     }
 
     #[test]

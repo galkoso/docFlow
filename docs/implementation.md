@@ -3665,8 +3665,12 @@ Checkboxes represent verified work only.
 - AI import apply now retains existing catalog reading order, keeps renamed
   documents in place, omits deleted documents and appends selected new documents.
   The import preview explains this ordering rule, and a focused API unit test
-  verifies the resulting order. Explicit catalog reorder controls and the full
-  import acceptance flow remain open.
+  verifies the resulting order. A typed `reorder_catalog` result action can now
+  set a complete validated book order and is selectable in preview/apply. External
+  review instructions are version 1.5 and document the action; the database
+  migration accepts existing immutable versions. Focused application/API tests
+  cover complete-order validation and partial-apply consistency. Full import
+  end-to-end acceptance remains open.
 
 - AI import question and decision suggestions: schema 1.0 open-question files are
   checked for proposal/export identity, bounded text, supported pending states and

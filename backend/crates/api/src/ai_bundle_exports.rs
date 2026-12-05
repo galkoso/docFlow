@@ -294,6 +294,13 @@ pub(crate) async fn reserve(
             false,
             None,
         ),
+        Err(BundleExportError::PolicyDisabled) => proposals::problem(
+            StatusCode::FORBIDDEN,
+            "EXTERNAL_EXPORT_DISABLED",
+            "מדיניות הארגון אינה מאפשרת ייצוא למודל חיצוני.",
+            false,
+            None,
+        ),
         Err(BundleExportError::Stale | BundleExportError::IdempotencyMismatch) => {
             proposals::problem(
                 StatusCode::CONFLICT,
@@ -446,6 +453,9 @@ fn export_error(error: BundleExportError) -> Response {
         BundleExportError::NotFound => export_problem(StatusCode::NOT_FOUND, "NOT_FOUND"),
         BundleExportError::Forbidden => {
             export_problem(StatusCode::FORBIDDEN, "PROPOSAL_EDIT_FORBIDDEN")
+        }
+        BundleExportError::PolicyDisabled => {
+            export_problem(StatusCode::FORBIDDEN, "EXTERNAL_EXPORT_DISABLED")
         }
         BundleExportError::Stale | BundleExportError::IdempotencyMismatch => {
             export_problem(StatusCode::CONFLICT, "EXPORT_CONTEXT_CHANGED")

@@ -108,12 +108,12 @@ async fn disabled_external_export_policy_blocks_preview_and_reservation(pool: Pg
     let request = request(&f, vec![]);
     assert!(matches!(
         store.preview_export(&request).await,
-        Err(BundleExportError::Forbidden)
+        Err(BundleExportError::PolicyDisabled)
     ));
     let key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
     assert_eq!(
         store.reserve(&request, &key).await,
-        Err(BundleExportError::Forbidden)
+        Err(BundleExportError::PolicyDisabled)
     );
 }
 

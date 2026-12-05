@@ -16,6 +16,7 @@ pub enum BundleExportError {
     Invalid,
     NotFound,
     Forbidden,
+    PolicyDisabled,
     Stale,
     IdempotencyMismatch,
     Unavailable,
@@ -160,7 +161,7 @@ impl PgAiBundles {
             return Err(BundleExportError::NotFound);
         };
         if !external_ai_export_enabled {
-            return Err(BundleExportError::Forbidden);
+            return Err(BundleExportError::PolicyDisabled);
         }
         if role == "READER" {
             return Err(BundleExportError::Forbidden);
@@ -276,7 +277,7 @@ impl PgAiBundles {
             return Err(BundleExportError::NotFound);
         };
         if !source.external_ai_export_enabled {
-            return Err(BundleExportError::Forbidden);
+            return Err(BundleExportError::PolicyDisabled);
         }
         if source.role == "READER" {
             return Err(BundleExportError::Forbidden);
@@ -393,7 +394,7 @@ impl PgAiBundles {
             return Err(BundleExportError::NotFound);
         };
         if !external_ai_export_enabled {
-            return Err(BundleExportError::Forbidden);
+            return Err(BundleExportError::PolicyDisabled);
         }
         if role == "READER" {
             return Err(BundleExportError::Forbidden);

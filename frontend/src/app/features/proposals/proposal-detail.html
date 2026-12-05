@@ -53,8 +53,20 @@
         <dl><dt>מסמכים</dt><dd>{{ preview.document_count }}</dd><dt>תמונות מקומיות מקושרות</dt><dd>{{ preview.referenced_asset_count }}</dd>
           <dt>גודל מקורות</dt><dd>{{ preview.source_bytes | number }} בתים</dd><dt>תווים בהקשר</dt><dd>{{ preview.character_count | number }}</dd>
           <dt>אומדן טוקנים גס</dt><dd>כ־{{ preview.rough_token_estimate | number }}</dd><dt>גודל ZIP לא דחוס משוער</dt><dd>{{ preview.estimated_uncompressed_archive_bytes | number }} בתים</dd></dl>
-        @if (preview.suggested_document_groups.length > 1) {<p>מומלץ לפצל ל־{{ preview.suggested_document_groups.length }} קבוצות מסמכים כדי לעבוד בחלקים. החבילה השלמה עדיין זמינה ללא קיטוע.</p>}
-        @if (!exportTicket()) {<button type="button" (click)="reserveExport(proposal)" [disabled]="exportBusy()">הכנת ZIP מלא</button>}
+        @if (preview.suggested_document_groups.length > 1) {
+          <h3>פיצול עם כיסוי משותף</h3>
+          <p>הורידו את האינדקס המשותף, ואז הכינו חבילה קשורה לכל קבוצה. כל קבוצה מציינת בדיוק אילו מסמכים נכללים; אין לטעון לסקירת הספר המלא עד שכל הקבוצות הושלמו.</p>
+          <button type="button" (click)="downloadCoverageIndex(proposal, preview.suggested_document_groups)">הורדת אינדקס כיסוי משותף</button>
+          <ol>
+            @for (group of preview.suggested_document_groups; track $index) {
+              <li><span>קבוצה {{ $index + 1 }}: {{ group.length }} מסמכים — <bdi>{{ group.join(', ') }}</bdi></span>
+                <button type="button" (click)="previewExportGroup(proposal, group)" [disabled]="exportBusy()">תצוגה מקדימה לקבוצה זו</button>
+              </li>
+            }
+          </ol>
+          <p>החבילה השלמה נשארת זמינה ללא קיטוע.</p>
+        }
+        @if (!exportTicket()) {<button type="button" (click)="reserveExport(proposal)" [disabled]="exportBusy()">{{ exportScope() === 'full' ? 'הכנת ZIP מלא' : 'הכנת ZIP להיקף שנבחר' }}</button>}
       }
       @if (exportTicket()) {<p>מזהה חבילה: <bdi>{{ exportTicket()?.bundle_id }}</bdi></p><button type="button" (click)="checkExport(proposal)" [disabled]="exportBusy()">בדיקת מצב הכנה</button>}
       @if (exportStatus(); as status) {<p role="status">מצב: {{ status.state }}@if (status.error_code) { · {{ status.error_code }}}</p>

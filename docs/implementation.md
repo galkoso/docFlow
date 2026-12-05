@@ -3615,9 +3615,11 @@ Checkboxes represent verified work only.
   manifest hashes the link and image files; file-count telemetry now counts actual
   ZIP entries. A read-only export preflight reports document/asset counts, source bytes,
   characters, rough tokens and suggested document groups before reservation; the
-  proposal page can reserve, inspect and download a ready bundle. It does not yet
-  create a split set with a shared coverage index. Focused tests pass. End-to-end
-  Stage 3 acceptance remains open.
+  proposal page can reserve, inspect and download a ready bundle. When preflight
+  suggests multiple groups, it now downloads a shared coverage index with proposal/head
+  identity and explicit document boundaries, and can start a related-scope preview
+  for each group. These remain separate exports rather than a durable linked split
+  set; focused tests pass and end-to-end Stage 3 acceptance remains open.
 
 - AI import question and decision suggestions: schema 1.0 open-question files are
   checked for proposal/export identity, bounded text, supported pending states and

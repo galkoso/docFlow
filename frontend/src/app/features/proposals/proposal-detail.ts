@@ -105,6 +105,34 @@ export class ProposalDetailPage implements OnDestroy {
   private toBase64(bytes: Uint8Array): string { let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(binary); }
   setExportScope(value: 'full' | 'related'): void { this.exportScope.set(value); this.exportPreview.set(null); this.exportTicket.set(null); this.exportStatus.set(null); }
   setExportRelatedIds(value: string): void { this.exportRelatedIds.set(value); this.exportPreview.set(null); this.exportTicket.set(null); this.exportStatus.set(null); }
+  previewExportGroup(proposal: ProposalDetail, group: string[]): void { this.setExportScope('related'); this.setExportRelatedIds(group.join(', ')); this.previewExport(proposal); }
+  downloadCoverageIndex(proposal: ProposalDetail, groups: string[][]): void {
+    const lines = [
+      '# Shared AI review coverage index',
+      '',
+      `Proposal: ${proposal.proposal_id}`,
+      `Export head: ${proposal.head_sha ?? 'unknown'}`,
+      `Coverage set: ${proposal.proposal_id}@${proposal.head_sha ?? 'unknown'}`,
+      '',
+      'This index defines the complete set of review groups for this proposal snapshot.',
+      'Each group covers only the document IDs listed under it. Do not claim full-book review until every group has been reviewed.',
+      'Include the group number and its covered document IDs in every returned result.',
+      '',
+      ...groups.flatMap((group, index) => [`## Group ${index + 1}`, '', ...group.map(id => `- ${id}`), '']),
+      '## Completion ledger',
+      '',
+      ...groups.map((_, index) => `- [ ] Group ${index + 1} reviewed`),
+      '',
+      'Groups share one proposal snapshot. If the proposal head changes, create a new index and review set.',
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `specspace-coverage-${proposal.proposal_id}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
   previewExport(proposal: ProposalDetail): void {
     const actor=this.session.profile()?.user_id;if(!actor||!proposal.capabilities.can_edit||!proposal.head_sha||this.exportBusy())return;
     const related=this.exportRelatedIds().split(/[\s,]+/).map(id=>id.trim()).filter(Boolean);

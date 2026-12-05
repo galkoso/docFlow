@@ -53,6 +53,25 @@ pub enum RestorationJournalError {
     LeaseLost,
     AccessRevoked,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestorationRecoveryError {
+    Unavailable,
+    Invalid,
+    NotFound,
+    Forbidden,
+    Stale,
+    Busy,
+    Quota,
+    IdempotencyMismatch,
+}
+
+#[derive(serde::Serialize)]
+pub struct RestorationRecoveryAccepted {
+    pub proposal_id: Uuid,
+    pub request_id: Uuid,
+    pub replayed: bool,
+}
 impl From<sqlx::Error> for RestorationJournalError {
     fn from(_: sqlx::Error) -> Self {
         Self::Unavailable
@@ -189,6 +208,75 @@ impl RawLease {
 impl PgRestorations {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// Extend observation attempts for a stopped commit write. The phase marker
+    /// remains immutable and the worker cannot authorize another commit write.
+    pub async fn recover_unknown(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+        request_id: Uuid,
+    ) -> Result<RestorationRecoveryAccepted, RestorationRecoveryError> {
+        if actor.is_nil() || proposal.is_nil() || request_id.is_nil() {
+            return Err(RestorationRecoveryError::Invalid);
+        }
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| RestorationRecoveryError::Unavailable)?;
+        let access:Option<(Uuid,String)>=sqlx::query_as("SELECT p.organization_id,m.role FROM proposals p JOIN memberships m ON m.organization_id=p.organization_id JOIN users u ON u.id=m.user_id WHERE p.id=$1 AND u.id=$2 AND u.status='ACTIVE' FOR UPDATE OF p FOR SHARE OF m,u")
+            .bind(proposal).bind(actor).fetch_optional(&mut *tx).await.map_err(|_|RestorationRecoveryError::Unavailable)?;
+        let (org, role) = access.ok_or(RestorationRecoveryError::NotFound)?;
+        if role != "ADMIN" {
+            return Err(RestorationRecoveryError::Forbidden);
+        }
+        sqlx::query("SELECT id FROM organizations WHERE id=$1 FOR UPDATE")
+            .bind(org)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| RestorationRecoveryError::Unavailable)?;
+        if let Some(old_proposal)=sqlx::query_scalar::<_,Uuid>("SELECT proposal_id FROM restoration_recoveries WHERE organization_id=$1 AND request_id=$2")
+            .bind(org).bind(request_id).fetch_optional(&mut *tx).await.map_err(|_|RestorationRecoveryError::Unavailable)? {
+            if old_proposal!=proposal { return Err(RestorationRecoveryError::IdempotencyMismatch); }
+            tx.commit().await.map_err(|_|RestorationRecoveryError::Unavailable)?;
+            return Ok(RestorationRecoveryAccepted{proposal_id:proposal,request_id,replayed:true});
+        }
+        let (op,job,hash):(Uuid,Uuid,String)=sqlx::query_as("SELECT x.operation_id,x.job_id,x.request_hash FROM proposal_restorations x WHERE x.organization_id=$1 AND x.proposal_id=$2")
+            .bind(org).bind(proposal).fetch_optional(&mut *tx).await.map_err(|_|RestorationRecoveryError::Unavailable)?.ok_or(RestorationRecoveryError::NotFound)?;
+        let (state,op_state,attempts,max,started):(String,String,i32,i32,bool)=sqlx::query_as("SELECT j.state,o.state,j.attempts,j.max_attempts,EXISTS(SELECT 1 FROM restoration_writes w WHERE w.operation_id=o.id AND w.phase='COMMIT_STARTED') FROM jobs j JOIN git_operations o ON o.id=j.operation_id WHERE j.id=$1 AND o.id=$2 FOR UPDATE OF j,o")
+            .bind(job).bind(op).fetch_one(&mut *tx).await.map_err(|_|RestorationRecoveryError::Unavailable)?;
+        if state != "FAILED" {
+            return Err(RestorationRecoveryError::Busy);
+        }
+        if op_state != "UNKNOWN" || !started {
+            return Err(RestorationRecoveryError::Stale);
+        }
+        let allowed:bool=sqlx::query_scalar("SELECT count(*)<12 AND count(*) FILTER(WHERE actor_id=$2)<2 FROM restoration_recoveries WHERE organization_id=$1 AND created_at>clock_timestamp()-interval '10 minutes'")
+            .bind(org).bind(actor).fetch_one(&mut *tx).await.map_err(|_|RestorationRecoveryError::Unavailable)?;
+        if !allowed {
+            return Err(RestorationRecoveryError::Quota);
+        }
+        let new_max = max
+            .checked_add(8)
+            .ok_or(RestorationRecoveryError::Invalid)?;
+        sqlx::query("INSERT INTO restoration_recoveries(organization_id,request_id,proposal_id,operation_id,actor_id,request_hash,previous_attempts,previous_max_attempts,max_attempts) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+            .bind(org).bind(request_id).bind(proposal).bind(op).bind(actor).bind(&hash).bind(attempts).bind(max).bind(new_max).execute(&mut *tx).await.map_err(|_|RestorationRecoveryError::Unavailable)?;
+        sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,after_ref,operation_id,result) VALUES($1,$2,$3,'PROPOSAL_RESTORATION_RECOVERY_QUEUED',$4,$5,$6,'OBSERVE_STARTED')")
+            .bind(Uuid::new_v4()).bind(org).bind(actor).bind(proposal).bind(request_id.to_string()).bind(op).execute(&mut *tx).await.map_err(|_|RestorationRecoveryError::Unavailable)?;
+        sqlx::query("UPDATE jobs SET state='QUEUED',max_attempts=$2,available_at=clock_timestamp(),result=jsonb_build_object('phase','RECONCILIATION_REQUIRED','error_code','ADMIN_RECOVERY_REQUESTED') WHERE id=$1 AND state='FAILED' AND attempts=$3 AND max_attempts=$4")
+            .bind(job).bind(new_max).bind(attempts).bind(max).execute(&mut *tx).await.map_err(|_|RestorationRecoveryError::Unavailable)?;
+        sqlx::query("UPDATE git_operations SET error_code='ADMIN_RECOVERY_REQUESTED',updated_at=clock_timestamp() WHERE id=$1 AND state='UNKNOWN'")
+            .bind(op).execute(&mut *tx).await.map_err(|_|RestorationRecoveryError::Unavailable)?;
+        tx.commit()
+            .await
+            .map_err(|_| RestorationRecoveryError::Unavailable)?;
+        Ok(RestorationRecoveryAccepted {
+            proposal_id: proposal,
+            request_id,
+            replayed: false,
+        })
     }
 
     pub async fn claim(

@@ -44,8 +44,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] Inverse restoration proposals and remaining provider synchronization (AC-15,16).
   Inverse restoration now reserves a new proposal and durably journals branch/commit
   phases. Started commits are never repeated; uncertain outcomes remain UNKNOWN.
-  Bounded automatic retries require an explicit admin recovery path, and restoration
-  still lacks dedicated PostgreSQL worker integration coverage.
+  Exhausted uncertain commits now have an admin-only, idempotent recovery route with
+  an audited eight-attempt observation window; the recorded write marker continues
+  to prohibit a second commit. Restoration still lacks dedicated PostgreSQL worker
+  recovery integration coverage.
 - [x] Durable PLANNED/IMPLEMENTED/RELEASED decisions with domain-qualified
   Product/Development reviewer attestations, HTTPS evidence references, replay
   protection, audit/outbox and stale-snapshot invalidation (AC-20 partial).

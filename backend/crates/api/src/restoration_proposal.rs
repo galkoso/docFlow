@@ -2,7 +2,7 @@ use crate::{AppState, ErrorBody, auth, proposals, specification};
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
 };
@@ -30,6 +30,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/history/{commit}/revert-proposal", post(create))
         .route(
+            "/api/v1/proposals/{proposal}/restoration/recover",
+            post(recover),
+        )
+        .route(
             "/api/v1/jobs/{job}/restoration",
             axum::routing::get(job_status),
         )
@@ -41,6 +45,128 @@ struct RestorationJobStatus {
     state: String,
     attempts: i32,
     result: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RestorationRecoveryRequest {
+    request_id: Uuid,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct RestorationRecoveryAccepted {
+    proposal_id: Uuid,
+    request_id: Uuid,
+    replayed: bool,
+}
+
+#[utoipa::path(post, path="/api/v1/proposals/{proposal}/restoration/recover", operation_id="recoverRestoration", security(("sessionCookie"=[])), params(("proposal"=Uuid,Path),("X-Expected-Actor"=String,Header),("Origin"=String,Header),("X-XSRF-TOKEN"=String,Header)), request_body=RestorationRecoveryRequest, responses((status=202,body=RestorationRecoveryAccepted),(status=400,body=ErrorBody),(status=401,body=ErrorBody),(status=403,body=ErrorBody),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=429,body=ErrorBody),(status=503,body=ErrorBody)))]
+pub(crate) async fn recover(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+    body: Result<Json<RestorationRecoveryRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let actor = match auth::authenticate(&state, &headers).await {
+        Ok(actor) => actor,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = auth::verify_actor(&headers, &actor) {
+        return error.into_response();
+    }
+    if let Err(error) = auth::verify_write(&state, &headers, &actor) {
+        return error.into_response();
+    }
+    let Ok(Path(proposal)) = path else {
+        return proposals::invalid_query();
+    };
+    let request = match body {
+        Ok(Json(request)) => request,
+        Err(_) => {
+            return proposals::problem(
+                StatusCode::BAD_REQUEST,
+                "INVALID_RESTORATION_RECOVERY",
+                "בקשת השחזור אינה תקינה.",
+                false,
+                None,
+            );
+        }
+    };
+    match PgRestorations::new(state.database.clone())
+        .recover_unknown(actor.user_id, proposal, request.request_id)
+        .await
+    {
+        Ok(accepted) => {
+            let mut response = (
+                StatusCode::ACCEPTED,
+                Json(RestorationRecoveryAccepted {
+                    proposal_id: accepted.proposal_id,
+                    request_id: accepted.request_id,
+                    replayed: accepted.replayed,
+                }),
+            )
+                .into_response();
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("2"),
+            );
+            response
+        }
+        Err(specspace_infrastructure::restorations::RestorationRecoveryError::Invalid) => {
+            proposals::problem(
+                StatusCode::BAD_REQUEST,
+                "INVALID_RESTORATION_RECOVERY",
+                "בקשת השחזור אינה תקינה.",
+                false,
+                None,
+            )
+        }
+        Err(specspace_infrastructure::restorations::RestorationRecoveryError::NotFound) => {
+            proposals::problem(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "הפעולה המבוקשת אינה זמינה.",
+                false,
+                None,
+            )
+        }
+        Err(specspace_infrastructure::restorations::RestorationRecoveryError::Forbidden) => {
+            proposals::problem(
+                StatusCode::FORBIDDEN,
+                "ADMIN_REQUIRED",
+                "נדרשת הרשאת מנהל מערכת.",
+                false,
+                None,
+            )
+        }
+        Err(
+            specspace_infrastructure::restorations::RestorationRecoveryError::Stale
+            | specspace_infrastructure::restorations::RestorationRecoveryError::Busy
+            | specspace_infrastructure::restorations::RestorationRecoveryError::IdempotencyMismatch,
+        ) => proposals::problem(
+            StatusCode::CONFLICT,
+            "RESTORATION_RECOVERY_CONFLICT",
+            "מצב פעולת השחזור השתנה.",
+            false,
+            None,
+        ),
+        Err(specspace_infrastructure::restorations::RestorationRecoveryError::Quota) => {
+            proposals::problem(
+                StatusCode::TOO_MANY_REQUESTS,
+                "RESTORATION_RECOVERY_LIMIT",
+                "מכסת ניסיונות השחזור מוצתה.",
+                true,
+                None,
+            )
+        }
+        Err(_) => proposals::problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "RESTORATION_RECOVERY_UNAVAILABLE",
+            "לא ניתן לשחזר את הפעולה כעת.",
+            true,
+            None,
+        ),
+    }
 }
 
 #[utoipa::path(

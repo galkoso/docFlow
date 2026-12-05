@@ -58,6 +58,22 @@ pub struct MergeHistoryItem {
     pub observed_main_sha: String,
     pub merged_at: chrono::DateTime<chrono::Utc>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestorationSource {
+    pub organization_id: Uuid,
+    pub repository_id: Uuid,
+    pub source_operation_id: Uuid,
+    pub merged_proposal_id: Uuid,
+    pub proposal_number: i64,
+    pub title: String,
+    pub team_id: Uuid,
+    pub merge_commit_sha: String,
+    pub merge_parent_sha: String,
+    pub observed_main_sha: String,
+    pub remote_id: String,
+    pub installation_id: String,
+}
 impl From<sqlx::Error> for MergeStoreError {
     fn from(error: sqlx::Error) -> Self {
         match error.as_database_error().and_then(|e| e.constraint()) {
@@ -666,6 +682,64 @@ impl PgMerges {
         }
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM merge_results x JOIN merge_intents i ON i.operation_id=x.operation_id JOIN proposals p ON p.id=i.proposal_id AND p.organization_id=i.organization_id JOIN repositories r ON r.id=i.repository_id AND r.organization_id=i.organization_id JOIN memberships m ON m.organization_id=i.organization_id JOIN users u ON u.id=m.user_id WHERE i.repository_id=$1 AND x.merge_commit_sha=$2 AND x.disposition='MERGED' AND p.state='MERGED' AND r.provider='GITHUB' AND r.default_branch='main' AND m.user_id=$3 AND u.status='ACTIVE')")
             .bind(repository).bind(merge_sha).bind(actor).fetch_one(&self.pool).await.map_err(|_| MergeStoreError::Unavailable)
+    }
+
+    /// Resolve creation metadata only for a successful journaled merge and a
+    /// member who currently has proposal creation authority.
+    pub async fn restoration_source(
+        &self,
+        actor: Uuid,
+        repository: Uuid,
+        merge_sha: &str,
+    ) -> Result<Option<RestorationSource>, MergeStoreError> {
+        if actor.is_nil() || repository.is_nil() || CommitSha::parse(merge_sha).is_err() {
+            return Err(MergeStoreError::Invalid);
+        }
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            organization_id: Uuid,
+            repository_id: Uuid,
+            source_operation_id: Uuid,
+            merged_proposal_id: Uuid,
+            proposal_number: i64,
+            title: String,
+            team_id: Uuid,
+            merge_commit_sha: String,
+            merge_parent_sha: String,
+            observed_main_sha: String,
+            remote_id: String,
+            installation_id: String,
+        }
+        let row = sqlx::query_as::<_, Row>(
+            "SELECT i.organization_id,i.repository_id,i.operation_id AS source_operation_id,p.id AS merged_proposal_id,p.number AS proposal_number,p.title,p.team_id,x.merge_commit_sha,i.expected_target AS merge_parent_sha,x.observed_main_sha,r.remote_id,r.installation_id \
+             FROM merge_results x JOIN merge_intents i ON i.operation_id=x.operation_id \
+             JOIN proposals p ON p.id=i.proposal_id AND p.organization_id=i.organization_id \
+             JOIN repositories r ON r.id=i.repository_id AND r.organization_id=i.organization_id \
+             JOIN memberships m ON m.organization_id=i.organization_id JOIN users u ON u.id=m.user_id \
+             WHERE i.repository_id=$1 AND x.merge_commit_sha=$2 AND x.disposition='MERGED' \
+               AND p.state='MERGED' AND r.provider='GITHUB' AND r.default_branch='main' \
+               AND m.user_id=$3 AND m.role IN ('CONTRIBUTOR','REVIEWER','MAINTAINER','ADMIN') AND u.status='ACTIVE'"
+        )
+        .bind(repository)
+        .bind(merge_sha)
+        .bind(actor)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|_| MergeStoreError::Unavailable)?;
+        Ok(row.map(|row| RestorationSource {
+            organization_id: row.organization_id,
+            repository_id: row.repository_id,
+            source_operation_id: row.source_operation_id,
+            merged_proposal_id: row.merged_proposal_id,
+            proposal_number: row.proposal_number,
+            title: row.title,
+            team_id: row.team_id,
+            merge_commit_sha: row.merge_commit_sha,
+            merge_parent_sha: row.merge_parent_sha,
+            observed_main_sha: row.observed_main_sha,
+            remote_id: row.remote_id,
+            installation_id: row.installation_id,
+        }))
     }
 
     /// Caller provides only the proposal/snapshot and an idempotency request.

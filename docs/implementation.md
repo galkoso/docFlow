@@ -3495,7 +3495,9 @@ Checkboxes represent verified work only.
   SHA observed at resolution so restoration can bind to recorded evidence.
   The API is included in OpenAPI. This is only the history source: restore
   preflight is now exposed as a read-only API operation. Durable inverse
-  proposal creation and commit execution remain open for AC-15. The history UI
+  proposal creation and commit execution remain open for AC-15. An additional
+  persistence lookup now resolves the source proposal, team, merge parent and
+  repository binding for current proposal creators only. The history UI
   lets members choose a repository and merge, then inspect file actions and the
   current main SHA. API/UI test suites pass (838 frontend tests); no mutation is
   offered until the durable restore job exists.

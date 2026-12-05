@@ -1,3 +1,4 @@
+pub mod ai_bundle;
 pub mod book;
 pub mod delivery;
 pub mod discussion;

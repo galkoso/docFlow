@@ -3526,3 +3526,12 @@ Checkboxes represent verified work only.
   job only observes Git and defers if the operation receipt is not visible.
   Provider-backed branch/commit recovery and the full reservation journal still
   need dedicated PostgreSQL integration coverage.
+
+- AI bundle export primitives: `application::ai_bundle` now defines a versioned
+  server-owned manifest, validates stable identities, SHA formats, repository and
+  archive paths, case-insensitive duplicates, and full-versus-restricted coverage.
+  Versioned external-review instructions call out excluded context, evidence,
+  human decisions, and untrusted source content without invoking a model. Two unit
+  tests pass. This is schema/instruction groundwork only; durable export records,
+  Git-pinned assembly, ZIP generation, private storage, download authorization, and
+  import staging/application remain unimplemented, so Stage 3 stays open.

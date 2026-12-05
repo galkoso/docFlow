@@ -140,6 +140,33 @@ async fn preview(
             );
         }
     };
+    // A membership or repository binding can be revoked while provider reads
+    // are in flight; do not return the resulting plan under stale authority.
+    match state
+        .merges
+        .may_restore(actor.user_id, repository, merge_sha.as_str())
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) | Err(MergeStoreError::Invalid | MergeStoreError::NotFound) => {
+            return proposals::problem(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "המיזוג המבוקש אינו זמין.",
+                false,
+                None,
+            );
+        }
+        Err(_) => {
+            return proposals::problem(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "UNAVAILABLE",
+                "לא ניתן לאמת את הרשאת הגישה כעת.",
+                true,
+                None,
+            );
+        }
+    }
     Json(RestorationPreview {
         merge_commit_sha: prepared.merged_commit.as_str().to_owned(),
         before_commit_sha: prepared.before_commit.as_str().to_owned(),

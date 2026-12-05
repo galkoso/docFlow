@@ -1,6 +1,7 @@
 //! Bounded, commit-pinned inverse plans for restoring a merged specification
 //! proposal. This planner performs no provider or database I/O.
 
+use sha2::{Digest, Sha256};
 use specspace_domain::RepositoryPath;
 use specspace_git_adapter::{CommitSha, FileChange, FileEntry, FileMode, GitError, GitProvider};
 use std::collections::HashMap;
@@ -44,6 +45,7 @@ pub struct RevertPreparation {
     pub merged_commit: CommitSha,
     pub before_commit: CommitSha,
     pub current_main: CommitSha,
+    pub plan_fingerprint: String,
     pub plan: RevertPlan,
 }
 
@@ -97,7 +99,7 @@ pub async fn prepare_revert(
         .list_files(&current_main)
         .await
         .map_err(RevertPreparationError::Provider)?;
-    let plan = plan_revert(&before, &merged, &current).map_err(RevertPreparationError::Plan)?;
+    let mut plan = plan_revert(&before, &merged, &current).map_err(RevertPreparationError::Plan)?;
     if provider
         .main_head()
         .await
@@ -106,12 +108,64 @@ pub async fn prepare_revert(
     {
         return Err(RevertPreparationError::MainAdvanced);
     }
+    plan.changes
+        .sort_by(|left, right| change_path(left).cmp(change_path(right)));
+    let plan_fingerprint = fingerprint(
+        merged_commit.as_str(),
+        before_commit.as_str(),
+        current_main.as_str(),
+        &plan,
+    );
     Ok(RevertPreparation {
         merged_commit: merged_commit.clone(),
         before_commit,
         current_main,
+        plan_fingerprint,
         plan,
     })
+}
+
+fn change_path(change: &RevertChange) -> &str {
+    match change {
+        RevertChange::Delete { path } | RevertChange::Restore { path, .. } => path.as_str(),
+    }
+}
+
+fn fingerprint(merge: &str, before: &str, main: &str, plan: &RevertPlan) -> String {
+    fn field(hash: &mut Sha256, value: &[u8]) {
+        hash.update((value.len() as u64).to_be_bytes());
+        hash.update(value);
+    }
+    let mut hash = Sha256::new();
+    field(&mut hash, b"specspace-inverse-plan-v1");
+    field(&mut hash, merge.as_bytes());
+    field(&mut hash, before.as_bytes());
+    field(&mut hash, main.as_bytes());
+    for change in &plan.changes {
+        match change {
+            RevertChange::Delete { path } => {
+                field(&mut hash, b"delete");
+                field(&mut hash, path.as_str().as_bytes());
+            }
+            RevertChange::Restore {
+                path,
+                source_blob,
+                expected_blob,
+                size,
+            } => {
+                field(&mut hash, b"restore");
+                field(&mut hash, path.as_str().as_bytes());
+                field(&mut hash, source_blob.as_str().as_bytes());
+                if let Some(expected) = expected_blob {
+                    field(&mut hash, expected.as_str().as_bytes());
+                } else {
+                    field(&mut hash, b"");
+                }
+                field(&mut hash, &size.to_be_bytes());
+            }
+        }
+    }
+    format!("{:x}", hash.finalize())
 }
 
 #[derive(Debug)]
@@ -228,6 +282,7 @@ pub fn plan_revert(
     if restore_bytes > MAX_REVERT_BYTES {
         return Err(RevertPlanError::TooManyBytes);
     }
+    changes.sort_by(|left, right| change_path(left).cmp(change_path(right)));
     Ok(RevertPlan {
         changes,
         restore_bytes,
@@ -295,6 +350,15 @@ mod tests {
         assert!(plan.changes.iter().any(|change| matches!(change, RevertChange::Restore { path, .. } if path.as_str() == "docs/a.md")));
         assert!(plan.changes.iter().any(|change| matches!(change, RevertChange::Restore { path, .. } if path.as_str() == "assets/a.png")));
         assert!(plan.changes.iter().any(|change| matches!(change, RevertChange::Delete { path } if path.as_str() == "docs/new.md")));
+        let reversed_before = vec![file("assets/a.png", 'b', 8), file("docs/a.md", 'a', 4)];
+        let reversed_merged = vec![file("docs/new.md", 'd', 2), file("docs/a.md", 'c', 5)];
+        let reversed_current = vec![file("docs/new.md", 'd', 2), file("docs/a.md", 'c', 5)];
+        assert_eq!(
+            plan.changes,
+            plan_revert(&reversed_before, &reversed_merged, &reversed_current)
+                .unwrap()
+                .changes
+        );
     }
 
     #[test]

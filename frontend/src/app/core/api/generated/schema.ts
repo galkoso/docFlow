@@ -2648,6 +2648,7 @@ export interface components {
             changes: components["schemas"]["PreviewChange"][];
             current_main_sha: string;
             merge_commit_sha: string;
+            plan_fingerprint: string;
             /** Format: int64 */
             restore_bytes: number;
         };

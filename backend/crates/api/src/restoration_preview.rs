@@ -30,6 +30,7 @@ pub struct RestorationPreview {
     merge_commit_sha: String,
     before_commit_sha: String,
     current_main_sha: String,
+    plan_fingerprint: String,
     restore_bytes: u64,
     changes: Vec<PreviewChange>,
 }
@@ -172,6 +173,7 @@ async fn preview(
         merge_commit_sha: prepared.merged_commit.as_str().to_owned(),
         before_commit_sha: prepared.before_commit.as_str().to_owned(),
         current_main_sha: prepared.current_main.as_str().to_owned(),
+        plan_fingerprint: prepared.plan_fingerprint,
         restore_bytes: prepared.plan.restore_bytes,
         changes: prepared
             .plan

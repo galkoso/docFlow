@@ -3484,7 +3484,9 @@ Checkboxes represent verified work only.
   is now called by an authorized read-only preview route. Proposal creation,
   worker journaling and restore application remain outstanding. The planner
   rereads main after tree comparison and rejects a preview if its SHA moved
-  during provider reads.
+  during provider reads. It now returns a stable SHA-256 fingerprint over the
+  pinned commits and sorted inverse actions, suitable for durable submission
+  and stale-plan rejection.
 
 - Authorized merge history read: `GET /api/v1/history?repository_id=…`
   returns recent successful, journaled merges only when the caller is still an

@@ -14,7 +14,7 @@ describe('History API', () => {
     const preview = http.expectOne('/api/v1/repositories/repo%2Fone/restorations/preview');
     expect(preview.request.method).toBe('POST');
     expect(preview.request.body).toEqual({ merge_commit_sha: 'sha/with?reserved' });
-    preview.flush({ merge_commit_sha: 'sha', before_commit_sha: 'base', current_main_sha: 'main', restore_bytes: 0, changes: [] });
+    preview.flush({ merge_commit_sha: 'sha', before_commit_sha: 'base', current_main_sha: 'main', plan_fingerprint: 'f'.repeat(64), restore_bytes: 0, changes: [] });
     http.verify();
   });
 });

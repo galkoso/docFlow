@@ -15776,6 +15776,7 @@
           "merge_commit_sha",
           "before_commit_sha",
           "current_main_sha",
+          "plan_fingerprint",
           "restore_bytes",
           "changes"
         ],
@@ -15793,6 +15794,9 @@
             "type": "string"
           },
           "merge_commit_sha": {
+            "type": "string"
+          },
+          "plan_fingerprint": {
             "type": "string"
           },
           "restore_bytes": {

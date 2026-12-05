@@ -3476,3 +3476,10 @@ Checkboxes represent verified work only.
   Four focused unit tests and application Clippy pass. No history endpoint,
   proposal creation, commit worker or UI is wired yet, so AC-15 restoration
   remains open.
+
+- Provider-pinned restoration preflight: the application can now resolve a
+  candidate squash commit's one exact parent, confirm the squash is an ancestor
+  of current main, and load parent/merge/main trees before invoking the bounded
+  planner. Tree indexing also rejects case-insensitive path collisions. This
+  remains a preflight capability; authorization, persistence, proposal creation,
+  worker journaling and the history UI are not yet connected.

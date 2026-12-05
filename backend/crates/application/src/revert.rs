@@ -40,6 +40,71 @@ pub struct RevertPlan {
     pub restore_bytes: u64,
 }
 
+pub struct RevertPreparation {
+    pub merged_commit: CommitSha,
+    pub before_commit: CommitSha,
+    pub current_main: CommitSha,
+    pub plan: RevertPlan,
+}
+
+#[derive(Debug)]
+pub enum RevertPreparationError {
+    Provider(GitError),
+    InvalidMergeCommit,
+    MergeNotOnMain,
+    Plan(RevertPlanError),
+}
+
+/// Resolve the exact squash commit and its parent from Git, then compare their
+/// trees with current main. Callers must separately enforce repository access.
+pub async fn prepare_revert(
+    provider: &dyn GitProvider,
+    merged_commit: &CommitSha,
+) -> Result<RevertPreparation, RevertPreparationError> {
+    let current_main = provider
+        .main_head()
+        .await
+        .map_err(RevertPreparationError::Provider)?;
+    if !provider
+        .is_ancestor(merged_commit, &current_main)
+        .await
+        .map_err(RevertPreparationError::Provider)?
+    {
+        return Err(RevertPreparationError::MergeNotOnMain);
+    }
+    let receipt = provider
+        .commit_receipt(merged_commit)
+        .await
+        .map_err(RevertPreparationError::Provider)?;
+    if receipt.sha != *merged_commit || receipt.parents.len() != 1 {
+        return Err(RevertPreparationError::InvalidMergeCommit);
+    }
+    let before_commit = receipt
+        .parents
+        .into_iter()
+        .next()
+        .ok_or(RevertPreparationError::InvalidMergeCommit)?;
+    let before = provider
+        .list_files(&before_commit)
+        .await
+        .map_err(RevertPreparationError::Provider)?;
+    let merged = provider
+        .list_files(merged_commit)
+        .await
+        .map_err(RevertPreparationError::Provider)?;
+    let current = provider
+        .list_files(&current_main)
+        .await
+        .map_err(RevertPreparationError::Provider)?;
+    let plan = plan_revert(&before, &merged, &current).map_err(RevertPreparationError::Plan)?;
+    Ok(RevertPreparation {
+        merged_commit: merged_commit.clone(),
+        before_commit,
+        current_main,
+        plan,
+    })
+}
+
 #[derive(Debug)]
 pub enum RevertMaterializeError {
     Provider(GitError),
@@ -162,7 +227,11 @@ pub fn plan_revert(
 
 fn index(files: &[FileEntry]) -> Result<HashMap<&str, &FileEntry>, RevertPlanError> {
     let mut indexed = HashMap::with_capacity(files.len());
+    let mut folded = std::collections::HashSet::with_capacity(files.len());
     for file in files {
+        if !folded.insert(file.path.as_str().to_lowercase()) {
+            return Err(RevertPlanError::InvalidTree);
+        }
         if indexed.insert(file.path.as_str(), file).is_some() {
             return Err(RevertPlanError::InvalidTree);
         }
@@ -243,6 +312,11 @@ mod tests {
         let duplicate = vec![file("docs/a.md", 'a', 1), file("docs/a.md", 'b', 1)];
         assert_eq!(
             plan_revert(&[], &duplicate, &duplicate),
+            Err(RevertPlanError::InvalidTree)
+        );
+        let case_duplicate = vec![file("docs/a.md", 'a', 1), file("Docs/A.md", 'b', 1)];
+        assert_eq!(
+            plan_revert(&[], &case_duplicate, &case_duplicate),
             Err(RevertPlanError::InvalidTree)
         );
         let executable_file = vec![executable("docs/run.md", 'e', 1)];

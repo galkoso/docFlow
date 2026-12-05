@@ -10358,6 +10358,96 @@
         ]
       }
     },
+    "/api/v1/repositories/{repository}/restorations/preview": {
+      "post": {
+        "tags": [
+          "crate::restoration_preview"
+        ],
+        "operationId": "previewRestoration",
+        "parameters": [
+          {
+            "name": "repository",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestorationPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/repositories/{repository}/specification": {
       "get": {
         "tags": [
@@ -13796,6 +13886,64 @@
           }
         }
       },
+      "PreviewChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "path",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "delete"
+                ]
+              },
+              "path": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "path",
+              "size",
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "restore"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              }
+            }
+          }
+        ]
+      },
+      "PreviewRequest": {
+        "type": "object",
+        "required": [
+          "merge_commit_sha"
+        ],
+        "properties": {
+          "merge_commit_sha": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "ProductQuestion": {
         "type": "object",
         "required": [
@@ -15621,6 +15769,38 @@
             }
           }
         ]
+      },
+      "RestorationPreview": {
+        "type": "object",
+        "required": [
+          "merge_commit_sha",
+          "before_commit_sha",
+          "current_main_sha",
+          "restore_bytes",
+          "changes"
+        ],
+        "properties": {
+          "before_commit_sha": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreviewChange"
+            }
+          },
+          "current_main_sha": {
+            "type": "string"
+          },
+          "merge_commit_sha": {
+            "type": "string"
+          },
+          "restore_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
       },
       "ReviewArea": {
         "type": "string",

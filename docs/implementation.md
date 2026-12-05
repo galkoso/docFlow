@@ -3490,5 +3490,5 @@ Checkboxes represent verified work only.
   repository on `main`. Each item carries the immutable merge SHA and the main
   SHA observed at resolution so restoration can bind to recorded evidence.
   The API is included in OpenAPI. This is only the history source: restore
-  preflight/API proposal creation, durable commit execution and history UI
-  remain open for AC-15.
+  preflight is now exposed as a read-only API operation. Durable inverse
+  proposal creation, commit execution and history UI remain open for AC-15.

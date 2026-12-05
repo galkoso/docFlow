@@ -20,6 +20,7 @@ mod proposal_lifecycle;
 pub mod proposal_reads;
 pub mod proposals;
 mod ref_refresh;
+mod restoration_preview;
 pub mod review_configuration;
 mod review_readiness;
 mod review_visits;
@@ -346,6 +347,13 @@ impl AppState {
     pub fn bound_source(&self) -> Arc<dyn BoundProviderFactory> {
         self.bound_source.clone()
     }
+    pub async fn restoration_provider(
+        &self,
+        repository: Uuid,
+    ) -> Result<Arc<dyn specspace_git_adapter::GitProvider>, specspace_application::book::BookError>
+    {
+        self.book_source.provider(repository).await
+    }
     pub fn pr_merge_read_source(&self) -> Arc<dyn PrProviderFactory> {
         self.pr_source.clone()
     }
@@ -576,6 +584,7 @@ pub fn router(state: AppState) -> Router {
         .merge(review_readiness::routes())
         .merge(merge::routes())
         .merge(merge_history::routes())
+        .merge(restoration_preview::routes())
         .merge(product_questions::routes())
         .merge(review_visits::routes())
         .merge(unit_approvals::routes())

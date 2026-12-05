@@ -1241,6 +1241,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repositories/{repository}/restorations/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["previewRestoration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/repositories/{repository}/specification": {
         parameters: {
             query?: never;
@@ -2157,6 +2173,20 @@ export interface components {
             source_branch: string;
             source_sha: string;
         };
+        PreviewChange: {
+            /** @enum {string} */
+            action: "delete";
+            path: string;
+        } | {
+            /** @enum {string} */
+            action: "restore";
+            path: string;
+            /** Format: int64 */
+            size: number;
+        };
+        PreviewRequest: {
+            merge_commit_sha: string;
+        };
         ProductQuestion: {
             created_at: string;
             creator: components["schemas"]["ProductQuestionActor"];
@@ -2612,6 +2642,14 @@ export interface components {
             /** @enum {string} */
             kind: "file";
             reason: components["schemas"]["FileRequirement"];
+        };
+        RestorationPreview: {
+            before_commit_sha: string;
+            changes: components["schemas"]["PreviewChange"][];
+            current_main_sha: string;
+            merge_commit_sha: string;
+            /** Format: int64 */
+            restore_bytes: number;
         };
         /** @enum {string} */
         ReviewArea: "PRODUCT" | "DEVELOPMENT" | "DESIGN";
@@ -10146,6 +10184,71 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    previewRestoration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                repository: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestorationPreview"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

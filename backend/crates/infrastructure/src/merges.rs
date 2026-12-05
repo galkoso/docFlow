@@ -655,6 +655,19 @@ impl PgMerges {
             .collect())
     }
 
+    pub async fn may_restore(
+        &self,
+        actor: Uuid,
+        repository: Uuid,
+        merge_sha: &str,
+    ) -> Result<bool, MergeStoreError> {
+        if actor.is_nil() || repository.is_nil() || CommitSha::parse(merge_sha).is_err() {
+            return Err(MergeStoreError::Invalid);
+        }
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM merge_results x JOIN merge_intents i ON i.operation_id=x.operation_id JOIN proposals p ON p.id=i.proposal_id AND p.organization_id=i.organization_id JOIN repositories r ON r.id=i.repository_id AND r.organization_id=i.organization_id JOIN memberships m ON m.organization_id=i.organization_id JOIN users u ON u.id=m.user_id WHERE i.repository_id=$1 AND x.merge_commit_sha=$2 AND x.disposition='MERGED' AND p.state='MERGED' AND r.provider='GITHUB' AND r.default_branch='main' AND m.user_id=$3 AND u.status='ACTIVE')")
+            .bind(repository).bind(merge_sha).bind(actor).fetch_one(&self.pool).await.map_err(|_| MergeStoreError::Unavailable)
+    }
+
     /// Caller provides only the proposal/snapshot and an idempotency request.
     /// All authority, PR identity and provider facts are resolved server-side.
     pub async fn reserve(

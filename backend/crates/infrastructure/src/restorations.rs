@@ -414,8 +414,12 @@ impl PgRestorations {
         eligible(&mut tx, lease).await?;
         let commit_started: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM restoration_writes WHERE operation_id=$1 AND phase='COMMIT_STARTED')")
             .bind(lease.operation).fetch_one(&mut *tx).await?;
+        // Once a commit marker exists, every subsequent attempt is observation
+        // only. Provider read failures and missing receipts must keep the job
+        // retryable until the configured limit; exhaustion remains UNKNOWN for
+        // explicit operator recovery, never FAILED as if no write occurred.
         let retry = retry_after.is_some() && attempts < max_attempts;
-        let keep_unknown = uncertain || (commit_started && !retry);
+        let keep_unknown = uncertain || commit_started;
         let operation_state = if keep_unknown {
             "UNKNOWN"
         } else if retry {

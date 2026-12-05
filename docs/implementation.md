@@ -40,8 +40,12 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] End-to-end serialized merge acceptance, including provider timeout recovery
   (AC-05,12).
 - [x] Close/reopen with durable actor/reason history, branch retention, exact-head
-  reopening and a fresh review cycle (AC-15; inverse restoration proposals remain open).
+  reopening and a fresh review cycle (AC-15).
 - [ ] Inverse restoration proposals and remaining provider synchronization (AC-15,16).
+  Inverse restoration now reserves a new proposal and durably journals branch/commit
+  phases. Started commits are never repeated; uncertain outcomes remain UNKNOWN.
+  Bounded automatic retries require an explicit admin recovery path, and restoration
+  still lacks dedicated PostgreSQL worker integration coverage.
 - [x] Durable PLANNED/IMPLEMENTED/RELEASED decisions with domain-qualified
   Product/Development reviewer attestations, HTTPS evidence references, replay
   protection, audit/outbox and stale-snapshot invalidation (AC-20 partial).

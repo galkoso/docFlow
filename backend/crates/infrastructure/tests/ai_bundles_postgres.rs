@@ -176,3 +176,80 @@ async fn export_worker_completes_ready_bundle_under_live_fence(pool: PgPool) {
         )
     );
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: PgPool) {
+    use specspace_infrastructure::ai_bundles::BundleExportResult;
+    let f = fixture(&pool).await;
+    let store = PgAiBundles::new(pool.clone());
+    let key = IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap();
+    let ticket = store.reserve(&request(&f, vec![]), &key).await.unwrap();
+    let lease = store.claim(Uuid::new_v4()).await.unwrap().unwrap();
+    store
+        .complete(
+            &lease,
+            BundleExportResult {
+                manifest: serde_json::json!({"bundle_id":ticket.bundle_id}),
+                manifest_hash: "e".repeat(64),
+                storage_key: "specspace/exports/bundle.zip".into(),
+                archive_bytes: 100,
+                file_count: 1,
+                character_count: 10,
+            },
+        )
+        .await
+        .unwrap();
+    let staged = store
+        .stage_import(
+            f.actor,
+            f.proposal,
+            ticket.bundle_id,
+            None,
+            &"f".repeat(64),
+            "specspace/imports/a.zip",
+            &f.head,
+            serde_json::json!([]),
+        )
+        .await
+        .unwrap();
+    assert!(!staged.1);
+    let evidence:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM audit_events WHERE action='AI_IMPORT_STAGED' AND after_ref=$1::text),(SELECT count(*) FROM outbox WHERE event_type='AI_IMPORT_STAGED' AND payload->>'import_session_id'=$1::text)").bind(staged.0).fetch_one(&pool).await.unwrap();
+    assert_eq!(evidence, (1, 1));
+    store
+        .set_preview(staged.0, f.actor, &"a".repeat(64), serde_json::json!([]))
+        .await
+        .unwrap();
+    assert!(
+        store
+            .mark_import_applied(staged.0, f.actor, &"a".repeat(64), &"b".repeat(64))
+            .await
+            .unwrap()
+    );
+    let replay = store
+        .stage_import(
+            f.actor,
+            f.proposal,
+            ticket.bundle_id,
+            None,
+            &"f".repeat(64),
+            "specspace/imports/retry.zip",
+            &f.head,
+            serde_json::json!([]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay, (staged.0, true));
+    let other = store
+        .stage_import(
+            Uuid::new_v4(),
+            f.proposal,
+            ticket.bundle_id,
+            None,
+            &"1".repeat(64),
+            "specspace/imports/foreign.zip",
+            &f.head,
+            serde_json::json!([]),
+        )
+        .await;
+    assert!(matches!(other, Err(BundleExportError::NotFound)));
+}

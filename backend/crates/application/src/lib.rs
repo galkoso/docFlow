@@ -1,4 +1,5 @@
 pub mod ai_bundle;
+pub mod ai_import;
 pub mod book;
 pub mod delivery;
 pub mod discussion;

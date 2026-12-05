@@ -39,6 +39,42 @@
   }
   @if (proposal.head_sha) {<p><a class="button" [routerLink]="['/changes', proposal.proposal_id, 'book']" [queryParams]="{ commit: proposal.head_sha }">קריאת תוכן ההצעה</a></p>}
   @if (proposal.head_sha) {<p><a [routerLink]="['/changes', proposal.proposal_id, 'diff']">השוואת לפני ואחרי</a></p>}
+  @if (proposal.capabilities.can_edit && ['DRAFT', 'IN_REVIEW', 'CHANGES_REQUESTED', 'APPROVED'].includes(proposal.state)) {
+    <section aria-label="ייבוא תוצאת AI" class="ai-import">
+      <h2>בדיקת תוצאת AI</h2>
+      <p>הזן את מזהה חבילת הייצוא המתאימה להצעה זו והעלה את ZIP התוצאה. התצוגה המקדימה לא משנה את הענף.</p>
+      <label for="ai-import-bundle">מזהה חבילת הייצוא</label>
+      <input id="ai-import-bundle" [value]="importBundleId()" (input)="importBundleId.set($any($event.target).value)" autocomplete="off">
+      <label for="ai-import-file">קובץ תוצאה ZIP (עד 50 MiB)</label>
+      <input id="ai-import-file" type="file" accept=".zip,application/zip" (change)="selectImportFile($event)">
+      <button type="button" (click)="stageImport(proposal)" [disabled]="importBusy() || !importBundleId().trim() || !importFile()">{{ importBusy() ? 'בודקים…' : 'יצירת תצוגה מקדימה' }}</button>
+      <label for="ai-import-folder">או תיקיית תוצאה עם result.json, changes.json ו־files/</label>
+      <input id="ai-import-folder" type="file" webkitdirectory multiple (change)="selectImportFolder($event)">
+      <button type="button" (click)="stageImportFolder(proposal)" [disabled]="importBusy() || !importBundleId().trim() || !importFolder().length">בדיקת תיקייה ויצירת תצוגה מקדימה</button>
+      @if (importError(); as error) {<p role="alert">{{ error }}</p>}
+      @if (importMessage(); as message) {<p role="status">{{ message }}</p>}
+      @if (importPreview(); as preview) {
+        <h3>הצעת ייבוא: {{ preview.summary }}</h3>
+        <p>Head שנבדק: <bdi>{{ preview.expected_head_sha }}</bdi>. הבחירות החלקיות ייבדקו מחדש מול הקטלוג לפני Commit.</p>
+        @for (conflict of preview.conflicts; track conflict.path) {
+          <article class="import-change" role="alert"><h3>התנגשות: <bdi>{{ conflict.path }}</bdi></h3>
+            <div class="import-diff"><div><h4>בסיס הייצוא</h4><pre>{{ conflict.base ?? 'לא קיים בבסיס' }}</pre></div><div><h4>הענף הנוכחי</h4><pre>{{ conflict.current ?? 'הקובץ נמחק' }}</pre></div><div><h4>תוצאת AI</h4><pre>{{ conflict.proposed ?? 'מחיקה מפורשת' }}</pre></div></div>
+            <p>יש לפתור את ההתנגשות ולשלוח תוצאה מתוקנת; אין אפשרות להחיל את החבילה במצב זה.</p>
+          </article>
+        }
+        @for (action of preview.actions; track action.action_id) {
+          <article class="import-change">
+            <label><input type="checkbox" [checked]="importSelection()[action.action_id]" (change)="toggleImportAction(action.action_id, $any($event.target).checked)"> {{ action.action }} <bdi>{{ action.path }}</bdi> · {{ action.document_id }}</label>
+            @if (action.requires_delete_confirmation) {<label><input type="checkbox" [checked]="importDeleteConfirmed()[action.action_id]" (change)="confirmImportDelete(action.action_id, $any($event.target).checked)"> אני מאשר/ת למחוק מסמך זה</label>}
+            <div class="import-diff"><div><h4>לפני</h4><pre>{{ action.before ?? '— מסמך חדש —' }}</pre></div><div><h4>אחרי</h4><pre>{{ action.after ?? '— יימחק —' }}</pre></div></div>
+          </article>
+        }
+        @if (preview.decisions_markdown) {<h3>החלטות שהוחזרו — דורשות אישור מוצר</h3><pre>{{ preview.decisions_markdown }}</pre>}
+        @if (preview.open_questions_json) {<h3>שאלות פתוחות</h3><pre>{{ preview.open_questions_json }}</pre>}
+        @if (!preview.conflicts.length) {<button type="button" (click)="applyImport(proposal)" [disabled]="importBusy()">{{ importBusy() ? 'מחילים…' : 'החלת הבחירות ב־Commit אחד' }}</button>}
+      }
+    </section>
+  }
   <p><a [routerLink]="['/changes', proposal.proposal_id, 'review']">הגדרת סוקרים והשפעת ממשק</a></p>
   <p><a [routerLink]="['/changes', proposal.proposal_id, 'review', 'snapshots']">שליחה לסקירה וגרסאות משותפות</a></p>
   @if (isAdmin()) {<p><a [routerLink]="['/changes', proposal.proposal_id, 'review', 'checks']">ניהול בדיקות סקירה</a></p>}

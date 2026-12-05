@@ -1,4 +1,5 @@
 mod ai_bundle_exports;
+mod ai_imports;
 pub mod auth;
 mod base_update;
 mod check_operations;
@@ -131,7 +132,7 @@ pub struct AppState {
     pub saves: Arc<PgSaves>,
     index_source: Arc<dyn IndexSource>,
     book_source: Arc<dyn BookProviderFactory>,
-    bundle_storage: Option<specspace_infrastructure::bundle_storage::BundleStorage>,
+    pub(crate) bundle_storage: Option<specspace_infrastructure::bundle_storage::BundleStorage>,
     provisioning: Arc<PgProvisioning>,
     pub render_slots: Arc<tokio::sync::Semaphore>,
     github_webhooks: Option<Arc<github_webhooks::Receiver>>,
@@ -528,6 +529,22 @@ impl AppState {
             ),
         )
     }
+    pub fn ai_import_cleanup_worker(
+        &self,
+    ) -> Result<specspace_infrastructure::ai_import_cleanup::AiImportCleanup, &'static str> {
+        let storage = self
+            .bundle_storage
+            .clone()
+            .ok_or("OBJECT_STORAGE_NOT_CONFIGURED")?;
+        Ok(
+            specspace_infrastructure::ai_import_cleanup::AiImportCleanup::new(
+                Arc::new(specspace_infrastructure::ai_bundles::PgAiBundles::new(
+                    self.database.clone(),
+                )),
+                storage,
+            ),
+        )
+    }
 
     pub fn save_worker(
         &self,
@@ -636,6 +653,7 @@ pub fn router(state: AppState) -> Router {
         .merge(restoration_preview::routes())
         .merge(restoration_proposal::routes())
         .merge(ai_bundle_exports::routes())
+        .merge(ai_imports::routes())
         .merge(product_questions::routes())
         .merge(review_visits::routes())
         .merge(unit_approvals::routes())

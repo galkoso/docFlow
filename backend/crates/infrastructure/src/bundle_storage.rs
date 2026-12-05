@@ -20,6 +20,9 @@ pub trait BundleObjectStore: Send + Sync {
         bundle: uuid::Uuid,
     ) -> Result<String, BundleStorageError>;
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), BundleStorageError>;
+    async fn get(&self, key: &str, max_bytes: usize) -> Result<Vec<u8>, BundleStorageError>;
+    async fn signed_get(&self, key: &str) -> Result<url::Url, BundleStorageError>;
+    async fn delete(&self, key: &str) -> Result<(), BundleStorageError>;
 }
 
 #[derive(Clone)]
@@ -45,6 +48,31 @@ impl BundleObjectStore for BundleStorage {
             .await
             .map_err(|_| BundleStorageError::Unavailable)?;
         Ok(())
+    }
+    async fn get(&self, key: &str, max_bytes: usize) -> Result<Vec<u8>, BundleStorageError> {
+        let path = ObjectPath::parse(key).map_err(|_| BundleStorageError::InvalidKey)?;
+        let result = self
+            .store
+            .get(&path)
+            .await
+            .map_err(|_| BundleStorageError::Unavailable)?;
+        if result.meta.size > max_bytes {
+            return Err(BundleStorageError::Unavailable);
+        }
+        let bytes = result
+            .bytes()
+            .await
+            .map_err(|_| BundleStorageError::Unavailable)?;
+        if bytes.len() > max_bytes {
+            return Err(BundleStorageError::Unavailable);
+        }
+        Ok(bytes.to_vec())
+    }
+    async fn signed_get(&self, key: &str) -> Result<url::Url, BundleStorageError> {
+        BundleStorage::signed_get(self, key).await
+    }
+    async fn delete(&self, key: &str) -> Result<(), BundleStorageError> {
+        BundleStorage::delete(self, key).await
     }
 }
 
@@ -116,5 +144,13 @@ impl BundleStorage {
             .signed_url(reqwest::Method::GET, &path, Duration::from_secs(15 * 60))
             .await
             .map_err(|_| BundleStorageError::Unavailable)
+    }
+    pub async fn delete(&self, key: &str) -> Result<(), BundleStorageError> {
+        let path = ObjectPath::parse(key).map_err(|_| BundleStorageError::InvalidKey)?;
+        self.store
+            .delete(&path)
+            .await
+            .map_err(|_| BundleStorageError::Unavailable)?;
+        Ok(())
     }
 }

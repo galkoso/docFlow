@@ -194,6 +194,154 @@ impl PgAiBundles {
             replayed: false,
         })
     }
+
+    pub async fn import_bundle(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+        bundle: Uuid,
+    ) -> Result<Option<ImportBundleRecord>, BundleExportError> {
+        sqlx::query_as::<_, ImportBundleRecord>("SELECT b.id AS bundle_id,b.organization_id,b.proposal_id,p.repository_id,b.actor_id,b.branch,b.base_sha,b.export_head_sha,b.policy_version,b.manifest,b.storage_key FROM export_bundles b JOIN proposals p ON p.id=b.proposal_id AND p.organization_id=b.organization_id JOIN memberships m ON m.organization_id=b.organization_id AND m.user_id=$1 JOIN users u ON u.id=m.user_id WHERE b.id=$3 AND b.proposal_id=$2 AND b.status='READY' AND b.expires_at>clock_timestamp() AND p.state IN ('DRAFT','IN_REVIEW','CHANGES_REQUESTED','APPROVED') AND u.status='ACTIVE' AND m.role IN ('CONTRIBUTOR','REVIEWER','MAINTAINER','ADMIN') AND (p.owner_id=$1 OR p.author_id=$1 OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=p.organization_id AND c.proposal_id=p.id AND c.user_id=$1 AND c.access='EDIT'))")
+            .bind(actor).bind(proposal).bind(bundle).fetch_optional(&self.pool).await.map_err(|_| BundleExportError::Unavailable)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn stage_import(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+        bundle: Uuid,
+        predecessor: Option<Uuid>,
+        result_sha: &str,
+        object_key: &str,
+        expected_head: &str,
+        findings: serde_json::Value,
+    ) -> Result<(Uuid, bool), BundleExportError> {
+        if result_sha.len() != 64
+            || !result_sha
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            || findings.as_array().is_none()
+        {
+            return Err(BundleExportError::Invalid);
+        }
+        let record = self
+            .import_bundle(actor, proposal, bundle)
+            .await?
+            .ok_or(BundleExportError::NotFound)?;
+        if record.export_head_sha != expected_head {
+            return Err(BundleExportError::Stale);
+        }
+        let id = Uuid::new_v4();
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|_| BundleExportError::Unavailable)?;
+        let applied:Option<Uuid>=sqlx::query_scalar("SELECT id FROM ai_import_sessions WHERE organization_id=$1 AND bundle_id=$2 AND result_sha256=$3 AND state='APPLIED' LIMIT 1")
+            .bind(record.organization_id).bind(bundle).bind(result_sha).fetch_optional(&mut *tx).await.map_err(|_|BundleExportError::Unavailable)?;
+        if let Some(existing) = applied {
+            tx.commit()
+                .await
+                .map_err(|_| BundleExportError::Unavailable)?;
+            return Ok((existing, true));
+        }
+        let previous:Option<Uuid>=sqlx::query_scalar("SELECT id FROM ai_import_sessions WHERE organization_id=$1 AND bundle_id=$2 AND actor_id=$3 AND result_sha256<>$4 ORDER BY created_at DESC LIMIT 1")
+            .bind(record.organization_id).bind(bundle).bind(actor).bind(result_sha).fetch_optional(&mut *tx).await.map_err(|_|BundleExportError::Unavailable)?;
+        sqlx::query("INSERT INTO ai_import_sessions(id,organization_id,proposal_id,bundle_id,actor_id,predecessor_id,result_sha256,object_key,export_head_sha,state,findings,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'READY',$10,clock_timestamp()+interval '24 hours')")
+            .bind(id).bind(record.organization_id).bind(proposal).bind(bundle).bind(actor).bind(predecessor.or(previous)).bind(result_sha).bind(object_key).bind(expected_head).bind(findings).execute(&mut *tx).await.map_err(|error| { eprintln!("import sql error: {error}"); BundleExportError::Unavailable })?;
+        sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,after_ref,result) VALUES($1,$2,$3,'AI_IMPORT_STAGED',$4,$5,'READY')")
+            .bind(Uuid::new_v4()).bind(record.organization_id).bind(actor).bind(proposal).bind(id.to_string()).execute(&mut *tx).await.map_err(|_|BundleExportError::Unavailable)?;
+        sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'AI_IMPORT_STAGED',$3,$4)")
+            .bind(Uuid::new_v4()).bind(record.organization_id).bind(proposal).bind(serde_json::json!({"import_session_id":id,"bundle_id":bundle,"result_sha256":result_sha})).execute(&mut *tx).await.map_err(|_|BundleExportError::Unavailable)?;
+        tx.commit()
+            .await
+            .map_err(|_| BundleExportError::Unavailable)?;
+        Ok((id, false))
+    }
+
+    pub async fn import_session(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+        session: Uuid,
+    ) -> Result<Option<ImportSessionRecord>, BundleExportError> {
+        sqlx::query_as::<_, ImportSessionRecord>("SELECT s.id,s.organization_id,s.proposal_id,s.bundle_id,s.actor_id,s.result_sha256,s.object_key,s.export_head_sha,s.state,s.preview_digest,s.expires_at::text,b.branch,p.repository_id FROM ai_import_sessions s JOIN proposals p ON p.id=s.proposal_id AND p.organization_id=s.organization_id JOIN export_bundles b ON b.id=s.bundle_id AND b.organization_id=s.organization_id JOIN organizations o ON o.id=s.organization_id JOIN memberships m ON m.organization_id=s.organization_id AND m.user_id=$1 JOIN users u ON u.id=m.user_id WHERE s.id=$3 AND s.proposal_id=$2 AND u.status='ACTIVE' AND b.status='READY' AND b.expires_at>clock_timestamp() AND o.policy_version=b.policy_version AND p.branch=b.branch AND p.base_sha=b.base_sha AND p.state IN ('DRAFT','IN_REVIEW','CHANGES_REQUESTED','APPROVED') AND (s.actor_id=$1 OR p.owner_id=$1 OR p.author_id=$1 OR m.role IN ('MAINTAINER','ADMIN') OR EXISTS(SELECT 1 FROM proposal_collaborators c WHERE c.organization_id=s.organization_id AND c.proposal_id=p.id AND c.user_id=$1 AND c.access='EDIT'))")
+            .bind(actor).bind(proposal).bind(session).fetch_optional(&self.pool).await.map_err(|_|BundleExportError::Unavailable)
+    }
+
+    pub async fn set_preview(
+        &self,
+        session: Uuid,
+        actor: Uuid,
+        digest: &str,
+        findings: serde_json::Value,
+    ) -> Result<(), BundleExportError> {
+        let result=sqlx::query("UPDATE ai_import_sessions SET preview_digest=$3,findings=$4 WHERE id=$1 AND actor_id=$2 AND state='READY' AND expires_at>clock_timestamp()")
+            .bind(session).bind(actor).bind(digest).bind(findings).execute(&self.pool).await.map_err(|_|BundleExportError::Unavailable)?;
+        if result.rows_affected() == 1 {
+            Ok(())
+        } else {
+            Err(BundleExportError::Stale)
+        }
+    }
+
+    pub async fn mark_import_applied(
+        &self,
+        session: Uuid,
+        actor: Uuid,
+        digest: &str,
+        head: &str,
+    ) -> Result<bool, BundleExportError> {
+        let result=sqlx::query("UPDATE ai_import_sessions SET state='APPLIED',applied_head_sha=$4 WHERE id=$1 AND actor_id=$2 AND state='READY' AND preview_digest=$3 AND expires_at>clock_timestamp()")
+            .bind(session).bind(actor).bind(digest).bind(head).execute(&self.pool).await.map_err(|_|BundleExportError::Unavailable)?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    pub async fn expired_import_objects(
+        &self,
+        limit: i64,
+    ) -> Result<Vec<(Uuid, String)>, BundleExportError> {
+        if !(1..=500).contains(&limit) {
+            return Err(BundleExportError::Invalid);
+        }
+        sqlx::query_as("SELECT id,object_key FROM ai_import_sessions WHERE state='READY' AND expires_at<=clock_timestamp() ORDER BY expires_at,id LIMIT $1").bind(limit).fetch_all(&self.pool).await.map_err(|_|BundleExportError::Unavailable)
+    }
+    pub async fn expire_import(&self, id: Uuid, key: &str) -> Result<(), BundleExportError> {
+        sqlx::query("UPDATE ai_import_sessions SET state='EXPIRED' WHERE id=$1 AND object_key=$2 AND state='READY' AND expires_at<=clock_timestamp()").bind(id).bind(key).execute(&self.pool).await.map_err(|_|BundleExportError::Unavailable)?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct ImportBundleRecord {
+    pub bundle_id: Uuid,
+    pub organization_id: Uuid,
+    pub proposal_id: Uuid,
+    pub repository_id: Uuid,
+    pub actor_id: Uuid,
+    pub branch: String,
+    pub base_sha: String,
+    pub export_head_sha: String,
+    pub policy_version: i64,
+    pub manifest: serde_json::Value,
+    pub storage_key: String,
+}
+#[derive(Clone, Debug, FromRow)]
+pub struct ImportSessionRecord {
+    pub id: Uuid,
+    pub organization_id: Uuid,
+    pub proposal_id: Uuid,
+    pub bundle_id: Uuid,
+    pub actor_id: Uuid,
+    pub result_sha256: String,
+    pub object_key: String,
+    pub export_head_sha: String,
+    pub state: String,
+    pub preview_digest: Option<String>,
+    pub expires_at: String,
+    pub branch: String,
+    pub repository_id: Uuid,
 }
 
 fn valid_sha(value: &str) -> bool {

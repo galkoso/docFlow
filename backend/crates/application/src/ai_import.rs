@@ -1,0 +1,725 @@
+//! Strict, side-effect-free validation and planning for external AI results.
+//!
+//! ZIP decoding is handled by infrastructure. This module validates the result
+//! protocol against the server-owned export manifest and a pinned proposal
+//! snapshot; it never writes to Git.
+use crate::ai_bundle::{BUNDLE_SCHEMA_VERSION, BundleManifest};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
+
+pub const RESULT_SCHEMA_VERSION: &str = "1.0";
+pub const MAX_RESULT_FILES: usize = 50;
+pub const MAX_RESULT_BYTES: usize = 10 * 1024 * 1024;
+const MAX_MARKDOWN_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultManifest {
+    pub schema_version: String,
+    pub bundle_id: Uuid,
+    pub export_head_sha: String,
+    pub summary: String,
+    pub reviewed_document_ids: Vec<String>,
+    pub unreviewed_document_ids: Vec<String>,
+    pub open_questions_file: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Changes {
+    pub operations: Vec<ChangeOperation>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+pub enum ChangeOperation {
+    Create {
+        path: String,
+        document_id: String,
+        expected_export_sha256: Option<String>,
+        content_path: String,
+        reason: String,
+    },
+    Update {
+        path: String,
+        document_id: String,
+        expected_export_sha256: String,
+        content_path: String,
+        reason: String,
+    },
+    Delete {
+        path: String,
+        document_id: String,
+        expected_export_sha256: String,
+        reason: String,
+    },
+    Rename {
+        from_path: String,
+        path: String,
+        document_id: String,
+        expected_export_sha256: String,
+        content_path: String,
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct CurrentDocument {
+    pub document_id: String,
+    pub path: String,
+    pub sha256: String,
+    pub markdown: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExportedDocument {
+    pub document_id: String,
+    pub path: String,
+    pub sha256: String,
+    pub markdown: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlannedAction {
+    Create {
+        path: String,
+        document_id: String,
+        markdown: String,
+    },
+    Update {
+        path: String,
+        document_id: String,
+        markdown: String,
+    },
+    Delete {
+        path: String,
+        document_id: String,
+    },
+    Rename {
+        from_path: String,
+        path: String,
+        document_id: String,
+        markdown: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct ImportPlan {
+    pub result_sha256: String,
+    pub export_head_sha: String,
+    pub actions: Vec<PlannedAction>,
+    pub decisions_markdown: Option<String>,
+    pub open_questions_json: Option<String>,
+    pub summary: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImportError {
+    UnsupportedSchema,
+    InvalidIdentity,
+    InvalidPath,
+    InvalidChanges,
+    MissingFile(String),
+    ExtraFile(String),
+    HashMismatch(String),
+    InvalidDocument(String),
+    Conflict(String),
+    TooLarge,
+}
+
+/// Validate data already extracted under strict archive limits. The input map
+/// contains only regular UTF-8 files from the accepted result layout.
+pub fn plan(
+    bundle: &BundleManifest,
+    result_bytes: &[u8],
+    changes_bytes: &[u8],
+    files: &HashMap<String, Vec<u8>>,
+    current: &[CurrentDocument],
+    exported_content: &[ExportedDocument],
+    exported_catalog: &HashMap<String, String>,
+) -> Result<ImportPlan, ImportError> {
+    if result_bytes.len().saturating_add(changes_bytes.len()) > MAX_RESULT_BYTES
+        || files.len() > MAX_RESULT_FILES
+        || files.values().map(Vec::len).sum::<usize>() > MAX_RESULT_BYTES
+    {
+        return Err(ImportError::TooLarge);
+    }
+    let result: ResultManifest =
+        serde_json::from_slice(result_bytes).map_err(|_| ImportError::InvalidChanges)?;
+    if result.schema_version != RESULT_SCHEMA_VERSION {
+        return Err(ImportError::UnsupportedSchema);
+    }
+    if bundle.schema_version != BUNDLE_SCHEMA_VERSION
+        || result.bundle_id != bundle.bundle_id
+        || result.export_head_sha != bundle.export_head_sha
+        || result.summary.chars().count() > 10_000
+        || !valid_git_sha(&result.export_head_sha)
+    {
+        return Err(ImportError::InvalidIdentity);
+    }
+    let changes: Changes =
+        serde_json::from_slice(changes_bytes).map_err(|_| ImportError::InvalidChanges)?;
+    if changes.operations.len() > MAX_RESULT_FILES {
+        return Err(ImportError::TooLarge);
+    }
+    let mut exported = HashMap::new();
+    for file in &bundle.files {
+        exported.insert(file.document_id.as_str(), file);
+    }
+    let mut acknowledged = HashSet::new();
+    for id in result
+        .reviewed_document_ids
+        .iter()
+        .chain(&result.unreviewed_document_ids)
+    {
+        if !valid_id(id)
+            || !exported.contains_key(id.as_str())
+            || !acknowledged.insert(id.to_lowercase())
+        {
+            return Err(ImportError::InvalidIdentity);
+        }
+    }
+    let mut live_by_id = HashMap::new();
+    let mut live_paths = HashMap::new();
+    for doc in current {
+        live_by_id.insert(doc.document_id.as_str(), doc);
+        live_paths.insert(doc.path.to_lowercase(), doc.document_id.as_str());
+    }
+    let mut exported_text = HashMap::new();
+    for doc in exported_content {
+        exported_text.insert(doc.document_id.as_str(), doc);
+    }
+    let mut seen_ids = HashSet::new();
+    let mut seen_paths = HashSet::new();
+    let mut used_files = HashSet::new();
+    let mut actions = Vec::new();
+    for operation in changes.operations {
+        let (id, path, from_path, content_path, expected, action) = match operation {
+            ChangeOperation::Create {
+                path,
+                document_id,
+                expected_export_sha256,
+                content_path,
+                reason,
+            } => {
+                if expected_export_sha256.is_some() || !valid_reason(&reason) {
+                    return Err(ImportError::InvalidChanges);
+                }
+                (document_id, path, None, Some(content_path), None, 0)
+            }
+            ChangeOperation::Update {
+                path,
+                document_id,
+                expected_export_sha256,
+                content_path,
+                reason,
+            } => {
+                if !valid_reason(&reason) {
+                    return Err(ImportError::InvalidChanges);
+                }
+                (
+                    document_id,
+                    path,
+                    None,
+                    Some(content_path),
+                    Some(expected_export_sha256),
+                    1,
+                )
+            }
+            ChangeOperation::Delete {
+                path,
+                document_id,
+                expected_export_sha256,
+                reason,
+            } => {
+                if !valid_reason(&reason) {
+                    return Err(ImportError::InvalidChanges);
+                }
+                (
+                    document_id,
+                    path,
+                    None,
+                    None,
+                    Some(expected_export_sha256),
+                    2,
+                )
+            }
+            ChangeOperation::Rename {
+                from_path,
+                path,
+                document_id,
+                expected_export_sha256,
+                content_path,
+                reason,
+            } => {
+                if !valid_reason(&reason) {
+                    return Err(ImportError::InvalidChanges);
+                }
+                (
+                    document_id,
+                    path,
+                    Some(from_path),
+                    Some(content_path),
+                    Some(expected_export_sha256),
+                    3,
+                )
+            }
+        };
+        if !safe_doc_path(&path)
+            || from_path
+                .as_deref()
+                .is_some_and(|source| !safe_doc_path(source))
+        {
+            return Err(ImportError::InvalidPath);
+        }
+        if !crate::draft::valid_document_id(&id)
+            || !safe_doc_path(&path)
+            || !seen_ids.insert(id.clone())
+            || !seen_paths.insert(path.to_lowercase())
+        {
+            return Err(ImportError::InvalidPath);
+        }
+        if action == 0
+            && (exported.contains_key(id.as_str())
+                || live_by_id.contains_key(id.as_str())
+                || exported_catalog.contains_key(&id)
+                || exported_catalog
+                    .values()
+                    .any(|p| p.eq_ignore_ascii_case(&path)))
+        {
+            return Err(ImportError::InvalidChanges);
+        }
+        let (export_path, export_hash) = if let Some(base) = exported.get(id.as_str()) {
+            if let Some(from) = from_path.as_deref()
+                && (!safe_doc_path(from) || base.repository_path != from)
+            {
+                return Err(ImportError::InvalidPath);
+            }
+            (base.repository_path.as_str(), base.proposal_sha256.as_str())
+        } else if action == 0 {
+            ("", "")
+        } else {
+            return Err(ImportError::InvalidChanges);
+        };
+        if let Some(expected) = expected
+            && expected != export_hash
+        {
+            return Err(ImportError::HashMismatch(export_path.into()));
+        }
+        match action {
+            0 => {
+                if !export_path.is_empty() || live_paths.contains_key(&path.to_lowercase()) {
+                    return Err(ImportError::Conflict(path));
+                }
+            }
+            _ => {
+                if export_path.is_empty() || export_path != from_path.as_deref().unwrap_or(&path) {
+                    return Err(ImportError::InvalidPath);
+                }
+                let live = live_by_id
+                    .get(id.as_str())
+                    .ok_or_else(|| ImportError::Conflict(path.clone()))?;
+                if action != 3 && live.path != path {
+                    return Err(ImportError::Conflict(path));
+                }
+                let old = exported_text
+                    .get(id.as_str())
+                    .ok_or_else(|| ImportError::MissingFile(export_path.into()))?;
+                if old.path != export_path || old.sha256 != export_hash {
+                    return Err(ImportError::InvalidIdentity);
+                }
+                if action == 2 && live.markdown != old.markdown {
+                    return Err(ImportError::Conflict(path));
+                }
+                if action == 3 && live_paths.contains_key(&path.to_lowercase()) {
+                    return Err(ImportError::Conflict(path));
+                }
+            }
+        }
+        let markdown = if let Some(content_path) = content_path {
+            if !safe_result_file(&content_path) {
+                return Err(ImportError::InvalidPath);
+            }
+            let bytes = files
+                .get(&content_path)
+                .ok_or_else(|| ImportError::MissingFile(content_path.clone()))?;
+            used_files.insert(content_path.clone());
+            if bytes.len() > MAX_MARKDOWN_BYTES {
+                return Err(ImportError::TooLarge);
+            }
+            let markdown = std::str::from_utf8(bytes)
+                .map_err(|_| ImportError::InvalidDocument(path.clone()))?
+                .to_owned();
+            let markdown = validate_markdown(&markdown, &id)
+                .map_err(|_| ImportError::InvalidDocument(path.clone()))?;
+            let merged = if action == 0 {
+                markdown
+            } else {
+                let old = exported_text
+                    .get(id.as_str())
+                    .ok_or_else(|| ImportError::MissingFile(export_path.into()))?;
+                let live = live_by_id
+                    .get(id.as_str())
+                    .ok_or_else(|| ImportError::Conflict(path.clone()))?;
+                three_way_merge(&old.markdown, &live.markdown, &markdown)
+                    .ok_or_else(|| ImportError::Conflict(path.clone()))?
+            };
+            Some(merged)
+        } else {
+            None
+        };
+        actions.push(match (action, markdown) {
+            (0, Some(markdown)) => PlannedAction::Create {
+                path,
+                document_id: id,
+                markdown,
+            },
+            (1, Some(markdown)) => PlannedAction::Update {
+                path,
+                document_id: id,
+                markdown,
+            },
+            (2, None) => PlannedAction::Delete {
+                path,
+                document_id: id,
+            },
+            (3, Some(markdown)) => PlannedAction::Rename {
+                from_path: from_path.unwrap(),
+                path,
+                document_id: id,
+                markdown,
+            },
+            _ => return Err(ImportError::InvalidChanges),
+        });
+    }
+    if let Some(extra) = files.keys().find(|path| {
+        !used_files.contains(*path)
+            && !matches!(path.as_str(), "decisions.md" | "open-questions.json")
+    }) {
+        return Err(ImportError::ExtraFile(extra.clone()));
+    }
+    if let Some(q) = result.open_questions_file.as_deref()
+        && q != "open-questions.json"
+    {
+        return Err(ImportError::InvalidPath);
+    }
+    if result.open_questions_file.is_some() != files.contains_key("open-questions.json") {
+        return Err(ImportError::InvalidChanges);
+    }
+    let decisions_markdown = files
+        .get("decisions.md")
+        .map(|b| {
+            std::str::from_utf8(b)
+                .map(str::to_owned)
+                .map_err(|_| ImportError::InvalidDocument("decisions.md".into()))
+        })
+        .transpose()?;
+    let open_questions_json = files
+        .get("open-questions.json")
+        .map(|b| {
+            serde_json::from_slice::<serde_json::Value>(b)
+                .map_err(|_| ImportError::InvalidDocument("open-questions.json".into()))?;
+            std::str::from_utf8(b)
+                .map(str::to_owned)
+                .map_err(|_| ImportError::InvalidDocument("open-questions.json".into()))
+        })
+        .transpose()?;
+    let result_sha256 = format!(
+        "{:x}",
+        Sha256::digest([result_bytes, changes_bytes, files_digest(files).as_slice()].concat())
+    );
+    Ok(ImportPlan {
+        result_sha256,
+        export_head_sha: bundle.export_head_sha.clone(),
+        actions,
+        decisions_markdown,
+        open_questions_json,
+        summary: result.summary,
+    })
+}
+
+fn files_digest(files: &HashMap<String, Vec<u8>>) -> Vec<u8> {
+    let mut keys: Vec<_> = files.keys().collect();
+    keys.sort();
+    let mut h = Sha256::new();
+    for key in keys {
+        h.update(key.as_bytes());
+        h.update([0]);
+        h.update(Sha256::digest(&files[key]));
+    }
+    h.finalize().to_vec()
+}
+fn valid_id(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 200 && !id.chars().any(char::is_control)
+}
+fn valid_git_sha(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+fn safe_doc_path(path: &str) -> bool {
+    path.starts_with("docs/") && path.ends_with(".md") && safe_result_file(path)
+}
+fn safe_result_file(path: &str) -> bool {
+    specspace_domain::RepositoryPath::parse(path.to_owned()).is_ok()
+}
+fn validate_markdown(source: &str, id: &str) -> Result<String, ()> {
+    let normalized =
+        specspace_document_engine::save_validation::normalize(source).map_err(|_| ())?;
+    let document = specspace_document_engine::markdown::parse(&normalized).map_err(|_| ())?;
+    if document.metadata.document_id != id {
+        return Err(());
+    }
+    Ok(normalized)
+}
+fn valid_reason(reason: &str) -> bool {
+    !reason.trim().is_empty() && reason.chars().count() <= 10_000 && !reason.contains('\0')
+}
+
+/// Deterministic line-based three-way merge. Overlapping edits are explicit
+/// conflicts; this deliberately refuses ambiguous insertions at the same point.
+fn three_way_merge(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    if ours == base {
+        return Some(theirs.to_owned());
+    }
+    if theirs == base || ours == theirs {
+        return Some(ours.to_owned());
+    }
+    let b: Vec<&str> = base.lines().collect();
+    let o: Vec<&str> = ours.lines().collect();
+    let t: Vec<&str> = theirs.lines().collect();
+    if b.len().saturating_mul(o.len().max(t.len())) > 4_000_000 {
+        return None;
+    }
+    let oe = edits(&b, &o);
+    let te = edits(&b, &t);
+    for left in &oe {
+        for right in &te {
+            let overlap = if left.start == left.end && right.start == right.end {
+                left.start == right.start
+            } else {
+                left.start < right.end && right.start < left.end
+                    || (left.start == left.end
+                        && left.start >= right.start
+                        && left.start <= right.end)
+                    || (right.start == right.end
+                        && right.start >= left.start
+                        && right.start <= left.end)
+            };
+            if overlap {
+                return None;
+            }
+        }
+    }
+    let mut all = oe;
+    all.extend(te);
+    all.sort_by_key(|edit| (edit.start, edit.end));
+    let mut result = Vec::new();
+    let mut cursor = 0;
+    for edit in all {
+        if edit.start < cursor {
+            return None;
+        }
+        result.extend_from_slice(&b[cursor..edit.start]);
+        result.extend(edit.replacement);
+        cursor = edit.end;
+    }
+    result.extend_from_slice(&b[cursor..]);
+    let mut merged = result.join("\n");
+    if base.ends_with('\n') || ours.ends_with('\n') || theirs.ends_with('\n') {
+        merged.push('\n');
+    }
+    Some(merged)
+}
+struct Edit<'a> {
+    start: usize,
+    end: usize,
+    replacement: Vec<&'a str>,
+}
+fn edits<'a>(base: &[&str], side: &'a [&'a str]) -> Vec<Edit<'a>> {
+    let n = base.len();
+    let m = side.len();
+    let mut dp = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i][j] = if base[i] == side[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut out = vec![];
+    let (mut start, mut end, mut replacement) = (None, 0, vec![]);
+    let flush = |start: &mut Option<usize>,
+                 end: &mut usize,
+                 replacement: &mut Vec<&'a str>,
+                 out: &mut Vec<Edit<'a>>| {
+        if let Some(from) = start.take() {
+            out.push(Edit {
+                start: from,
+                end: *end,
+                replacement: std::mem::take(replacement),
+            });
+        }
+    };
+    while i < n || j < m {
+        if i < n && j < m && base[i] == side[j] {
+            flush(&mut start, &mut end, &mut replacement, &mut out);
+            i += 1;
+            j += 1;
+        } else if j < m && (i == n || dp[i][j + 1] > dp[i + 1][j]) {
+            if start.is_none() {
+                start = Some(i);
+                end = i;
+            }
+            replacement.push(side[j]);
+            j += 1;
+        } else {
+            if start.is_none() {
+                start = Some(i);
+            }
+            i += 1;
+            end = i;
+        }
+    }
+    flush(&mut start, &mut end, &mut replacement, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai_bundle::{BundleFile, BundleScope};
+
+    fn bundle() -> BundleManifest {
+        BundleManifest {
+            schema_version: "1.0".into(),
+            bundle_id: Uuid::from_u128(1),
+            organization_id: Uuid::from_u128(2),
+            repository_id: Uuid::from_u128(3),
+            proposal_id: Uuid::from_u128(4),
+            branch: "change/24-import-test".into(),
+            base_commit_sha: "a".repeat(40),
+            export_head_sha: "b".repeat(64),
+            policy_version: 1,
+            created_at: "2026-12-05T10:00:00Z".into(),
+            scope: BundleScope::Full,
+            excluded_items: vec![],
+            files: vec![BundleFile {
+                document_id: "DOC-A".into(),
+                repository_path: "docs/a.md".into(),
+                baseline_path: "baseline/docs/a.md".into(),
+                proposal_path: "proposal/proposed-docs/a.md".into(),
+                baseline_sha256: "c".repeat(64),
+                proposal_sha256: "d".repeat(64),
+            }],
+        }
+    }
+    fn markdown(id: &str, title: &str) -> String {
+        format!(
+            "---\ndocument_id: {id}\ntitle: {title}\nowner_team: test\nschema_version: 1\n---\n\n## Body\n"
+        )
+    }
+    fn result() -> &'static [u8] {
+        br#"{"schema_version":"1.0","bundle_id":"00000000-0000-0000-0000-000000000001","export_head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","summary":"Update A","reviewed_document_ids":["DOC-A"],"unreviewed_document_ids":[],"open_questions_file":null}"#
+    }
+    fn run(
+        changes: serde_json::Value,
+        files: HashMap<String, Vec<u8>>,
+    ) -> Result<ImportPlan, ImportError> {
+        let current = vec![CurrentDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: "d".repeat(64),
+            markdown: markdown("DOC-A", "A"),
+        }];
+        let exported_content = vec![ExportedDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: "d".repeat(64),
+            markdown: markdown("DOC-A", "A"),
+        }];
+        let exported_catalog = HashMap::from([("DOC-A".into(), "docs/a.md".into())]);
+        plan(
+            &bundle(),
+            result(),
+            &serde_json::to_vec(&changes).unwrap(),
+            &files,
+            &current,
+            &exported_content,
+            &exported_catalog,
+        )
+    }
+    fn changes(path: &str) -> serde_json::Value {
+        serde_json::json!({"operations":[{"action":"update","path":path,"document_id":"DOC-A","expected_export_sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","content_path":"files/docs/a.md","reason":"Clarify flow"}]})
+    }
+    #[test]
+    fn plans_update_and_rejects_unlisted_file() {
+        let mut files = HashMap::new();
+        files.insert(
+            "files/docs/a.md".into(),
+            markdown("DOC-A", "Changed").into_bytes(),
+        );
+        assert_eq!(
+            run(changes("docs/a.md"), files.clone())
+                .unwrap()
+                .actions
+                .len(),
+            1
+        );
+        files.insert("files/docs/surprise.md".into(), b"surprise".to_vec());
+        assert!(matches!(
+            run(changes("docs/a.md"), files),
+            Err(ImportError::ExtraFile(_))
+        ));
+    }
+    #[test]
+    fn rejects_traversal_and_conflicts_with_current_changes() {
+        let files = HashMap::from([(
+            "files/docs/a.md".into(),
+            markdown("DOC-A", "Changed").into_bytes(),
+        )]);
+        assert!(matches!(
+            run(changes("docs/../secret.md"), files.clone()),
+            Err(ImportError::InvalidPath)
+        ));
+        let changed = vec![CurrentDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: "e".repeat(64),
+            markdown: markdown("DOC-A", "Newer"),
+        }];
+        let exported_content = vec![ExportedDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: "d".repeat(64),
+            markdown: markdown("DOC-A", "A"),
+        }];
+        let exported_catalog = HashMap::from([("DOC-A".into(), "docs/a.md".into())]);
+        assert!(matches!(
+            plan(
+                &bundle(),
+                result(),
+                &serde_json::to_vec(&changes("docs/a.md")).unwrap(),
+                &files,
+                &changed,
+                &exported_content,
+                &exported_catalog
+            ),
+            Err(ImportError::Conflict(_))
+        ));
+    }
+    #[test]
+    fn merges_disjoint_line_edits_but_reports_overlapping_edits() {
+        let base = "a\nb\nc\n";
+        let ours = "a\nB\nc\n";
+        let theirs = "a\nb\nC\n";
+        assert_eq!(three_way_merge(base, ours, theirs).unwrap(), "a\nB\nC\n");
+        assert!(three_way_merge(base, "a\nB\nc\n", "a\nOther\nc\n").is_none());
+    }
+}

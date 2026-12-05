@@ -534,6 +534,26 @@ mod tests {
             self.objects.lock().unwrap().insert(key.into(), bytes);
             Ok(())
         }
+        async fn get(&self, key: &str, max: usize) -> Result<Vec<u8>, BundleStorageError> {
+            let bytes = self
+                .objects
+                .lock()
+                .unwrap()
+                .get(key)
+                .cloned()
+                .ok_or(BundleStorageError::Unavailable)?;
+            if bytes.len() > max {
+                return Err(BundleStorageError::Unavailable);
+            }
+            Ok(bytes)
+        }
+        async fn signed_get(&self, _key: &str) -> Result<url::Url, BundleStorageError> {
+            Err(BundleStorageError::Unavailable)
+        }
+        async fn delete(&self, key: &str) -> Result<(), BundleStorageError> {
+            self.objects.lock().unwrap().remove(key);
+            Ok(())
+        }
     }
     fn lease(scope: BundleScope) -> BundleExportLease {
         BundleExportLease {

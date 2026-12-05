@@ -247,6 +247,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         handles.push(tokio::spawn(
             async move { worker.run(bundle_stopped).await },
         ));
+        let cleanup = state
+            .ai_import_cleanup_worker()
+            .map_err(|_| "AI import cleanup storage is not configured")?;
+        let cleanup_stopped = stopped.clone();
+        handles.push(tokio::spawn(
+            async move { cleanup.run(cleanup_stopped).await },
+        ));
     }
     let draft_stopped = stopped.clone();
     let save_stopped = stopped.clone();

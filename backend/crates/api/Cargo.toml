@@ -24,6 +24,8 @@ specspace-domain = { path = "../domain" }
 specspace-document-engine = { path = "../document-engine", features = ["openapi"] }
 base64 = "0.22"
 sha2 = "0.10"
+sha1 = "0.10"
+zip.workspace = true
 cookie = "0.18"
 url = "2"
 utoipa = { version = "6", features = ["uuid"] }

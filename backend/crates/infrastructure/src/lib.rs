@@ -2,6 +2,8 @@
 //! Ref refresh admission shares the fenced system observer, not provider writes.
 pub mod ai_bundle_worker;
 pub mod ai_bundles;
+pub mod ai_import_archive;
+pub mod ai_import_cleanup;
 pub mod authorization;
 pub mod base_updates;
 pub mod bundle_assembly;

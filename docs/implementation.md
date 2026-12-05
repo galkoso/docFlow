@@ -3557,3 +3557,22 @@ Checkboxes represent verified work only.
   preview are not yet assembled. Import staging/validation/preview/apply, expiry cleanup,
   renewal from retained snapshots, and end-to-end AC-07/08/09/17 remain open; Stage 3
   is not complete.
+
+- AI bundle import implementation: ZIP and folder uploads now stage a canonical
+  result archive in private storage after bounded archive/path validation, identity
+  checks against the server-owned manifest, and an initial three-way merge plan.
+  Import sessions are durable, actor-scoped, expiring, and auditable. Preview pins
+  the current proposal head and plan digest, displays disjoint merged edits and
+  explicit conflict context, and exposes decisions/open questions as review-only
+  suggestions. Apply rechecks branch ancestry, current proposal policy/access,
+  preview digest, explicit delete confirmations, whole-book catalog/Markdown/link
+  validity, and competing Git operations; it then performs one expected-head
+  proposal-branch commit and verifies the operation receipt and resulting tree
+  before updating the proposal, audit record, and outbox. A provider timeout now
+  attempts a read-only receipt/tree reconciliation before reporting an unknown
+  result. Expired staged objects are deleted by a service worker. Unsupported
+  result schema errors report supported version 1.0. Remaining gaps include durable
+  recovery after a process crash between provider success and database finalization,
+  structured import of decisions/questions into their product tables, renewal from
+  retained export snapshots, and end-to-end acceptance coverage. These gaps keep
+  Stage 3 incomplete.

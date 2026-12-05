@@ -10,6 +10,7 @@ import { ProposalDetailState } from './proposal-state';
 import { preparationError, stateLabel } from './proposal-labels';
 import { RefRefreshState } from './ref-refresh-state';
 import { BaseUpdateState } from './base-update-state';
+import { AiImportApi, type ImportFolderUpload, type ImportPreview } from '../../core/api/ai-import-api';
 
 @Component({
   selector: 'app-proposal-detail', imports: [DatePipe, RouterLink], providers: [ProposalDetailState, RefRefreshState, BaseUpdateState],
@@ -21,6 +22,7 @@ export class ProposalDetailPage implements OnDestroy {
   readonly refRefresh = inject(RefRefreshState);
   readonly baseUpdate = inject(BaseUpdateState);
   private readonly proposalApi = inject(ProposalApi);
+  private readonly aiImportApi = inject(AiImportApi);
   private lifecycleRequest?: Subscription;
   private deliveryRequest?: Subscription;
   readonly closeReason = signal('');
@@ -31,6 +33,16 @@ export class ProposalDetailPage implements OnDestroy {
   readonly deliveryBusy = signal(false);
   readonly deliveryError = signal<string | null>(null);
   readonly deliveryMessage = signal<string | null>(null);
+  readonly importBundleId = signal('');
+  readonly importFile = signal<File | null>(null);
+  readonly importFolder = signal<File[]>([]);
+  readonly importSessionId = signal<string | null>(null);
+  readonly importPreview = signal<ImportPreview | null>(null);
+  readonly importSelection = signal<Record<string, boolean>>({});
+  readonly importDeleteConfirmed = signal<Record<string, boolean>>({});
+  readonly importBusy = signal(false);
+  readonly importError = signal<string | null>(null);
+  readonly importMessage = signal<string | null>(null);
   private readonly route = inject(ActivatedRoute);
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   readonly stateLabel = stateLabel;
@@ -55,6 +67,47 @@ export class ProposalDetailPage implements OnDestroy {
   refresh(): void {
     const id = this.params().get('id'), actor = this.session.profile()?.user_id;
     if (id && actor) { this.refRefresh.scope(actor, id); this.state.load(id); }
+  }
+  selectImportFile(event: Event): void { const input = event.target as HTMLInputElement; this.importFile.set(input.files?.[0] ?? null); }
+  selectImportFolder(event: Event): void { const input = event.target as HTMLInputElement; this.importFolder.set(Array.from(input.files ?? [])); }
+  stageImport(proposal: ProposalDetail): void {
+    const actor = this.session.profile()?.user_id, bundle = this.importBundleId().trim(), file = this.importFile();
+    if (!actor || !proposal.capabilities.can_edit || !bundle || !file || file.size > 50 * 1024 * 1024 || this.importBusy()) return;
+    this.importBusy.set(true); this.importError.set(null); this.importMessage.set(null); this.importPreview.set(null); this.importSessionId.set(null);
+    this.aiImportApi.stageZip(actor, proposal.proposal_id, bundle, file).subscribe({
+      next: staged => { this.importSessionId.set(staged.import_session_id); this.loadImportPreview(proposal.proposal_id, actor, staged.import_session_id); },
+      error: error => { this.importBusy.set(false); this.importError.set(error?.error?.error?.message_he ?? 'לא ניתן לבדוק את קובץ הייבוא.'); },
+    });
+  }
+  async stageImportFolder(proposal: ProposalDetail): Promise<void> {
+    const actor=this.session.profile()?.user_id,bundle=this.importBundleId().trim(),files=this.importFolder();if(!actor||!proposal.capabilities.can_edit||!bundle||!files.length||this.importBusy())return;
+    this.importBusy.set(true);this.importError.set(null);this.importMessage.set(null);this.importPreview.set(null);this.importSessionId.set(null);
+    try {
+      const mapped: Record<string,string>={};let resultJson:string|undefined,changesJson:string|undefined;
+      for(const file of files){const path=(file as File & {webkitRelativePath?:string}).webkitRelativePath??file.name;const clean=path.split('/').slice(1).join('/');const bytes=new Uint8Array(await file.arrayBuffer());const base64=this.toBase64(bytes);if(clean==='result.json')resultJson=base64;else if(clean==='changes.json')changesJson=base64;else if(clean)mapped[clean]=base64;}
+      if(!resultJson||!changesJson)throw new Error('התיקייה חייבת לכלול result.json ו־changes.json.');
+      const body:ImportFolderUpload={result_json:resultJson,changes_json:changesJson,files:mapped};
+      this.aiImportApi.stageFiles(actor,proposal.proposal_id,bundle,body).subscribe({next:staged=>{this.importSessionId.set(staged.import_session_id);this.loadImportPreview(proposal.proposal_id,actor,staged.import_session_id);},error:error=>{this.importBusy.set(false);this.importError.set(error?.error?.error?.message_he??'לא ניתן לבדוק את תיקיית התוצאה.');}});
+    } catch(error) {this.importBusy.set(false);this.importError.set(error instanceof Error?error.message:'לא ניתן לקרוא את תיקיית התוצאה.');}
+  }
+  private toBase64(bytes: Uint8Array): string { let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(binary); }
+  loadImportPreview(proposal: string, actor: string, session: string): void {
+    this.aiImportApi.preview(actor, proposal, session).subscribe({
+      next: preview => { this.importPreview.set(preview); this.importSelection.set(Object.fromEntries(preview.actions.map(action => [action.action_id, true]))); this.importDeleteConfirmed.set({}); this.importBusy.set(false); },
+      error: error => { this.importBusy.set(false); this.importError.set(error?.error?.error?.message_he ?? 'לא ניתן ליצור תצוגה מקדימה. ייתכן שהענף השתנה.'); },
+    });
+  }
+  toggleImportAction(id: string, checked: boolean): void { this.importSelection.update(value => ({ ...value, [id]: checked })); }
+  confirmImportDelete(id: string, checked: boolean): void { this.importDeleteConfirmed.update(value => ({ ...value, [id]: checked })); }
+  applyImport(proposal: ProposalDetail): void {
+    const actor=this.session.profile()?.user_id, preview=this.importPreview(), session=this.importSessionId(); if(!actor||!preview||!session||!proposal.capabilities.can_edit||this.importBusy())return;
+    const ids=preview.actions.filter(action=>this.importSelection()[action.action_id]).map(action=>action.action_id); const deletes=preview.actions.filter(action=>ids.includes(action.action_id)&&action.requires_delete_confirmation);
+    if(!ids.length||deletes.some(action=>!this.importDeleteConfirmed()[action.action_id])){this.importError.set('יש לבחור שינוי אחד לפחות ולאשר כל מחיקה בנפרד.');return;}
+    this.importBusy.set(true);this.importError.set(null);this.importMessage.set(null);
+    this.aiImportApi.apply(actor,proposal.proposal_id,session,{expected_head_sha:preview.expected_head_sha,preview_digest:preview.preview_digest,action_ids:ids,delete_confirmations:deletes.map(action=>action.document_id)}).subscribe({
+      next: result=>{this.importBusy.set(false);if(result.state!=='APPLIED'||result.head_sha===preview.expected_head_sha){this.importError.set('תוצאת הייבוא לא עברה אימות. יש לרענן את ההצעה.');return;}this.importMessage.set('השינויים נשמרו ב־Commit אחד בענף ההצעה. החלטות AI דורשות אישור מוצר והסקירה נדרשת מחדש.');this.importPreview.set(null);this.refresh();},
+      error:error=>{this.importBusy.set(false);this.importError.set(error?.error?.error?.message_he??'הענף השתנה או שלא ניתן להחיל את הייבוא. יש ליצור תצוגה מקדימה חדשה.');},
+    });
   }
   closeProposal(proposal: ProposalDetail): void {
     const actor = this.session.profile()?.user_id, reason = this.closeReason().trim();

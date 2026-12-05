@@ -3659,6 +3659,9 @@ Checkboxes represent verified work only.
   focused application test verifies an omitted document is rejected.
   Version 1.4 external-review instructions state this requirement; a forward database
   migration keeps earlier immutable instruction records valid.
+- AI result three-way merge now preserves a final-newline change on either side
+  when the other side edits different lines. Focused tests cover both edit orders;
+  overlapping content edits remain explicit conflicts.
 
 - AI import question and decision suggestions: schema 1.0 open-question files are
   checked for proposal/export identity, bounded text, supported pending states and

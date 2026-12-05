@@ -711,7 +711,15 @@ fn three_way_merge(base: &str, ours: &str, theirs: &str) -> Option<String> {
     }
     result.extend_from_slice(&b[cursor..]);
     let mut merged = result.join("\n");
-    if base.ends_with('\n') || ours.ends_with('\n') || theirs.ends_with('\n') {
+    let base_has_final_newline = base.ends_with('\n');
+    let ours_has_final_newline = ours.ends_with('\n');
+    let theirs_has_final_newline = theirs.ends_with('\n');
+    let merged_has_final_newline = if ours_has_final_newline == base_has_final_newline {
+        theirs_has_final_newline
+    } else {
+        ours_has_final_newline
+    };
+    if merged_has_final_newline {
         merged.push('\n');
     }
     Some(merged)
@@ -1038,5 +1046,18 @@ mod tests {
         let theirs = "a\nb\nC\n";
         assert_eq!(three_way_merge(base, ours, theirs).unwrap(), "a\nB\nC\n");
         assert!(three_way_merge(base, "a\nB\nc\n", "a\nOther\nc\n").is_none());
+    }
+
+    #[test]
+    fn three_way_merge_preserves_unrelated_final_newline_changes() {
+        let base = "a\nb\nc\n";
+        assert_eq!(
+            three_way_merge(base, "a\nB\nc", "a\nb\nC\n").unwrap(),
+            "a\nB\nC"
+        );
+        assert_eq!(
+            three_way_merge(base, "a\nB\nc\n", "a\nb\nC").unwrap(),
+            "a\nB\nC"
+        );
     }
 }

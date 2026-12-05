@@ -11,6 +11,7 @@ pub mod drafts;
 pub mod editor;
 mod github_webhooks;
 mod merge;
+mod merge_history;
 mod native_enforcement;
 pub mod official_reviews;
 mod product_questions;
@@ -574,6 +575,7 @@ pub fn router(state: AppState) -> Router {
         .merge(official_reviews::routes())
         .merge(review_readiness::routes())
         .merge(merge::routes())
+        .merge(merge_history::routes())
         .merge(product_questions::routes())
         .merge(review_visits::routes())
         .merge(unit_approvals::routes())

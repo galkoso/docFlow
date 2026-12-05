@@ -47,6 +47,17 @@ pub enum MergeStoreError {
     Unavailable,
     LeaseLost,
 }
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct MergeHistoryItem {
+    pub proposal_id: Uuid,
+    pub number: i64,
+    pub title: String,
+    pub branch: String,
+    pub merge_commit_sha: String,
+    pub observed_main_sha: String,
+    pub merged_at: chrono::DateTime<chrono::Utc>,
+}
 impl From<sqlx::Error> for MergeStoreError {
     fn from(error: sqlx::Error) -> Self {
         match error.as_database_error().and_then(|e| e.constraint()) {
@@ -596,6 +607,52 @@ impl PgMerges {
             readiness: PgReviewReadiness::new(pool.clone()),
             pool,
         }
+    }
+
+    /// Return successful, journaled merges in repositories the actor can read.
+    /// The merge result is immutable evidence; current membership and the
+    /// registered GitHub/main binding are checked on every read.
+    pub async fn history(
+        &self,
+        actor: Uuid,
+        repository: Uuid,
+    ) -> Result<Vec<MergeHistoryItem>, MergeStoreError> {
+        if actor.is_nil() || repository.is_nil() {
+            return Err(MergeStoreError::Invalid);
+        }
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            proposal_id: Uuid,
+            number: i64,
+            title: String,
+            branch: String,
+            merge_commit_sha: String,
+            observed_main_sha: String,
+            merged_at: chrono::DateTime<chrono::Utc>,
+        }
+        let rows = sqlx::query_as::<_, Row>(
+            "SELECT p.id AS proposal_id,p.number,p.title,i.branch,x.merge_commit_sha,x.observed_main_sha,x.created_at AS merged_at \
+             FROM merge_results x JOIN merge_intents i ON i.operation_id=x.operation_id \
+             JOIN proposals p ON p.id=i.proposal_id AND p.organization_id=i.organization_id \
+             JOIN repositories r ON r.id=i.repository_id AND r.organization_id=i.organization_id \
+             JOIN memberships m ON m.organization_id=i.organization_id \
+             JOIN users u ON u.id=m.user_id \
+             WHERE i.repository_id=$1 AND m.user_id=$2 AND u.status='ACTIVE' \
+               AND x.disposition='MERGED' AND p.state='MERGED' AND r.provider='GITHUB' AND r.default_branch='main' \
+             ORDER BY x.created_at DESC,x.operation_id DESC LIMIT 100"
+        ).bind(repository).bind(actor).fetch_all(&self.pool).await.map_err(|_| MergeStoreError::Unavailable)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| MergeHistoryItem {
+                proposal_id: row.proposal_id,
+                number: row.number,
+                title: row.title,
+                branch: row.branch,
+                merge_commit_sha: row.merge_commit_sha,
+                observed_main_sha: row.observed_main_sha,
+                merged_at: row.merged_at,
+            })
+            .collect())
     }
 
     /// Caller provides only the proposal/snapshot and an idempotency request.

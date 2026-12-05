@@ -10293,6 +10293,71 @@
         ]
       }
     },
+    "/api/v1/repositories/{repository}/merge-history": {
+      "get": {
+        "tags": [
+          "crate::merge_history"
+        ],
+        "operationId": "listMergeHistory",
+        "parameters": [
+          {
+            "name": "repository",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MergeHistoryItem"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/repositories/{repository}/specification": {
       "get": {
         "tags": [
@@ -13242,6 +13307,43 @@
           }
         },
         "additionalProperties": false
+      },
+      "MergeHistoryItem": {
+        "type": "object",
+        "required": [
+          "proposal_id",
+          "number",
+          "title",
+          "branch",
+          "merge_commit_sha",
+          "observed_main_sha",
+          "merged_at"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "merge_commit_sha": {
+            "type": "string"
+          },
+          "merged_at": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "observed_main_sha": {
+            "type": "string"
+          },
+          "proposal_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
       },
       "NativeProtectionAssessment": {
         "type": "object",

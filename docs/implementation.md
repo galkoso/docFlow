@@ -3483,3 +3483,12 @@ Checkboxes represent verified work only.
   planner. Tree indexing also rejects case-insensitive path collisions. This
   remains a preflight capability; authorization, persistence, proposal creation,
   worker journaling and the history UI are not yet connected.
+
+- Authorized merge history read: `GET /api/v1/repositories/{repository}/merge-history`
+  returns recent successful, journaled merges only when the caller is still an
+  active organization member and the repository remains a registered GitHub
+  repository on `main`. Each item carries the immutable merge SHA and the main
+  SHA observed at resolution so restoration can bind to recorded evidence.
+  The API is included in OpenAPI. This is only the history source: restore
+  preflight/API proposal creation, durable commit execution and history UI
+  remain open for AC-15.

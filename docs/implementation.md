@@ -38,8 +38,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   (MERGE-08): resolve through the proposal editor's normal validated save, then
   retry base refresh to merge non-conflicting main changes.
 - [x] PR/check integration and durable, gated merge worker (AC-05,12).
-- [ ] End-to-end serialized merge acceptance, including provider timeout recovery
-  (AC-05,12).
+- [ ] End-to-end serialized competing-merge acceptance (AC-05).
+- [x] AC-12 provider-timeout recovery: retry reconciles the existing merge commit,
+  completes the merge journal, and schedules indexing without a second Merge.
 - [x] Close/reopen with durable actor/reason history, branch retention, exact-head
   reopening and a fresh review cycle (AC-15).
 - [ ] Inverse restoration proposals and remaining provider synchronization (AC-15,16).

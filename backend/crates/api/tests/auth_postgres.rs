@@ -9,6 +9,17 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+fn zip_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in entries {
+        writer
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut writer, data).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
 async fn user(pool: &PgPool) -> Uuid {
     let user = Uuid::new_v4();
     let org = Uuid::new_v4();
@@ -145,22 +156,43 @@ async fn malformed_ai_import_archive_is_rejected_before_creating_import_state(po
     let app = router(state);
     let proposal = Uuid::new_v4();
     let bundle = Uuid::new_v4();
-    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for (name, data) in [
+    let mut symlink = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, content) in [
         ("result.json", b"{}".as_slice()),
         ("changes.json", b"{}".as_slice()),
-        ("files/docs/../secret.md", b"untrusted".as_slice()),
     ] {
-        writer
+        symlink
             .start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
-        std::io::Write::write_all(&mut writer, data).unwrap();
+        std::io::Write::write_all(&mut symlink, content).unwrap();
     }
-    let traversal = writer.finish().unwrap().into_inner();
+    symlink
+        .add_symlink(
+            "files/docs/link.md",
+            "target.md",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+    let bomb = zip_entries(&[
+        ("result.json", b"{}"),
+        ("changes.json", b"{}"),
+        ("files/docs/a.md", &vec![b'a'; 32 * 1024]),
+    ]);
     for bytes in [
         b"not a zip archive".to_vec(),
         b"PK\x03\x04truncated".to_vec(),
-        traversal,
+        zip_entries(&[
+            ("result.json", b"{}"),
+            ("changes.json", b"{}"),
+            ("files/docs/../secret.md", b"untrusted"),
+        ]),
+        zip_entries(&[
+            ("result.json", b"{}"),
+            ("RESULT.JSON", b"{}"),
+            ("changes.json", b"{}"),
+        ]),
+        symlink.finish().unwrap().into_inner(),
+        bomb,
     ] {
         let response = app
             .clone()

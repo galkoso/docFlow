@@ -794,7 +794,16 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         "schema_version":"1.0", "bundle_id":ticket.bundle_id,
         "export_head_sha":head, "summary":"Update one selected document",
         "reviewed_document_ids":["DOC-A", "DOC-B"], "unreviewed_document_ids":[],
-        "open_questions_file":null
+        "open_questions_file":"open-questions.json"
+    });
+    let open_questions = serde_json::json!({
+        "schema_version":"1.0", "proposal_id":proposal, "export_head_sha":head,
+        "questions":[{
+            "id":"q-import-1", "text":"Should the optional update be reviewed?",
+            "state":"PROPOSED", "blocking":false,
+            "proposed_answer":"Yes, during product review.", "source":"IMPORTED",
+            "status_label":"Imported — requires product review"
+        }]
     });
     let changes = serde_json::json!({"operations":[
         {
@@ -819,6 +828,10 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("files/docs/a.md", proposed.as_bytes()),
         ("files/docs/b.md", proposed_b.as_bytes()),
+        (
+            "open-questions.json",
+            serde_json::to_string(&open_questions).unwrap().as_bytes(),
+        ),
     ]);
     let staged_response = app
         .clone()
@@ -884,6 +897,8 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(preview["actions"][0]["path"], "docs/a.md");
     assert_eq!(preview["actions"][0]["after"], proposed);
     assert_eq!(preview["actions"][1]["after"], proposed_b);
+    assert_eq!(preview["imported_questions"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["imported_questions"][0]["id"], "q-import-1");
 
     let apply_response = app
         .oneshot(
@@ -906,7 +921,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
                         "preview_digest": preview["preview_digest"],
                         "action_ids": ["0"],
                         "delete_confirmations": [],
-                        "question_ids": []
+                        "question_ids": ["q-import-1"]
                     })
                     .to_string(),
                 ))
@@ -966,6 +981,21 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .await
     .unwrap();
     assert_eq!(audit_and_change_events, (1, 1));
+    let imported_question: (String, String, Option<String>) = sqlx::query_as(
+        "SELECT q.source,q.source_item_id,r.question_text FROM product_questions q JOIN product_question_revisions r ON r.id=q.opening_revision WHERE q.source_reference=$1 AND q.source_item_id='q-import-1'",
+    )
+    .bind(Uuid::parse_str(session).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        imported_question,
+        (
+            "IMPORTED".into(),
+            "q-import-1".into(),
+            Some("Should the optional update be reviewed?".into())
+        )
+    );
 }
 
 fn git_blob_sha(bytes: &[u8]) -> String {

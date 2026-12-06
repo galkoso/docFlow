@@ -91,7 +91,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - API staging-route coverage verifies malformed/truncated ZIP, ZIP-slip,
   case-insensitive duplicate names, symlink entries and high compression ratio
   payloads return `INVALID_IMPORT_ARCHIVE` without creating import sessions, apply
-  jobs or import outbox events; missing authentication and invalid CSRF are also
+  jobs or import outbox events. A valid result archive for an unknown bundle returns
+  `NOT_FOUND` without staging; missing authentication and invalid CSRF are also
   rejected. This is route-level negative coverage only; valid staged preview/apply
   and the full AC-17 archive matrix remain open.
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).

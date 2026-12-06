@@ -7,7 +7,9 @@ use specspace_application::{
     review_check_publication::{CheckProviderError, RequiredCheckProviderFactory},
 };
 use specspace_git_adapter::pull_requests::PullRequestMergeProvider;
-use specspace_infrastructure::merges::{MergeWork, MergeWorker, MergeWorkerProviders, PgMerges};
+use specspace_infrastructure::merges::{
+    MergeStoreError, MergeWork, MergeWorker, MergeWorkerProviders, PgMerges,
+};
 use specspace_infrastructure::pr_lifecycle::{ProviderWorkflowDispatcher, ProviderWorkflowWork};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -276,6 +278,7 @@ async fn repository_lock_rejects_duplicate_acquisition_without_losing_first_merg
             .and_then(|error| error.constraint()),
         Some("merge_repository_locks_pkey")
     );
+    assert_eq!(MergeStoreError::from(conflict), MergeStoreError::Busy);
     tx.rollback().await.unwrap();
 
     let first_still_owns_lock: bool = sqlx::query_scalar("SELECT p.state='MERGING' AND o.state='UNKNOWN' AND l.operation_id=$2 FROM proposals p JOIN git_operations o ON o.proposal_id=p.id JOIN merge_repository_locks l ON l.repository_id=p.repository_id WHERE p.id=$1 AND o.id=$2")

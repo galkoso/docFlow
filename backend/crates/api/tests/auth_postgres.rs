@@ -40,27 +40,24 @@ async fn user(pool: &PgPool) -> Uuid {
     user
 }
 
-async fn user_and_organization(pool: &PgPool, role: &str) -> (Uuid, Uuid) {
-    let actor = Uuid::new_v4();
-    let organization = Uuid::new_v4();
-    sqlx::query("INSERT INTO organizations(id,name) VALUES($1,'HTTP import fixture')")
-        .bind(organization)
+async fn user_with_organization(pool: &PgPool) -> (Uuid, Uuid) {
+    let user = Uuid::new_v4();
+    let org = Uuid::new_v4();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'HTTP fixture')")
+        .bind(org)
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO users(id,issuer,external_subject,display_name) VALUES($1,'test',$1::text,'Synthetic contributor')")
-        .bind(actor)
-        .execute(pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO memberships(organization_id,user_id,role) VALUES($1,$2,$3)")
-        .bind(organization)
-        .bind(actor)
-        .bind(role)
-        .execute(pool)
-        .await
-        .unwrap();
-    (actor, organization)
+    sqlx::query("INSERT INTO users (id, issuer, external_subject, display_name) VALUES ($1, 'test', $1::text, 'Synthetic Reader')").bind(user).execute(pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO memberships (organization_id, user_id, role) VALUES ($1, $2, 'CONTRIBUTOR')",
+    )
+    .bind(org)
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+    (user, org)
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -214,6 +211,11 @@ async fn malformed_ai_import_archive_is_rejected_before_creating_import_state(po
             ("RESULT.JSON", b"{}"),
             ("changes.json", b"{}"),
         ]),
+        zip_entries(&[
+            ("result.json", b"{}"),
+            ("changes.json", b"{}"),
+            ("policy.json", b"{\"allow\":true}"),
+        ]),
         symlink.finish().unwrap().into_inner(),
         bomb,
     ] {
@@ -288,7 +290,7 @@ async fn malformed_ai_import_archive_is_rejected_before_creating_import_state(po
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn valid_ai_import_archive_for_unknown_bundle_is_not_staged(pool: PgPool) {
-    let (actor, organization) = user_and_organization(&pool, "CONTRIBUTOR").await;
+    let (actor, organization) = user_with_organization(&pool).await;
     let (team, repository, proposal) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     sqlx::query("INSERT INTO teams(id,organization_id,name) VALUES($1,$2,'Import route fixture')")
         .bind(team)
@@ -322,7 +324,70 @@ async fn valid_ai_import_archive_for_unknown_bundle_is_not_staged(pool: PgPool) 
     let mut state = AppState::new(pool.clone());
     state.cookies = CookiePolicy::new("http://localhost:4200", true).unwrap();
     let app = router(state);
-    let bundle = Uuid::new_v4();
+    let (foreign_actor, foreign_organization) = user_with_organization(&pool).await;
+    let (foreign_team, foreign_repository, foreign_proposal) =
+        (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query(
+        "INSERT INTO teams(id,organization_id,name) VALUES($1,$2,'Foreign import fixture')",
+    )
+    .bind(foreign_team)
+    .bind(foreign_organization)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO repositories(id,organization_id,provider,remote_id,installation_id) VALUES($1,$2,'GITHUB','foreign-import-route-fixture','fixture')")
+        .bind(foreign_repository)
+        .bind(foreign_organization)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let foreign_head = "e".repeat(40);
+    sqlx::query("INSERT INTO proposals(id,organization_id,repository_id,title,branch,owner_id,author_id,team_id,state,description,ui_impact,base_sha,head_sha,target_sha) VALUES($1,$2,$3,'Foreign import fixture','change/foreign-import-route',$4,$4,$5,'DRAFT','Synthetic proposal for tenant import test','UNDECIDED',$6,$7,$8)")
+        .bind(foreign_proposal)
+        .bind(foreign_organization)
+        .bind(foreign_repository)
+        .bind(foreign_actor)
+        .bind(foreign_team)
+        .bind("d".repeat(40))
+        .bind(&foreign_head)
+        .bind("f".repeat(40))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let export_store = specspace_infrastructure::ai_bundles::PgAiBundles::new(pool.clone());
+    let export_request = specspace_infrastructure::ai_bundles::BundleExportRequest {
+        proposal_id: foreign_proposal,
+        actor_id: foreign_actor,
+        expected_head_sha: foreign_head,
+        scope: specspace_application::ai_bundle::BundleScope::Full,
+        related_document_ids: vec![],
+        coverage_index: None,
+    };
+    let ticket = export_store
+        .reserve(
+            &export_request,
+            &specspace_application::proposal::IdempotencyKey::parse(Uuid::new_v4().to_string())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let lease = export_store.claim(Uuid::new_v4()).await.unwrap().unwrap();
+    export_store
+        .complete(
+            &lease,
+            specspace_infrastructure::ai_bundles::BundleExportResult {
+                manifest: serde_json::json!({"bundle_id":ticket.bundle_id}),
+                manifest_hash: "a".repeat(64),
+                storage_key: "specspace/exports/foreign.zip".into(),
+                archive_bytes: 10,
+                file_count: 1,
+                character_count: 10,
+            },
+        )
+        .await
+        .unwrap();
+
+    let bundle = ticket.bundle_id;
     let bytes = zip_entries(&[("result.json", b"{}"), ("changes.json", b"{}")]);
     let response = app
         .oneshot(

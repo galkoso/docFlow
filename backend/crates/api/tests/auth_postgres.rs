@@ -7,8 +7,8 @@ use specspace_api::{AppState, auth::CookiePolicy, router};
 use specspace_application::{book::BookError, reader::BookProviderFactory};
 use specspace_domain::{BranchName, RepositoryPath};
 use specspace_git_adapter::{
-    CommitMetadata, CommitRequest, CommitSha, FileEntry, FileMode, GitError, GitProvider,
-    MergeIntoBranchResult,
+    CommitMetadata, CommitReceipt, CommitRequest, CommitSha, FileChange, FileEntry, FileMode,
+    GitError, GitProvider, MergeIntoBranchResult,
 };
 use specspace_infrastructure::bundle_storage::{BundleObjectStore, BundleStorageError};
 use specspace_infrastructure::sessions::SessionStore;
@@ -51,24 +51,61 @@ impl BundleObjectStore for MemoryBundleObjects {
 }
 
 struct SnapshotProvider {
-    head: CommitSha,
-    files: Vec<FileEntry>,
-    text: HashMap<String, String>,
+    head: Mutex<CommitSha>,
+    files: Mutex<Vec<FileEntry>>,
+    text: Mutex<HashMap<String, String>>,
+    receipt: Mutex<Option<(CommitSha, CommitSha, Uuid, Uuid, String)>>,
 }
 
 #[async_trait::async_trait]
 impl GitProvider for SnapshotProvider {
     async fn main_head(&self) -> Result<CommitSha, GitError> {
-        Ok(self.head.clone())
+        Ok(self.head.lock().unwrap().clone())
     }
     async fn branch_head(&self, _: &BranchName) -> Result<CommitSha, GitError> {
-        Ok(self.head.clone())
+        Ok(self.head.lock().unwrap().clone())
     }
     async fn create_branch(&self, _: &BranchName, _: &CommitSha) -> Result<CommitSha, GitError> {
         Err(GitError::ProviderRejected)
     }
-    async fn commit(&self, _: CommitRequest<'_>) -> Result<CommitSha, GitError> {
-        Err(GitError::ProviderRejected)
+    async fn commit(&self, request: CommitRequest<'_>) -> Result<CommitSha, GitError> {
+        let mut head = self.head.lock().unwrap();
+        if *head != *request.expected_head {
+            return Err(GitError::HeadMismatch);
+        }
+        let parent = head.clone();
+        let next = CommitSha::parse("d".repeat(40))?;
+        let mut files = self.files.lock().unwrap();
+        let mut text = self.text.lock().unwrap();
+        for change in request.changes {
+            match change {
+                FileChange::Put { path, content } => {
+                    let source =
+                        String::from_utf8(content.clone()).map_err(|_| GitError::InvalidInput)?;
+                    text.insert(path.as_str().to_owned(), source);
+                    files.retain(|entry| entry.path != *path);
+                    files.push(FileEntry {
+                        path: path.clone(),
+                        blob_sha: CommitSha::parse(git_blob_sha(content))?,
+                        size: content.len() as u64,
+                        mode: FileMode::Regular,
+                    });
+                }
+                FileChange::Delete { path } => {
+                    text.remove(path.as_str());
+                    files.retain(|entry| entry.path != *path);
+                }
+            }
+        }
+        *head = next.clone();
+        *self.receipt.lock().unwrap() = Some((
+            next.clone(),
+            parent,
+            request.operation_id,
+            request.actor_id,
+            request.message.to_owned(),
+        ));
+        Ok(next)
     }
     async fn merge_into_branch(
         &self,
@@ -82,6 +119,8 @@ impl GitProvider for SnapshotProvider {
     }
     async fn read_text(&self, _: &CommitSha, path: &RepositoryPath) -> Result<String, GitError> {
         self.text
+            .lock()
+            .unwrap()
             .get(path.as_str())
             .cloned()
             .ok_or(GitError::FileMissing)
@@ -92,23 +131,39 @@ impl GitProvider for SnapshotProvider {
         path: &RepositoryPath,
         max: usize,
     ) -> Result<Vec<u8>, GitError> {
-        let bytes = self.read_text(&self.head, path).await?.into_bytes();
+        let bytes = self
+            .text
+            .lock()
+            .unwrap()
+            .get(path.as_str())
+            .cloned()
+            .ok_or(GitError::FileMissing)?
+            .into_bytes();
         if bytes.len() > max {
             return Err(GitError::ResponseTooLarge);
         }
         Ok(bytes)
     }
     async fn list_files(&self, _: &CommitSha) -> Result<Vec<FileEntry>, GitError> {
-        Ok(self.files.clone())
+        Ok(self.files.lock().unwrap().clone())
     }
     async fn commit_metadata(&self, _: &CommitSha) -> Result<CommitMetadata, GitError> {
         Err(GitError::ProviderRejected)
     }
-    async fn commit_receipt(
-        &self,
-        _: &CommitSha,
-    ) -> Result<specspace_git_adapter::CommitReceipt, GitError> {
-        Err(GitError::ProviderRejected)
+    async fn commit_receipt(&self, commit: &CommitSha) -> Result<CommitReceipt, GitError> {
+        let receipt = self.receipt.lock().unwrap();
+        let Some((sha, parent, _, _, message)) =
+            receipt.as_ref().filter(|value| &value.0 == commit)
+        else {
+            return Err(GitError::FileMissing);
+        };
+        Ok(CommitReceipt {
+            sha: sha.clone(),
+            tree: sha.clone(),
+            parents: vec![parent.clone()],
+            committed_at: "2026-12-06T00:00:00Z".parse().unwrap(),
+            message: message.clone(),
+        })
     }
     async fn merge_base(&self, _: &CommitSha, _: &CommitSha) -> Result<CommitSha, GitError> {
         Err(GitError::ProviderRejected)
@@ -562,8 +617,8 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     let base = "a".repeat(40);
     let target = "c".repeat(40);
     let branch = "change/import-preview";
-    let original = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n## Body\n\nOriginal text.\n";
-    let proposal_text = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n## Body\n\nOriginal text.\n";
+    let original = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-A -->\n## Body\n\nOriginal text.\n";
+    let proposal_text = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-A -->\n## Body\n\nOriginal text.\n";
     let proposed = proposal_text.replace("Original text.", "Updated text.");
     let sha256 = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     let proposal_sha = sha256(proposal_text.as_bytes());
@@ -672,8 +727,8 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
 
     let head_sha = CommitSha::parse(head.clone()).unwrap();
     let provider = Arc::new(SnapshotProvider {
-        head: head_sha.clone(),
-        files: vec![
+        head: Mutex::new(head_sha.clone()),
+        files: Mutex::new(vec![
             FileEntry {
                 path: RepositoryPath::parse(".specspace/catalog.json").unwrap(),
                 blob_sha: CommitSha::parse(catalog_sha).unwrap(),
@@ -686,11 +741,12 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
                 size: original.len() as u64,
                 mode: FileMode::Regular,
             },
-        ],
-        text: HashMap::from([
+        ]),
+        text: Mutex::new(HashMap::from([
             (".specspace/catalog.json".into(), catalog_text),
             ("docs/a.md".into(), original.into()),
-        ]),
+        ])),
+        receipt: Mutex::new(None),
     });
     let mut state = AppState::new(pool.clone());
     state.cookies = CookiePolicy::new("http://localhost:4200", true).unwrap();
@@ -760,6 +816,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(staged["state"], "READY");
 
     let preview_response = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri(format!("/api/v1/proposals/{proposal}/imports/{session}"))
@@ -786,9 +843,78 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(preview["actions"].as_array().unwrap().len(), 1);
     assert_eq!(preview["actions"][0]["path"], "docs/a.md");
     assert_eq!(preview["actions"][0]["after"], proposed);
+
+    let apply_response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{session}/apply"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "expected_head_sha": head_sha.as_str(),
+                        "preview_digest": preview["preview_digest"],
+                        "action_ids": ["0"],
+                        "delete_confirmations": [],
+                        "question_ids": []
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let apply_status = apply_response.status();
+    let applied: serde_json::Value = serde_json::from_slice(
+        &apply_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(apply_status, StatusCode::OK, "apply response: {applied}");
+    assert_eq!(applied["state"], "APPLIED");
+    assert_eq!(applied["head_sha"], "d".repeat(40));
     let durable: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM ai_import_sessions WHERE id=$1),(SELECT count(*) FROM outbox WHERE event_type='AI_IMPORT_STAGED' AND payload->>'import_session_id'=$1::text)")
         .bind(Uuid::parse_str(session).unwrap()).fetch_one(&pool).await.unwrap();
     assert_eq!(durable, (1, 1));
+    let finalized: (String, String, String, i64) = sqlx::query_as(
+        "SELECT s.state,p.head_sha,g.state,p.version FROM ai_import_sessions s JOIN proposals p ON p.id=s.proposal_id JOIN git_operations g ON g.id=s.id WHERE s.id=$1",
+    )
+    .bind(Uuid::parse_str(session).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        finalized,
+        ("APPLIED".into(), "d".repeat(40), "SUCCEEDED".into(), 2)
+    );
+    let main_head: String =
+        sqlx::query_scalar("SELECT current_main_sha FROM repositories WHERE id=$1")
+            .bind(repository)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(main_head, target);
+    let audit_and_change_events: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM audit_events WHERE action='AI_IMPORT_APPLIED' AND entity_id=$1),(SELECT count(*) FROM outbox WHERE event_type='PROPOSAL_CONTENT_CHANGED' AND entity_id=$1)",
+    )
+    .bind(proposal)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audit_and_change_events, (1, 1));
 }
 
 fn git_blob_sha(bytes: &[u8]) -> String {

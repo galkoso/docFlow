@@ -102,8 +102,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
   These remain route-level negative cases; the remaining AC-17 matrix (including a
   valid bundle with a bad source hash) remains open.
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
-  Valid staging and one-document preview are verified end to end; partial selection,
-  selected product decisions and provider-backed atomic apply are still open.
+  One-document staging, preview and provider-backed apply are verified end to end:
+  the expected-head commit is receipt/tree checked, the proposal advances, audit and
+  outbox records finalize, and main remains unchanged. Partial action selections,
+  selected product decisions and multi-action atomic apply remain open.
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
   The import planner now has a plan-level test proving a stale AI edit to one line
   preserves an independent live edit to another; overlapping same-line edits still

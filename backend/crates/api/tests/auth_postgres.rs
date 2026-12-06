@@ -173,7 +173,8 @@ impl GitProvider for SnapshotProvider {
         ancestor: &CommitSha,
         descendant: &CommitSha,
     ) -> Result<bool, GitError> {
-        Ok(ancestor == descendant)
+        Ok(ancestor == descendant
+            || (ancestor.as_str() == "b".repeat(40) && descendant == &*self.head.lock().unwrap()))
     }
 }
 
@@ -899,6 +900,57 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(preview["actions"][1]["after"], proposed_b);
     assert_eq!(preview["imported_questions"].as_array().unwrap().len(), 1);
     assert_eq!(preview["imported_questions"][0]["id"], "q-import-1");
+
+    *provider.head.lock().unwrap() = CommitSha::parse("e".repeat(40)).unwrap();
+    let stale_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{session}/apply"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "expected_head_sha": head_sha.as_str(),
+                        "preview_digest": preview["preview_digest"],
+                        "action_ids": ["0"],
+                        "delete_confirmations": [],
+                        "question_ids": ["q-import-1"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stale_response.status(), StatusCode::CONFLICT);
+    let stale_body: serde_json::Value = serde_json::from_slice(
+        &stale_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(stale_body["error"]["code"], "IMPORT_HEAD_CHANGED");
+    let premature_operations: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM git_operations WHERE id=$1")
+            .bind(Uuid::parse_str(session).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(premature_operations, 0);
+    *provider.head.lock().unwrap() = head_sha.clone();
 
     let apply_response = app
         .oneshot(

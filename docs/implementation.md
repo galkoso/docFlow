@@ -113,8 +113,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
   The import planner now has a plan-level test proving a stale AI edit to one line
   preserves an independent live edit to another; overlapping same-line edits still
-  produce a conflict. HTTP preview/apply against a moving provider head, stale
-  preview rejection and end-to-end dedupe remain unverified.
+  produce a conflict. The API test also advances the provider head after preview and
+  confirms apply returns `IMPORT_HEAD_CHANGED` without creating a Git operation;
+  restoring the pinned head allows the reviewed apply. Conflict details with
+  base/current/proposed text and end-to-end dedupe remain unverified.
 - [ ] Manual and external-model paths work within the same proposal (AC-06).
 - [ ] Folder upload alternative, repair report, expiry/revocation and download authorization.
 

@@ -134,6 +134,8 @@ pub struct AppState {
     index_source: Arc<dyn IndexSource>,
     book_source: Arc<dyn BookProviderFactory>,
     pub(crate) bundle_storage: Option<specspace_infrastructure::bundle_storage::BundleStorage>,
+    pub(crate) bundle_objects:
+        Option<Arc<dyn specspace_infrastructure::bundle_storage::BundleObjectStore>>,
     provisioning: Arc<PgProvisioning>,
     pub render_slots: Arc<tokio::sync::Semaphore>,
     github_webhooks: Option<Arc<github_webhooks::Receiver>>,
@@ -237,6 +239,7 @@ impl AppState {
             index_source,
             book_source: source,
             bundle_storage: None,
+            bundle_objects: None,
             provisioning,
             render_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             github_webhooks: None,
@@ -503,14 +506,23 @@ impl AppState {
         ProposalWorker::new(self.provisioning.clone(), self.book_source.clone(), timeout)
     }
     pub fn bundle_storage_configured(&self) -> bool {
-        self.bundle_storage.is_some()
+        self.bundle_objects.is_some()
     }
 
     pub fn configure_bundle_storage(
         &mut self,
         storage: specspace_infrastructure::bundle_storage::BundleStorage,
     ) {
+        self.bundle_objects = Some(Arc::new(storage.clone()));
         self.bundle_storage = Some(storage);
+    }
+
+    #[cfg(feature = "postgres-tests")]
+    pub fn configure_bundle_objects_for_tests(
+        &mut self,
+        storage: Arc<dyn specspace_infrastructure::bundle_storage::BundleObjectStore>,
+    ) {
+        self.bundle_objects = Some(storage);
     }
 
     pub fn ai_bundle_worker(

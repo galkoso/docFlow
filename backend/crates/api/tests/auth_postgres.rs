@@ -4,10 +4,132 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use specspace_api::{AppState, auth::CookiePolicy, router};
+use specspace_application::{book::BookError, reader::BookProviderFactory};
+use specspace_domain::{BranchName, RepositoryPath};
+use specspace_git_adapter::{
+    CommitMetadata, CommitRequest, CommitSha, FileEntry, FileMode, GitError, GitProvider,
+    MergeIntoBranchResult,
+};
+use specspace_infrastructure::bundle_storage::{BundleObjectStore, BundleStorageError};
 use specspace_infrastructure::sessions::SessionStore;
 use sqlx::PgPool;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 use tower::ServiceExt;
 use uuid::Uuid;
+
+struct MemoryBundleObjects(Mutex<HashMap<String, Vec<u8>>>);
+
+#[async_trait::async_trait]
+impl BundleObjectStore for MemoryBundleObjects {
+    fn key(&self, organization: Uuid, bundle: Uuid) -> Result<String, BundleStorageError> {
+        Ok(format!("specspace/exports/{organization}/{bundle}.zip"))
+    }
+    async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), BundleStorageError> {
+        self.0.lock().unwrap().insert(key.into(), bytes);
+        Ok(())
+    }
+    async fn get(&self, key: &str, max_bytes: usize) -> Result<Vec<u8>, BundleStorageError> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(key)
+            .filter(|bytes| bytes.len() <= max_bytes)
+            .cloned()
+            .ok_or(BundleStorageError::Unavailable)
+    }
+    async fn signed_get(&self, _: &str) -> Result<url::Url, BundleStorageError> {
+        url::Url::parse("https://storage.example.test/signed.zip")
+            .map_err(|_| BundleStorageError::Unavailable)
+    }
+    async fn delete(&self, key: &str) -> Result<(), BundleStorageError> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+struct SnapshotProvider {
+    head: CommitSha,
+    files: Vec<FileEntry>,
+    text: HashMap<String, String>,
+}
+
+#[async_trait::async_trait]
+impl GitProvider for SnapshotProvider {
+    async fn main_head(&self) -> Result<CommitSha, GitError> {
+        Ok(self.head.clone())
+    }
+    async fn branch_head(&self, _: &BranchName) -> Result<CommitSha, GitError> {
+        Ok(self.head.clone())
+    }
+    async fn create_branch(&self, _: &BranchName, _: &CommitSha) -> Result<CommitSha, GitError> {
+        Err(GitError::ProviderRejected)
+    }
+    async fn commit(&self, _: CommitRequest<'_>) -> Result<CommitSha, GitError> {
+        Err(GitError::ProviderRejected)
+    }
+    async fn merge_into_branch(
+        &self,
+        _: Uuid,
+        _: Uuid,
+        _: &BranchName,
+        _: &CommitSha,
+        _: &CommitSha,
+    ) -> Result<MergeIntoBranchResult, GitError> {
+        Err(GitError::ProviderRejected)
+    }
+    async fn read_text(&self, _: &CommitSha, path: &RepositoryPath) -> Result<String, GitError> {
+        self.text
+            .get(path.as_str())
+            .cloned()
+            .ok_or(GitError::FileMissing)
+    }
+    async fn read_bytes(
+        &self,
+        _: &CommitSha,
+        path: &RepositoryPath,
+        max: usize,
+    ) -> Result<Vec<u8>, GitError> {
+        let bytes = self.read_text(&self.head, path).await?.into_bytes();
+        if bytes.len() > max {
+            return Err(GitError::ResponseTooLarge);
+        }
+        Ok(bytes)
+    }
+    async fn list_files(&self, _: &CommitSha) -> Result<Vec<FileEntry>, GitError> {
+        Ok(self.files.clone())
+    }
+    async fn commit_metadata(&self, _: &CommitSha) -> Result<CommitMetadata, GitError> {
+        Err(GitError::ProviderRejected)
+    }
+    async fn commit_receipt(
+        &self,
+        _: &CommitSha,
+    ) -> Result<specspace_git_adapter::CommitReceipt, GitError> {
+        Err(GitError::ProviderRejected)
+    }
+    async fn merge_base(&self, _: &CommitSha, _: &CommitSha) -> Result<CommitSha, GitError> {
+        Err(GitError::ProviderRejected)
+    }
+    async fn is_ancestor(
+        &self,
+        ancestor: &CommitSha,
+        descendant: &CommitSha,
+    ) -> Result<bool, GitError> {
+        Ok(ancestor == descendant)
+    }
+}
+
+struct SnapshotSource(Arc<SnapshotProvider>);
+
+#[async_trait::async_trait]
+impl BookProviderFactory for SnapshotSource {
+    async fn provider(&self, _: Uuid) -> Result<Arc<dyn GitProvider>, BookError> {
+        Ok(self.0.clone())
+    }
+}
 
 fn zip_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -420,4 +542,259 @@ async fn valid_ai_import_archive_for_unknown_bundle_is_not_staged(pool: PgPool) 
     .await
     .unwrap();
     assert_eq!(durable, (0, 0));
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: PgPool) {
+    use sha2::{Digest, Sha256};
+    use specspace_application::{
+        ai_bundle::{BundleManifest, BundleScope},
+        proposal::IdempotencyKey,
+    };
+    use specspace_infrastructure::ai_bundles::{
+        BundleExportRequest, BundleExportResult, PgAiBundles,
+    };
+    use std::io::Write;
+
+    let (actor, organization) = user_with_organization(&pool).await;
+    let (team, repository, proposal) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let head = "b".repeat(40);
+    let base = "a".repeat(40);
+    let target = "c".repeat(40);
+    let branch = "change/import-preview";
+    let original = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n## Body\n\nOriginal text.\n";
+    let proposal_text = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n## Body\n\nOriginal text.\n";
+    let proposed = proposal_text.replace("Original text.", "Updated text.");
+    let sha256 = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    let proposal_sha = sha256(proposal_text.as_bytes());
+    let catalog_text = serde_json::json!({
+        "schema_version": 1,
+        "documents": [{"document_id":"DOC-A","path":"docs/a.md"}]
+    })
+    .to_string();
+    let catalog_sha = git_blob_sha(catalog_text.as_bytes());
+    let doc_sha = git_blob_sha(original.as_bytes());
+
+    sqlx::query(
+        "INSERT INTO teams(id,organization_id,name) VALUES($1,$2,'Import preview fixture')",
+    )
+    .bind(team)
+    .bind(organization)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO repositories(id,organization_id,provider,remote_id,installation_id,current_main_sha) VALUES($1,$2,'GITHUB','import-preview-fixture','fixture',$3)")
+        .bind(repository).bind(organization).bind(&target).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO proposals(id,organization_id,repository_id,title,branch,owner_id,author_id,team_id,state,description,ui_impact,base_sha,head_sha,target_sha) VALUES($1,$2,$3,'Import preview fixture',$4,$5,$5,$6,'DRAFT','Synthetic proposal for valid import preview testing','UNDECIDED',$7,$8,$9)")
+        .bind(proposal).bind(organization).bind(repository).bind(branch).bind(actor).bind(team).bind(&base).bind(&head).bind(&target).execute(&pool).await.unwrap();
+
+    let manifest = BundleManifest {
+        schema_version: "1.0".into(),
+        bundle_id: Uuid::new_v4(),
+        organization_id: organization,
+        repository_id: repository,
+        proposal_id: proposal,
+        branch: branch.into(),
+        base_commit_sha: base.clone(),
+        export_head_sha: head.clone(),
+        policy_version: 1,
+        created_at: "2026-12-06T00:00:00Z".into(),
+        scope: BundleScope::Full,
+        excluded_items: vec![],
+        files: vec![specspace_application::ai_bundle::BundleFile {
+            document_id: "DOC-A".into(),
+            repository_path: "docs/a.md".into(),
+            baseline_path: "baseline/docs/a.md".into(),
+            proposal_path: "proposal/proposed-docs/a.md".into(),
+            baseline_sha256: sha256(original.as_bytes()),
+            proposal_sha256: proposal_sha.clone(),
+        }],
+        context_files: vec![],
+    };
+    assert!(manifest.validate().is_ok());
+    let mut export_zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    export_zip
+        .start_file(
+            "proposal/catalog.json",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+    export_zip.write_all(catalog_text.as_bytes()).unwrap();
+    export_zip
+        .start_file(
+            "proposal/proposed-docs/a.md",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+    export_zip.write_all(proposal_text.as_bytes()).unwrap();
+    let export_bytes = export_zip.finish().unwrap().into_inner();
+    let objects = Arc::new(MemoryBundleObjects(Mutex::new(HashMap::new())));
+    let journal = PgAiBundles::new(pool.clone());
+    let ticket = journal
+        .reserve(
+            &BundleExportRequest {
+                proposal_id: proposal,
+                actor_id: actor,
+                expected_head_sha: head.clone(),
+                scope: BundleScope::Full,
+                related_document_ids: vec![],
+                coverage_index: None,
+            },
+            &IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap(),
+        )
+        .await
+        .unwrap();
+    // The export archive key is tied to the reserved bundle ID.
+    let export_key = format!(
+        "specspace/exports/{}/{}.zip",
+        organization, ticket.bundle_id
+    );
+    objects.put(&export_key, export_bytes).await.unwrap();
+    let manifest = BundleManifest {
+        bundle_id: ticket.bundle_id,
+        ..manifest
+    };
+    let lease = journal.claim(Uuid::new_v4()).await.unwrap().unwrap();
+    journal
+        .complete(
+            &lease,
+            BundleExportResult {
+                manifest: serde_json::to_value(&manifest).unwrap(),
+                manifest_hash: manifest.sha256().unwrap(),
+                storage_key: export_key,
+                archive_bytes: 1024,
+                file_count: 2,
+                character_count: proposal_text.chars().count() as i64,
+            },
+        )
+        .await
+        .unwrap();
+
+    let head_sha = CommitSha::parse(head.clone()).unwrap();
+    let provider = Arc::new(SnapshotProvider {
+        head: head_sha.clone(),
+        files: vec![
+            FileEntry {
+                path: RepositoryPath::parse(".specspace/catalog.json").unwrap(),
+                blob_sha: CommitSha::parse(catalog_sha).unwrap(),
+                size: catalog_text.len() as u64,
+                mode: FileMode::Regular,
+            },
+            FileEntry {
+                path: RepositoryPath::parse("docs/a.md").unwrap(),
+                blob_sha: CommitSha::parse(doc_sha).unwrap(),
+                size: original.len() as u64,
+                mode: FileMode::Regular,
+            },
+        ],
+        text: HashMap::from([
+            (".specspace/catalog.json".into(), catalog_text),
+            ("docs/a.md".into(), original.into()),
+        ]),
+    });
+    let mut state = AppState::new(pool.clone());
+    state.cookies = CookiePolicy::new("http://localhost:4200", true).unwrap();
+    state.configure_book_source(Arc::new(SnapshotSource(provider)));
+    state.configure_bundle_objects_for_tests(objects.clone());
+    let credentials = SessionStore::new(pool.clone())
+        .mint(actor, 3600)
+        .await
+        .unwrap();
+    let app = router(state);
+
+    let result = serde_json::json!({
+        "schema_version":"1.0", "bundle_id":ticket.bundle_id,
+        "export_head_sha":head, "summary":"Update one document",
+        "reviewed_document_ids":["DOC-A"], "unreviewed_document_ids":[],
+        "open_questions_file":null
+    });
+    let changes = serde_json::json!({"operations":[{
+        "action":"update", "path":"docs/a.md", "document_id":"DOC-A",
+        "expected_export_sha256":proposal_sha, "content_path":"files/docs/a.md",
+        "reason":"Clarify the behavior"
+    }]});
+    let upload = zip_entries(&[
+        (
+            "result.json",
+            serde_json::to_string(&result).unwrap().as_bytes(),
+        ),
+        (
+            "changes.json",
+            serde_json::to_string(&changes).unwrap().as_bytes(),
+        ),
+        ("files/docs/a.md", proposed.as_bytes()),
+    ]);
+    let staged_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(staged_response.status(), StatusCode::ACCEPTED);
+    let staged: serde_json::Value = serde_json::from_slice(
+        &staged_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let session = staged["import_session_id"].as_str().unwrap();
+    assert_eq!(staged["state"], "READY");
+
+    let preview_response = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/proposals/{proposal}/imports/{session}"))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview_response.status(), StatusCode::OK);
+    let preview: serde_json::Value = serde_json::from_slice(
+        &preview_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(preview["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["actions"][0]["path"], "docs/a.md");
+    assert_eq!(preview["actions"][0]["after"], proposed);
+    let durable: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM ai_import_sessions WHERE id=$1),(SELECT count(*) FROM outbox WHERE event_type='AI_IMPORT_STAGED' AND payload->>'import_session_id'=$1::text)")
+        .bind(Uuid::parse_str(session).unwrap()).fetch_one(&pool).await.unwrap();
+    assert_eq!(durable, (1, 1));
+}
+
+fn git_blob_sha(bytes: &[u8]) -> String {
+    use sha1::{Digest, Sha1};
+    let mut digest = Sha1::new();
+    digest.update(format!("blob {}\0", bytes.len()).as_bytes());
+    digest.update(bytes);
+    format!("{:x}", digest.finalize())
 }

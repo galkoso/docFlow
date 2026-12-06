@@ -88,15 +88,22 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] PostgreSQL coverage confirms disabled policy blocks preview/reservation and fences
   already-running export workers before authorization or bundle publication.
 - [ ] Private staging, ZIP/schema/path/hash/ID/catalog/link validation (AC-17).
+  A valid READY export bundle now traverses the authenticated upload and preview
+  routes using an in-memory private object store and a pinned Git snapshot; the
+  preview returns the expected document update and durable staging evidence is
+  recorded. Apply,
+  selection and policy/hash rejection coverage remain open.
 - API staging-route coverage verifies malformed/truncated ZIP, ZIP-slip,
   case-insensitive duplicate names, policy-file entries, symlink entries and high
   compression ratio payloads return `INVALID_IMPORT_ARCHIVE` without creating
   import sessions, apply jobs or import outbox events. A valid result archive for a
   READY bundle belonging to another organization returns `NOT_FOUND` without
   staging; missing authentication and invalid CSRF are also rejected. This is
-  route-level negative coverage only; valid staged preview/apply and the remaining
-  AC-17 matrix (including a valid bundle with a bad source hash) remain open.
+  These remain route-level negative cases; the remaining AC-17 matrix (including a
+  valid bundle with a bad source hash) remains open.
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
+  Valid staging and one-document preview are verified end to end; partial selection,
+  selected product decisions and provider-backed atomic apply are still open.
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
   The import planner now has a plan-level test proving a stale AI edit to one line
   preserves an independent live edit to another; overlapping same-line edits still

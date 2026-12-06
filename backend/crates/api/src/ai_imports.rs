@@ -273,7 +273,7 @@ async fn stage(
     {
         return problem(StatusCode::UNPROCESSABLE_ENTITY, "BUNDLE_IDENTITY_MISMATCH");
     }
-    let storage = match state.bundle_storage.as_ref() {
+    let storage = match state.bundle_objects.as_ref() {
         Some(s) => s,
         None => {
             return problem(
@@ -436,7 +436,7 @@ pub(crate) async fn preview(
     }) else {
         return problem(StatusCode::NOT_FOUND, "NOT_FOUND");
     };
-    let storage = match state.bundle_storage.as_ref() {
+    let storage = match state.bundle_objects.as_ref() {
         Some(s) => s,
         None => {
             return problem(
@@ -590,7 +590,7 @@ pub(crate) async fn apply(
     if record.state == "APPLIED" {
         return problem(StatusCode::CONFLICT, "IMPORT_ALREADY_APPLIED");
     }
-    let storage = match state.bundle_storage.as_ref() {
+    let storage = match state.bundle_objects.as_ref() {
         Some(s) => s,
         None => {
             return problem(
@@ -607,10 +607,11 @@ pub(crate) async fn apply(
         Ok(v) => v,
         Err(_) => return problem(StatusCode::UNPROCESSABLE_ENTITY, "INVALID_IMPORT_ARCHIVE"),
     };
-    let (manifest, export_bytes) = match load_bundle(&state, record.bundle_id, storage).await {
-        Ok(v) => v,
-        Err(r) => return r,
-    };
+    let (manifest, export_bytes) =
+        match load_bundle(&state, record.bundle_id, storage.as_ref()).await {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
     let provider = match state.books.provider_for_worker(record.repository_id).await {
         Ok(v) => v,
         Err(_) => {

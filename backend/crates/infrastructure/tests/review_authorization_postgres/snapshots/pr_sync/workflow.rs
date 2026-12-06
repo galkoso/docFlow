@@ -1,5 +1,232 @@
 use super::*;
+use async_trait::async_trait;
+use specspace_application::{
+    comparison_reader::RepositoryBinding,
+    native_enforcement::{EnforcementProviderError, EnforcementProviderFactory},
+    pr_sync::{PrMergeProviderFactory, PrProviderError, PrProviderFactory},
+    review_check_publication::{CheckProviderError, RequiredCheckProviderFactory},
+};
+use specspace_git_adapter::pull_requests::PullRequestMergeProvider;
+use specspace_infrastructure::merges::{MergeWork, MergeWorker, MergeWorkerProviders, PgMerges};
 use specspace_infrastructure::pr_lifecycle::{ProviderWorkflowDispatcher, ProviderWorkflowWork};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+struct UnusedMergeProvider(AtomicUsize);
+#[async_trait]
+impl PrMergeProviderFactory for UnusedMergeProvider {
+    async fn pr_merge_provider_bound(
+        &self,
+        _: &RepositoryBinding,
+    ) -> Result<Arc<dyn PullRequestMergeProvider>, PrProviderError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        panic!("an uncertain merge must be reconciled without another Merge")
+    }
+}
+struct UnusedAdmissionProviders;
+#[async_trait]
+impl PrProviderFactory for UnusedAdmissionProviders {
+    async fn pr_provider_bound(
+        &self,
+        _: &RepositoryBinding,
+    ) -> Result<Arc<dyn specspace_git_adapter::pull_requests::PullRequestProvider>, PrProviderError>
+    {
+        panic!("reconciliation must not repeat admission")
+    }
+}
+#[async_trait]
+impl EnforcementProviderFactory for UnusedAdmissionProviders {
+    async fn enforcement_provider_bound(
+        &self,
+        _: &RepositoryBinding,
+    ) -> Result<
+        Arc<dyn specspace_git_adapter::enforcement::NativeEnforcementProvider>,
+        EnforcementProviderError,
+    > {
+        panic!("reconciliation must not repeat admission")
+    }
+}
+#[async_trait]
+impl RequiredCheckProviderFactory for UnusedAdmissionProviders {
+    async fn required_check_provider_bound(
+        &self,
+        _: &RepositoryBinding,
+    ) -> Result<Arc<dyn specspace_git_adapter::checks::RequiredCheckProvider>, CheckProviderError>
+    {
+        panic!("reconciliation must not repeat admission")
+    }
+}
+
+async fn seed_uncertain_merge(pool: &PgPool, f: &Fixture) -> (Uuid, Uuid, Uuid) {
+    let snapshot: Uuid =
+        sqlx::query_scalar("SELECT active_review_snapshot_id FROM proposals WHERE id=$1")
+            .bind(f.proposal)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let op = Uuid::new_v4();
+    let job = Uuid::new_v4();
+    let request_hash = "a".repeat(64);
+    let request_id = Uuid::new_v4();
+    let prior_worker = Uuid::new_v4();
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO git_operations(id,organization_id,proposal_id,actor_id,kind,idempotency_key,request_hash,expected_sha) SELECT $1,p.organization_id,p.id,$2,'MERGE',$3,$4,p.head_sha FROM proposals p WHERE p.id=$5")
+        .bind(op).bind(f.owner).bind(request_id.to_string()).bind(&request_hash).bind(f.proposal)
+        .execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO jobs(id,organization_id,operation_id,kind,payload,max_attempts) SELECT $1,organization_id,$2,'MERGE_PROPOSAL',jsonb_build_object('operation_id',$2),12 FROM proposals WHERE id=$3")
+        .bind(job).bind(op).bind(f.proposal).execute(&mut *tx).await.unwrap();
+    let audit = Uuid::new_v4();
+    let event = Uuid::new_v4();
+    sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,before_ref,after_ref,operation_id,result) SELECT $1,organization_id,$2,'MERGE_RESERVED',$3,target_sha,$4,$5,'QUEUED' FROM proposals WHERE id=$3")
+        .bind(audit).bind(f.owner).bind(f.proposal).bind(snapshot.to_string()).bind(op).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) SELECT $1,organization_id,'MERGE_RESERVED',$2,jsonb_build_object('operation_id',$3,'snapshot_id',$4,'job_id',$5) FROM proposals WHERE id=$2")
+        .bind(event).bind(f.proposal).bind(op).bind(snapshot).bind(job).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO merge_intents(operation_id,job_id,organization_id,proposal_id,repository_id,actor_id,snapshot_id,pr_number,provider_id,branch,remote_id,installation_id,expected_head,expected_target,merge_base_sha,proposal_version,configuration_version,policy_version,fingerprint,evidence_digest,authority_digest,request_hash,audit_id,event_id) SELECT $1,$2,p.organization_id,p.id,p.repository_id,$3,s.id,9,'77',p.branch,r.remote_id,r.installation_id,p.head_sha,p.target_sha,s.merge_base_sha,p.version,p.review_configuration_version,g.policy_version,s.fingerprint,s.evidence_digest,$4,$5,$6,$7 FROM proposals p JOIN repositories r ON r.id=p.repository_id JOIN organizations g ON g.id=p.organization_id JOIN review_snapshots s ON s.id=p.active_review_snapshot_id WHERE p.id=$8")
+        .bind(op).bind(job).bind(f.owner).bind("b".repeat(64)).bind(&request_hash).bind(audit).bind(event).bind(f.proposal)
+        .execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO merge_repository_locks(repository_id,organization_id,operation_id) VALUES($1,$2,$3)")
+        .bind(f.repository).bind(f.org).bind(op).execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE proposals SET state='MERGING' WHERE id=$1")
+        .bind(f.proposal)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // Record the provider write under a live fence, then model a lost response.
+    sqlx::query("UPDATE jobs SET state='RUNNING',attempts=1,lease_owner=$2,leased_until=clock_timestamp()+interval '1 minute' WHERE id=$1")
+        .bind(job).bind(prior_worker).execute(pool).await.unwrap();
+    let mut started = pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO merge_writes(operation_id,expected_head,fence_worker,fence_attempt) SELECT $1,expected_head,$2,1 FROM merge_intents WHERE operation_id=$1")
+        .bind(op).bind(prior_worker).execute(&mut *started).await.unwrap();
+    sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,after_ref,operation_id,result) SELECT $1,organization_id,actor_id,'MERGE_WRITE_STARTED',proposal_id,expected_head,operation_id,'STARTED' FROM merge_intents WHERE operation_id=$2")
+        .bind(Uuid::new_v4()).bind(op).execute(&mut *started).await.unwrap();
+    sqlx::query("UPDATE git_operations SET state='RUNNING' WHERE id=$1")
+        .bind(op)
+        .execute(&mut *started)
+        .await
+        .unwrap();
+    started.commit().await.unwrap();
+    sqlx::query("UPDATE jobs SET leased_until=clock_timestamp()-interval '1 second' WHERE id=$1")
+        .bind(job)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE git_operations SET state='UNKNOWN' WHERE id=$1")
+        .bind(op)
+        .execute(pool)
+        .await
+        .unwrap();
+    (op, job, snapshot)
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn timed_out_provider_merge_is_reconciled_without_a_second_merge(pool: PgPool) {
+    let (f, lifecycle, git, observer) = setup_observer(&pool, true).await;
+    lifecycle.mode.store(13, Ordering::SeqCst); // fresh open, non-draft PR observation
+    sqlx::query("UPDATE memberships SET role='MAINTAINER' WHERE organization_id=$1 AND user_id=$2")
+        .bind(f.org)
+        .bind(f.owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut approval = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE proposals DISABLE TRIGGER merge_proposal_state")
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE proposals SET state='APPROVED' WHERE id=$1")
+        .bind(f.proposal)
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE proposals ENABLE TRIGGER merge_proposal_state")
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    approval.commit().await.unwrap();
+    sqlx::query("UPDATE repositories SET current_main_sha=$2 WHERE id=$1")
+        .bind(f.repository)
+        .bind(sha(2).as_str())
+        .execute(&pool)
+        .await
+        .unwrap();
+    due(&pool, f.proposal).await;
+    observer.run_once().await.unwrap();
+    lifecycle.mode.store(2, Ordering::SeqCst); // provider completed merge before response was lost
+    let (operation, job, snapshot) = seed_uncertain_merge(&pool, &f).await;
+    let merge = Arc::new(UnusedMergeProvider(AtomicUsize::new(0)));
+    let unused = Arc::new(UnusedAdmissionProviders);
+    let worker = MergeWorker::new(
+        Arc::new(PgMerges::new(pool.clone())),
+        MergeWorkerProviders {
+            refs: Arc::new(GitFactory {
+                repository: f.repository,
+                git: git.clone(),
+            }),
+            prs: unused.clone(),
+            merge: merge.clone(),
+            enforcement: unused.clone(),
+            checks: unused,
+            lifecycle: Arc::new(LifecycleFactory {
+                repository: f.repository,
+                provider: lifecycle.clone(),
+            }),
+        },
+        Duration::from_secs(30),
+    )
+    .unwrap();
+
+    let reads_before_reconcile = lifecycle.reads.load(Ordering::SeqCst);
+    let work = worker.run_once().await.unwrap();
+    let job_result: serde_json::Value = sqlx::query_scalar("SELECT result FROM jobs WHERE id=$1")
+        .bind(job)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        work,
+        MergeWork::Completed(job, "MERGED".into()),
+        "job result: {job_result}"
+    );
+    assert_eq!(merge.0.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        lifecycle.reads.load(Ordering::SeqCst),
+        reads_before_reconcile + 1
+    );
+    let (disposition, commit, main, op_state, job_state, proposal_state, active_snapshot): (String,String,String,String,String,String,Option<Uuid>) = sqlx::query_as("SELECT x.disposition,x.merge_commit_sha,x.observed_main_sha,o.state,j.state,p.state,p.active_review_snapshot_id FROM merge_results x JOIN git_operations o ON o.id=x.operation_id JOIN jobs j ON j.operation_id=o.id JOIN proposals p ON p.id=o.proposal_id WHERE x.operation_id=$1")
+        .bind(operation).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        (disposition.as_str(), commit.as_str(), main.as_str()),
+        ("MERGED", sha(2).as_str(), sha(2).as_str())
+    );
+    assert_eq!(
+        (
+            op_state.as_str(),
+            job_state.as_str(),
+            proposal_state.as_str()
+        ),
+        ("SUCCEEDED", "SUCCEEDED", "MERGED")
+    );
+    assert_eq!(active_snapshot, None);
+    assert_eq!(
+        PgMerges::new(pool.clone())
+            .history(f.owner, f.repository)
+            .await
+            .unwrap()
+            .first()
+            .map(|entry| entry.merge_commit_sha.as_str()),
+        Some(sha(2).as_str())
+    );
+    let indexed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM search_index_snapshots s JOIN jobs j ON j.id=s.job_id WHERE s.repository_id=$1 AND s.snapshot_sha=$2 AND j.kind='INDEX_SNAPSHOT' AND j.state='QUEUED')")
+        .bind(f.repository).bind(sha(2).as_str()).fetch_one(&pool).await.unwrap();
+    assert!(indexed);
+    let cleared: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM merge_repository_locks WHERE operation_id=$1) AND EXISTS(SELECT 1 FROM merge_writes WHERE operation_id=$1) AND EXISTS(SELECT 1 FROM merge_intents WHERE operation_id=$1 AND snapshot_id=$2)")
+        .bind(operation).bind(snapshot).fetch_one(&pool).await.unwrap();
+    assert!(cleared);
+}
 
 async fn frame(pool: &PgPool, p: Uuid) -> serde_json::Value {
     sqlx::query_scalar("SELECT provider_workflow_frame(p) FROM proposals p WHERE id=$1")
@@ -281,11 +508,21 @@ async fn missing_pr_blocks_new_review_across_edits_and_recovery_does_not_revive_
 #[sqlx::test(migrations = "../../migrations")]
 async fn negative_fact_demotes_approved_and_verified_merge_can_follow_external_close(pool: PgPool) {
     let (f, provider, _, observer) = setup_observer(&pool, true).await;
-    sqlx::query("UPDATE proposals SET state='APPROVED',version=version+1 WHERE id=$1")
-        .bind(f.proposal)
-        .execute(&pool)
+    let mut approval = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE proposals DISABLE TRIGGER merge_proposal_state")
+        .execute(&mut *approval)
         .await
         .unwrap();
+    sqlx::query("UPDATE proposals SET state='APPROVED',version=version+1 WHERE id=$1")
+        .bind(f.proposal)
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE proposals ENABLE TRIGGER merge_proposal_state")
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    approval.commit().await.unwrap();
     provider.mode.store(4, Ordering::SeqCst);
     observer.run_once().await.unwrap();
     apply(&pool, f.proposal).await;
@@ -301,37 +538,53 @@ async fn negative_fact_demotes_approved_and_verified_merge_can_follow_external_c
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn in_flight_and_unknown_content_operations_and_merging_are_preserved(pool: PgPool) {
+async fn unresolved_merge_journal_is_preserved_by_provider_workflow(pool: PgPool) {
     let (f, provider, _, observer) = setup_observer(&pool, true).await;
-    provider.mode.store(2, Ordering::SeqCst);
-    observer.run_once().await.unwrap();
-    let before = frame(&pool, f.proposal).await;
-    let op = Uuid::new_v4();
-    sqlx::query("INSERT INTO git_operations(id,organization_id,proposal_id,actor_id,kind,idempotency_key,request_hash) VALUES($1,$2,$3,$4,'MERGE','synthetic-merge','synthetic-hash')")
-        .bind(op).bind(f.org).bind(f.proposal).bind(f.owner).execute(&pool).await.unwrap();
-    for state in ["PENDING", "RUNNING", "UNKNOWN"] {
-        sqlx::query("UPDATE git_operations SET state=$2 WHERE id=$1")
-            .bind(op)
-            .bind(state)
-            .execute(&pool)
-            .await
-            .unwrap();
-        idle(&pool).await;
-        assert_eq!(frame(&pool, f.proposal).await, before);
-    }
-    sqlx::query("UPDATE git_operations SET state='FAILED' WHERE id=$1")
-        .bind(op)
+    provider.mode.store(13, Ordering::SeqCst);
+    sqlx::query("UPDATE memberships SET role='MAINTAINER' WHERE organization_id=$1 AND user_id=$2")
+        .bind(f.org)
+        .bind(f.owner)
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE proposals SET state='MERGING',version=version+1 WHERE id=$1")
+    let mut approval = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE proposals DISABLE TRIGGER merge_proposal_state")
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE proposals SET state='APPROVED' WHERE id=$1")
         .bind(f.proposal)
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE proposals ENABLE TRIGGER merge_proposal_state")
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    approval.commit().await.unwrap();
+    sqlx::query("UPDATE repositories SET current_main_sha=$2 WHERE id=$1")
+        .bind(f.repository)
+        .bind(sha(2).as_str())
         .execute(&pool)
         .await
         .unwrap();
+    due(&pool, f.proposal).await;
     observer.run_once().await.unwrap();
+    let (operation, _, _) = seed_uncertain_merge(&pool, &f).await;
+    let before = frame(&pool, f.proposal).await;
+    provider.mode.store(2, Ordering::SeqCst);
+    assert!(matches!(
+        observer.run_once().await.unwrap(),
+        W::Observed(proposal, Some(_)) if proposal == f.proposal
+    ));
     idle(&pool).await;
-    assert_eq!(frame(&pool, f.proposal).await["state"], "MERGING");
+    assert_eq!(frame(&pool, f.proposal).await, before);
+    let journaled: bool = sqlx::query_scalar("SELECT o.state='UNKNOWN' AND p.state='MERGING' AND EXISTS(SELECT 1 FROM merge_writes w WHERE w.operation_id=o.id) AND EXISTS(SELECT 1 FROM merge_repository_locks l WHERE l.operation_id=o.id) FROM git_operations o JOIN proposals p ON p.id=o.proposal_id WHERE o.id=$1")
+        .bind(operation)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(journaled);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

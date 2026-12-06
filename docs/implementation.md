@@ -3482,10 +3482,17 @@ Checkboxes represent verified work only.
   mutations; the worker rechecks authority and provider state before its
   write marker, then reconciles only an exact merged PR/commit reachable from
   main. `MERGE_WORKER_TIMEOUT_SECONDS` wires the worker into the server process.
-  The policy gate and provider adapter have focused tests, but no end-to-end
-  PostgreSQL scenario yet proves serialized competing merges or recovery after
-  a provider merge succeeds while its response is lost. Those acceptance cases
-  remain open.
+  AC-12 now has a PostgreSQL worker-retry test: a recorded provider write is
+  reclaimed, the existing merged PR/commit finalizes the result and schedules
+  indexing, and the merge provider is never called again. This test exposed and
+  fixed the lease snapshot alias, an update to a nonexistent repository version
+  column, and lock release before the operation became terminal. Migration 068
+  also restores snapshot activation and provider workflow state transitions
+  through their exact same-transaction evidence rows. All 11 provider workflow
+  tests pass. The full 394-test review integration binary is not green yet
+  (351 passed, 43 failed); several remaining fixtures attempt proposal state
+  changes without their lifecycle or merge journal records. Serialized
+  competing merges remain open.
 
 - Development repository administration: organization Admins can register a
   GitHub code repository from workspace settings by supplying its numeric

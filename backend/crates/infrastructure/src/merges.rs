@@ -943,7 +943,7 @@ impl PgMerges {
             tx.commit().await?;
             return Ok(None);
         };
-        let lease:Option<MergeLease>=sqlx::query_as("SELECT operation_id AS operation,job_id AS job,organization_id AS organization,proposal_id AS proposal,repository_id AS repository,actor_id AS actor,snapshot_id,pr_number,provider_id,branch,remote_id,installation_id,expected_head AS head,expected_target AS target,proposal_version,configuration_version,policy_version,fingerprint,$2::uuid AS worker,$3::integer AS attempt FROM merge_intents WHERE operation_id=$1").bind(operation).bind(worker).bind(attempt).fetch_optional(&mut *tx).await?;
+        let lease:Option<MergeLease>=sqlx::query_as("SELECT operation_id AS operation,job_id AS job,organization_id AS organization,proposal_id AS proposal,repository_id AS repository,actor_id AS actor,snapshot_id AS snapshot,pr_number,provider_id,branch,remote_id,installation_id,expected_head AS head,expected_target AS target,proposal_version,configuration_version,policy_version,fingerprint,$2::uuid AS worker,$3::integer AS attempt FROM merge_intents WHERE operation_id=$1").bind(operation).bind(worker).bind(attempt).fetch_optional(&mut *tx).await?;
         let lease = lease.ok_or(MergeStoreError::InvalidRecord)?;
         debug_assert_eq!(lease.job, job);
         debug_assert_eq!(lease.organization, organization);
@@ -1040,13 +1040,11 @@ impl PgMerges {
         sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,before_ref,after_ref,operation_id,result) VALUES($1,$2,$3,'MERGE_RESOLVED',$4,$5,$6,$7,$8)").bind(audit).bind(lease.organization).bind(lease.actor).bind(lease.proposal).bind(&lease.target).bind(main.map(CommitSha::as_str)).bind(lease.operation).bind(disposition).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO outbox(id,organization_id,event_type,entity_id,payload) VALUES($1,$2,'MERGE_RESOLVED',$3,jsonb_build_object('operation_id',$4,'disposition',$5,'merge_commit_sha',$6,'observed_main_sha',$7))").bind(event).bind(lease.organization).bind(lease.proposal).bind(lease.operation).bind(disposition).bind(merge.map(CommitSha::as_str)).bind(main.map(CommitSha::as_str)).execute(&mut *tx).await?;
         if disposition == "MERGED" {
-            sqlx::query(
-                "UPDATE repositories SET current_main_sha=$2,version=version+1 WHERE id=$1",
-            )
-            .bind(lease.repository)
-            .bind(main.map(CommitSha::as_str))
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE repositories SET current_main_sha=$2 WHERE id=$1")
+                .bind(lease.repository)
+                .bind(main.map(CommitSha::as_str))
+                .execute(&mut *tx)
+                .await?;
             let existing=sqlx::query_scalar::<_,Uuid>("SELECT job_id FROM search_index_snapshots WHERE repository_id=$1 AND snapshot_sha=$2 AND normalizer_version=1").bind(lease.repository).bind(main.map(CommitSha::as_str)).fetch_optional(&mut *tx).await?;
             if existing.is_none() {
                 let index_job = Uuid::new_v4();
@@ -1060,10 +1058,6 @@ impl PgMerges {
         } else {
             sqlx::query("UPDATE proposals SET state='IN_REVIEW',active_review_snapshot_id=NULL,version=version+1 WHERE id=$1").bind(lease.proposal).execute(&mut *tx).await?;
         }
-        sqlx::query("DELETE FROM merge_repository_locks WHERE operation_id=$1")
-            .bind(lease.operation)
-            .execute(&mut *tx)
-            .await?;
         let outcome = if disposition == "MERGED" {
             "SUCCEEDED"
         } else {
@@ -1071,6 +1065,10 @@ impl PgMerges {
         };
         sqlx::query("UPDATE jobs SET state=$2,lease_owner=NULL,leased_until=NULL,result=jsonb_build_object('phase',$3::text,'merge_commit_sha',$4::text) WHERE id=$1 AND state='RUNNING' AND lease_owner=$5 AND attempts=$6 AND leased_until>clock_timestamp()").bind(lease.job).bind(outcome).bind(disposition).bind(merge.map(CommitSha::as_str)).bind(lease.worker).bind(lease.attempt).execute(&mut *tx).await?;
         sqlx::query("UPDATE git_operations SET state=$2,result_sha=$3,error_code=CASE WHEN $2='FAILED' THEN $4 ELSE NULL END,updated_at=clock_timestamp() WHERE id=$1").bind(lease.operation).bind(outcome).bind(merge.map(CommitSha::as_str)).bind(code).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM merge_repository_locks WHERE operation_id=$1")
+            .bind(lease.operation)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(())
     }

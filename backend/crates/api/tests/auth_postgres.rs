@@ -1107,7 +1107,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
                 .header("Origin", "http://localhost:4200")
                 .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
                 .header("Content-Type", "application/zip")
-                .body(Body::from(upload))
+                .body(Body::from(upload.clone()))
                 .unwrap(),
         )
         .await
@@ -1137,6 +1137,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         }
     });
     let folder_response = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -1169,6 +1170,44 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .unwrap();
     assert_eq!(folder_replay["import_session_id"], session);
     assert_eq!(folder_replay["replayed"], true);
+
+    sqlx::query("UPDATE organizations SET external_ai_export_enabled=false WHERE id=$1")
+        .bind(organization)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let revoked_replay = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(upload.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoked_replay.status(), StatusCode::NOT_FOUND);
+    let revoked_body: serde_json::Value = serde_json::from_slice(
+        &revoked_replay
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(revoked_body["error"]["code"], "NOT_FOUND");
     let durable: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM ai_import_sessions WHERE id=$1),(SELECT count(*) FROM outbox WHERE event_type='AI_IMPORT_STAGED' AND payload->>'import_session_id'=$1::text)")
         .bind(Uuid::parse_str(session).unwrap()).fetch_one(&pool).await.unwrap();
     assert_eq!(durable, (1, 1));

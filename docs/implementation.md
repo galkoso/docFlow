@@ -100,7 +100,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   import sessions, apply jobs or import outbox events. A valid result archive for a
   READY bundle belonging to another organization returns `NOT_FOUND` without
   staging; missing authentication and invalid CSRF are also rejected. These are
-  route-level negative cases; the remaining AC-17 validation matrix is open.
+  route-level negative cases. Disabling external export policy also blocks replay
+  of the previously applied bundle. The remaining AC-17 validation matrix is open.
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
   One-document staging, preview and provider-backed apply are verified end to end:
   the expected-head commit is receipt/tree checked, the proposal advances, audit and

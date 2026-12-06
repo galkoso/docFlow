@@ -265,6 +265,17 @@ Checkboxes represent verified work only.
   API unit/integration checks and workspace Clippy pass. The OpenAPI contract and
   Angular types include these routes. Reader rendering, durable indexes, background
   jobs and live GitHub App validation remain open.
+- Authenticated HTTP search load gate: the ignored release-mode API integration
+  benchmark was executed locally against an isolated PostgreSQL database. It
+  indexed and searched exactly 20,971,520 source bytes across 1,000 documents,
+  with six authenticated concurrent readers and 8,000 matches. Indexing took
+  2.926s; six-reader no-match HTTP p95 was 0.134s, first measured search was
+  0.703s, warm search p95 was 0.080s, chapter p95 was 0.040s, and book metadata
+  p95 was 0.054s. All benchmark assertions passed, including the 1s search,
+  1.5s chapter and 2s metadata limits. This proves the authenticated API and
+  PostgreSQL search path; it does not exercise browser rendering, assert a
+  specific result in an unloaded DOM chapter, Git-provider latency, or six
+  concurrent editors, so those broader Stage 0/4 gates remain open.
 - Reader render contract: three additional document-engine tests prove canonical
   visible-text/UTF-16 parity across formatting, tables, code and nested lists;
   raw HTML becomes located placeholders and unsafe link/image destinations are

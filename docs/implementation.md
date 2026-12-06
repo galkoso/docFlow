@@ -98,6 +98,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
   AC-17 matrix (including a valid bundle with a bad source hash) remain open.
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
+  The import planner now has a plan-level test proving a stale AI edit to one line
+  preserves an independent live edit to another; overlapping same-line edits still
+  produce a conflict. HTTP preview/apply against a moving provider head, stale
+  preview rejection and end-to-end dedupe remain unverified.
 - [ ] Manual and external-model paths work within the same proposal (AC-06).
 - [ ] Folder upload alternative, repair report, expiry/revocation and download authorization.
 

@@ -1184,6 +1184,46 @@ mod tests {
     }
 
     #[test]
+    fn plan_merges_stale_ai_edit_with_disjoint_live_edit() {
+        let exported_markdown = format!("{}\nfirst line\nsecond line\n", markdown("DOC-A", "A"));
+        let current_markdown = exported_markdown.replacen("first line", "user's note", 1);
+        let proposed_markdown = exported_markdown.replacen("second line", "AI's note", 1);
+        let exported = vec![ExportedDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: format!("{:x}", Sha256::digest(exported_markdown.as_bytes())),
+            markdown: exported_markdown,
+        }];
+        let current = vec![CurrentDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: format!("{:x}", Sha256::digest(current_markdown.as_bytes())),
+            markdown: current_markdown,
+        }];
+        let files = HashMap::from([("files/docs/a.md".into(), proposed_markdown.into_bytes())]);
+        let mut manifest = bundle();
+        manifest.files[0].proposal_sha256 = exported[0].sha256.clone();
+        let mut change = changes("docs/a.md");
+        change["operations"][0]["expected_export_sha256"] =
+            serde_json::Value::String(exported[0].sha256.clone());
+        let planned = plan(
+            &manifest,
+            result(),
+            &serde_json::to_vec(&change).unwrap(),
+            &files,
+            &current,
+            &exported,
+            &HashMap::from([("DOC-A".into(), "docs/a.md".into())]),
+        )
+        .unwrap();
+        assert!(matches!(
+            &planned.actions[..],
+            [PlannedAction::Update { markdown, .. }]
+                if markdown.contains("user's note") && markdown.contains("AI's note")
+        ));
+    }
+
+    #[test]
     fn three_way_merge_preserves_unrelated_final_newline_changes() {
         let base = "a\nb\nc\n";
         assert_eq!(

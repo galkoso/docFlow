@@ -88,6 +88,11 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] PostgreSQL coverage confirms disabled policy blocks preview/reservation and fences
   already-running export workers before authorization or bundle publication.
 - [ ] Private staging, ZIP/schema/path/hash/ID/catalog/link validation (AC-17).
+- API staging-route coverage now verifies malformed/truncated ZIP and ZIP-slip
+  payloads return `INVALID_IMPORT_ARCHIVE` without creating import sessions, apply
+  jobs or import outbox events; missing authentication and invalid CSRF are also
+  rejected. This is route-level negative coverage only; valid staged preview/apply
+  and the full AC-17 archive matrix remain open.
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
 - [ ] Manual and external-model paths work within the same proposal (AC-06).

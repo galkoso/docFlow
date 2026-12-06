@@ -105,9 +105,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
   One-document staging, preview and provider-backed apply are verified end to end:
   the expected-head commit is receipt/tree checked, the proposal advances, audit and
   outbox records finalize, and main remains unchanged. A selected external question
-  suggestion is also persisted with import-session provenance in the same finalize
-  transaction. Product-decision imports and applying multiple selected document
-  actions remain open. The route
+  and a selected `decisions.md` suggestion are persisted with import-session
+  provenance in the same finalize transaction; the source product question remains
+  unchanged and the imported decision stays pending. Applying multiple selected
+  document actions remains open. The route
   fixture now offers two document updates, selects one, and verifies the other stays
   unchanged while the selected document and catalog land in the same commit.
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).

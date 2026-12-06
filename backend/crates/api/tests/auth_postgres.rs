@@ -651,6 +651,21 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         .bind(repository).bind(organization).bind(&target).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO proposals(id,organization_id,repository_id,title,branch,owner_id,author_id,team_id,state,description,ui_impact,base_sha,head_sha,target_sha) VALUES($1,$2,$3,'Import preview fixture',$4,$5,$5,$6,'DRAFT','Synthetic proposal for valid import preview testing','UNDECIDED',$7,$8,$9)")
         .bind(proposal).bind(organization).bind(repository).bind(branch).bind(actor).bind(team).bind(&base).bind(&head).bind(&target).execute(&pool).await.unwrap();
+    let source_question =
+        specspace_infrastructure::product_questions::PgProductQuestions::new(pool.clone())
+            .create(
+                actor,
+                proposal,
+                specspace_application::product_question::CreateProductQuestion {
+                    request_id: Uuid::new_v4(),
+                    expected_proposal_version: 1,
+                    text: "Should imported updates require review?".into(),
+                    blocking: false,
+                    proposed_answer: Some("Yes, after preview.".into()),
+                },
+            )
+            .await
+            .unwrap();
 
     let manifest = BundleManifest {
         schema_version: "1.0".into(),
@@ -807,6 +822,10 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             "status_label":"Imported — requires product review"
         }]
     });
+    let decisions = format!(
+        "# Product decisions\n\n## {}\n\nShould imported updates require review?\n\n**Blocking:** false\n\n**Decision:** Review each selected update before merge.\n",
+        source_question.question_id
+    );
     let changes = serde_json::json!({"operations":[
         {
             "action":"update", "path":"docs/a.md", "document_id":"DOC-A",
@@ -834,6 +853,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             "open-questions.json",
             serde_json::to_string(&open_questions).unwrap().as_bytes(),
         ),
+        ("decisions.md", decisions.as_bytes()),
     ]);
     let mut bad_hash_changes = changes.clone();
     bad_hash_changes["operations"][0]["expected_export_sha256"] =
@@ -853,6 +873,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             "open-questions.json",
             serde_json::to_string(&open_questions).unwrap().as_bytes(),
         ),
+        ("decisions.md", decisions.as_bytes()),
     ]);
     let bad_hash_response = app
         .clone()
@@ -959,8 +980,10 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(preview["actions"][0]["path"], "docs/a.md");
     assert_eq!(preview["actions"][0]["after"], proposed);
     assert_eq!(preview["actions"][1]["after"], proposed_b);
-    assert_eq!(preview["imported_questions"].as_array().unwrap().len(), 1);
-    assert_eq!(preview["imported_questions"][0]["id"], "q-import-1");
+    assert_eq!(preview["imported_questions"].as_array().unwrap().len(), 2);
+    let imported_decision_id = format!("decision:{}", source_question.question_id);
+    assert_eq!(preview["imported_questions"][0]["id"], imported_decision_id);
+    assert_eq!(preview["imported_questions"][1]["id"], "q-import-1");
 
     *provider.head.lock().unwrap() = CommitSha::parse("e".repeat(40)).unwrap();
     let stale_response = app
@@ -985,7 +1008,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
                         "preview_digest": preview["preview_digest"],
                         "action_ids": ["0"],
                         "delete_confirmations": [],
-                        "question_ids": ["q-import-1"]
+                        "question_ids": ["q-import-1", imported_decision_id]
                     })
                     .to_string(),
                 ))
@@ -1035,7 +1058,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
                         "preview_digest": preview["preview_digest"],
                         "action_ids": ["0"],
                         "delete_confirmations": [],
-                        "question_ids": ["q-import-1"]
+                        "question_ids": ["q-import-1", imported_decision_id]
                     })
                     .to_string(),
                 ))
@@ -1109,7 +1132,8 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         "files": {
             "files/docs/a.md": encode(proposed.as_bytes()),
             "files/docs/b.md": encode(proposed_b.as_bytes()),
-            "open-questions.json": encode(serde_json::to_string(&open_questions).unwrap().as_bytes())
+            "open-questions.json": encode(serde_json::to_string(&open_questions).unwrap().as_bytes()),
+            "decisions.md": encode(decisions.as_bytes())
         }
     });
     let folder_response = app
@@ -1189,6 +1213,29 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             Some("Should the optional update be reviewed?".into())
         )
     );
+    let imported_decisions: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT q.source,q.source_item_id,r.state FROM product_questions q JOIN product_question_revisions r ON r.id=q.opening_revision WHERE q.source_reference=$1 AND q.source_item_id LIKE 'decision:%'",
+    )
+    .bind(Uuid::parse_str(session).unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        imported_decisions,
+        vec![(
+            "IMPORTED".into(),
+            format!("decision:{}", source_question.question_id),
+            "PROPOSED".into()
+        )],
+    );
+    let source_state: String = sqlx::query_scalar(
+        "SELECT r.state FROM product_questions q JOIN product_question_revisions r ON r.id=q.opening_revision WHERE q.id=$1",
+    )
+    .bind(source_question.question_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(source_state, "PROPOSED");
 }
 
 fn git_blob_sha(bytes: &[u8]) -> String {

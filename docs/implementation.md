@@ -104,8 +104,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
   One-document staging, preview and provider-backed apply are verified end to end:
   the expected-head commit is receipt/tree checked, the proposal advances, audit and
-  outbox records finalize, and main remains unchanged. Partial action selections,
-  selected product decisions and multi-action atomic apply remain open.
+  outbox records finalize, and main remains unchanged. Selected product decisions
+  and applying multiple selected document actions remain open. The route
+  fixture now offers two document updates, selects one, and verifies the other stays
+  unchanged while the selected document and catalog land in the same commit.
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
   The import planner now has a plan-level test proving a stale AI edit to one line
   preserves an independent live edit to another; overlapping same-line edits still

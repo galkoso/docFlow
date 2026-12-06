@@ -620,11 +620,18 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     let original = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-A -->\n## Body\n\nOriginal text.\n";
     let proposal_text = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-A -->\n## Body\n\nOriginal text.\n";
     let proposed = proposal_text.replace("Original text.", "Updated text.");
+    let original_b = "---\ndocument_id: DOC-B\ntitle: B\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-B -->\n## Body\n\nKeep this text.\n";
+    let proposal_text_b = original_b;
+    let proposed_b = proposal_text_b.replace("Keep this text.", "Do not select this update.");
     let sha256 = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     let proposal_sha = sha256(proposal_text.as_bytes());
+    let proposal_sha_b = sha256(proposal_text_b.as_bytes());
     let catalog_text = serde_json::json!({
         "schema_version": 1,
-        "documents": [{"document_id":"DOC-A","path":"docs/a.md"}]
+        "documents": [
+            {"document_id":"DOC-A","path":"docs/a.md"},
+            {"document_id":"DOC-B","path":"docs/b.md"}
+        ]
     })
     .to_string();
     let catalog_sha = git_blob_sha(catalog_text.as_bytes());
@@ -656,14 +663,24 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         created_at: "2026-12-06T00:00:00Z".into(),
         scope: BundleScope::Full,
         excluded_items: vec![],
-        files: vec![specspace_application::ai_bundle::BundleFile {
-            document_id: "DOC-A".into(),
-            repository_path: "docs/a.md".into(),
-            baseline_path: "baseline/docs/a.md".into(),
-            proposal_path: "proposal/proposed-docs/a.md".into(),
-            baseline_sha256: sha256(original.as_bytes()),
-            proposal_sha256: proposal_sha.clone(),
-        }],
+        files: vec![
+            specspace_application::ai_bundle::BundleFile {
+                document_id: "DOC-A".into(),
+                repository_path: "docs/a.md".into(),
+                baseline_path: "baseline/docs/a.md".into(),
+                proposal_path: "proposal/proposed-docs/a.md".into(),
+                baseline_sha256: sha256(original.as_bytes()),
+                proposal_sha256: proposal_sha.clone(),
+            },
+            specspace_application::ai_bundle::BundleFile {
+                document_id: "DOC-B".into(),
+                repository_path: "docs/b.md".into(),
+                baseline_path: "baseline/docs/b.md".into(),
+                proposal_path: "proposal/proposed-docs/b.md".into(),
+                baseline_sha256: sha256(original_b.as_bytes()),
+                proposal_sha256: proposal_sha_b.clone(),
+            },
+        ],
         context_files: vec![],
     };
     assert!(manifest.validate().is_ok());
@@ -682,6 +699,13 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         )
         .unwrap();
     export_zip.write_all(proposal_text.as_bytes()).unwrap();
+    export_zip
+        .start_file(
+            "proposal/proposed-docs/b.md",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+    export_zip.write_all(proposal_text_b.as_bytes()).unwrap();
     let export_bytes = export_zip.finish().unwrap().into_inner();
     let objects = Arc::new(MemoryBundleObjects(Mutex::new(HashMap::new())));
     let journal = PgAiBundles::new(pool.clone());
@@ -718,8 +742,9 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
                 manifest_hash: manifest.sha256().unwrap(),
                 storage_key: export_key,
                 archive_bytes: 1024,
-                file_count: 2,
-                character_count: proposal_text.chars().count() as i64,
+                file_count: 4,
+                character_count: (proposal_text.chars().count() + proposal_text_b.chars().count())
+                    as i64,
             },
         )
         .await
@@ -741,16 +766,23 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
                 size: original.len() as u64,
                 mode: FileMode::Regular,
             },
+            FileEntry {
+                path: RepositoryPath::parse("docs/b.md").unwrap(),
+                blob_sha: CommitSha::parse(git_blob_sha(original_b.as_bytes())).unwrap(),
+                size: original_b.len() as u64,
+                mode: FileMode::Regular,
+            },
         ]),
         text: Mutex::new(HashMap::from([
             (".specspace/catalog.json".into(), catalog_text),
             ("docs/a.md".into(), original.into()),
+            ("docs/b.md".into(), original_b.into()),
         ])),
         receipt: Mutex::new(None),
     });
     let mut state = AppState::new(pool.clone());
     state.cookies = CookiePolicy::new("http://localhost:4200", true).unwrap();
-    state.configure_book_source(Arc::new(SnapshotSource(provider)));
+    state.configure_book_source(Arc::new(SnapshotSource(provider.clone())));
     state.configure_bundle_objects_for_tests(objects.clone());
     let credentials = SessionStore::new(pool.clone())
         .mint(actor, 3600)
@@ -760,15 +792,22 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
 
     let result = serde_json::json!({
         "schema_version":"1.0", "bundle_id":ticket.bundle_id,
-        "export_head_sha":head, "summary":"Update one document",
-        "reviewed_document_ids":["DOC-A"], "unreviewed_document_ids":[],
+        "export_head_sha":head, "summary":"Update one selected document",
+        "reviewed_document_ids":["DOC-A", "DOC-B"], "unreviewed_document_ids":[],
         "open_questions_file":null
     });
-    let changes = serde_json::json!({"operations":[{
-        "action":"update", "path":"docs/a.md", "document_id":"DOC-A",
-        "expected_export_sha256":proposal_sha, "content_path":"files/docs/a.md",
-        "reason":"Clarify the behavior"
-    }]});
+    let changes = serde_json::json!({"operations":[
+        {
+            "action":"update", "path":"docs/a.md", "document_id":"DOC-A",
+            "expected_export_sha256":proposal_sha, "content_path":"files/docs/a.md",
+            "reason":"Clarify the behavior"
+        },
+        {
+            "action":"update", "path":"docs/b.md", "document_id":"DOC-B",
+            "expected_export_sha256":proposal_sha_b, "content_path":"files/docs/b.md",
+            "reason":"Offer a second optional update"
+        }
+    ]});
     let upload = zip_entries(&[
         (
             "result.json",
@@ -779,6 +818,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             serde_json::to_string(&changes).unwrap().as_bytes(),
         ),
         ("files/docs/a.md", proposed.as_bytes()),
+        ("files/docs/b.md", proposed_b.as_bytes()),
     ]);
     let staged_response = app
         .clone()
@@ -840,9 +880,10 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .to_bytes(),
     )
     .unwrap();
-    assert_eq!(preview["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["actions"].as_array().unwrap().len(), 2);
     assert_eq!(preview["actions"][0]["path"], "docs/a.md");
     assert_eq!(preview["actions"][0]["after"], proposed);
+    assert_eq!(preview["actions"][1]["after"], proposed_b);
 
     let apply_response = app
         .oneshot(
@@ -886,6 +927,16 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(apply_status, StatusCode::OK, "apply response: {applied}");
     assert_eq!(applied["state"], "APPLIED");
     assert_eq!(applied["head_sha"], "d".repeat(40));
+    assert_eq!(
+        provider
+            .read_text(
+                &CommitSha::parse("d".repeat(40)).unwrap(),
+                &RepositoryPath::parse("docs/b.md").unwrap()
+            )
+            .await
+            .unwrap(),
+        original_b
+    );
     let durable: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM ai_import_sessions WHERE id=$1),(SELECT count(*) FROM outbox WHERE event_type='AI_IMPORT_STAGED' AND payload->>'import_session_id'=$1::text)")
         .bind(Uuid::parse_str(session).unwrap()).fetch_one(&pool).await.unwrap();
     assert_eq!(durable, (1, 1));

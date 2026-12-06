@@ -1958,6 +1958,41 @@ mod import_recovery_tests {
     use std::sync::Mutex;
 
     #[test]
+    fn conflict_preview_retains_exported_current_and_proposed_text() {
+        let changes = serde_json::json!({"operations":[{
+            "action":"update",
+            "path":"docs/a.md",
+            "document_id":"DOC-A",
+            "expected_export_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "content_path":"files/docs/a.md",
+            "reason":"Resolve the changed paragraph"
+        }]});
+        let files = HashMap::from([("files/docs/a.md".into(), b"proposed text".to_vec())]);
+        let conflicts = conflict_details(
+            &serde_json::to_vec(&changes).unwrap(),
+            &files,
+            "docs/a.md",
+            &[CurrentDocument {
+                document_id: "DOC-A".into(),
+                path: "docs/a.md".into(),
+                sha256: "b".repeat(64),
+                markdown: "current text".into(),
+            }],
+            &[ExportedDocument {
+                document_id: "DOC-A".into(),
+                path: "docs/a.md".into(),
+                sha256: "a".repeat(64),
+                markdown: "exported text".into(),
+            }],
+        );
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].path, "docs/a.md");
+        assert_eq!(conflicts[0].base.as_deref(), Some("exported text"));
+        assert_eq!(conflicts[0].current.as_deref(), Some("current text"));
+        assert_eq!(conflicts[0].proposed.as_deref(), Some("proposed text"));
+    }
+
+    #[test]
     fn imported_catalog_keeps_book_order_and_appends_selected_creations() {
         use ai_import::PlannedAction;
 

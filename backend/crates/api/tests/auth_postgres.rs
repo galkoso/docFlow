@@ -602,6 +602,7 @@ async fn valid_ai_import_archive_for_unknown_bundle_is_not_staged(pool: PgPool) 
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: PgPool) {
+    use base64::Engine;
     use sha2::{Digest, Sha256};
     use specspace_application::{
         ai_bundle::{BundleManifest, BundleScope},
@@ -1067,6 +1068,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     );
 
     let replay_response = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -1099,6 +1101,50 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .unwrap();
     assert_eq!(replay["import_session_id"], session);
     assert_eq!(replay["replayed"], true);
+
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let folder_upload = serde_json::json!({
+        "result_json": encode(serde_json::to_string(&result).unwrap().as_bytes()),
+        "changes_json": encode(serde_json::to_string(&changes).unwrap().as_bytes()),
+        "files": {
+            "files/docs/a.md": encode(proposed.as_bytes()),
+            "files/docs/b.md": encode(proposed_b.as_bytes()),
+            "open-questions.json": encode(serde_json::to_string(&open_questions).unwrap().as_bytes())
+        }
+    });
+    let folder_response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports/files",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/json")
+                .body(Body::from(folder_upload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(folder_response.status(), StatusCode::OK);
+    let folder_replay: serde_json::Value = serde_json::from_slice(
+        &folder_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(folder_replay["import_session_id"], session);
+    assert_eq!(folder_replay["replayed"], true);
     let durable: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM ai_import_sessions WHERE id=$1),(SELECT count(*) FROM outbox WHERE event_type='AI_IMPORT_STAGED' AND payload->>'import_session_id'=$1::text)")
         .bind(Uuid::parse_str(session).unwrap()).fetch_one(&pool).await.unwrap();
     assert_eq!(durable, (1, 1));

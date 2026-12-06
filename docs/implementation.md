@@ -116,7 +116,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   produce a conflict. The API test also advances the provider head after preview and
   confirms apply returns `IMPORT_HEAD_CHANGED` without creating a Git operation;
   restoring the pinned head allows the reviewed apply. Conflict details with
-  base/current/proposed text and end-to-end dedupe remain unverified.
+  base/current/proposed text remain unverified. Reposting the same result after
+  apply returns the original session as a replay without a duplicate staged event.
 - [ ] Manual and external-model paths work within the same proposal (AC-06).
 - [ ] Folder upload alternative, repair report, expiry/revocation and download authorization.
 

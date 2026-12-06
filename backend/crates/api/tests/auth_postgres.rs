@@ -851,7 +851,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
                 .header("Origin", "http://localhost:4200")
                 .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
                 .header("Content-Type", "application/zip")
-                .body(Body::from(upload))
+                .body(Body::from(upload.clone()))
                 .unwrap(),
         )
         .await
@@ -953,6 +953,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     *provider.head.lock().unwrap() = head_sha.clone();
 
     let apply_response = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -1004,6 +1005,40 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .unwrap(),
         original_b
     );
+
+    let replay_response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay_response.status(), StatusCode::OK);
+    let replay: serde_json::Value = serde_json::from_slice(
+        &replay_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(replay["import_session_id"], session);
+    assert_eq!(replay["replayed"], true);
     let durable: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM ai_import_sessions WHERE id=$1),(SELECT count(*) FROM outbox WHERE event_type='AI_IMPORT_STAGED' AND payload->>'import_session_id'=$1::text)")
         .bind(Uuid::parse_str(session).unwrap()).fetch_one(&pool).await.unwrap();
     assert_eq!(durable, (1, 1));

@@ -39,6 +39,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
   retry base refresh to merge non-conflicting main changes.
 - [x] PR/check integration and durable, gated merge worker (AC-05,12).
 - [ ] End-to-end serialized competing-merge acceptance (AC-05).
+- PostgreSQL lock coverage now verifies a duplicate repository-lock acquisition is
+  rejected while the first unresolved merge retains its lock and journal. This
+  exercises the database collision guard only; competing proposals through the
+  full admission/provider workflow remain unverified.
 - [x] AC-12 provider-timeout recovery: retry reconciles the existing merge commit,
   completes the merge journal, and schedules indexing without a second Merge.
 - [x] Close/reopen with durable actor/reason history, branch retention, exact-head

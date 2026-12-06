@@ -228,6 +228,65 @@ async fn timed_out_provider_merge_is_reconciled_without_a_second_merge(pool: PgP
     assert!(cleared);
 }
 
+#[sqlx::test(migrations = "../../migrations")]
+async fn repository_lock_rejects_duplicate_acquisition_without_losing_first_merge(pool: PgPool) {
+    let (f, lifecycle, _, observer) = setup_observer(&pool, true).await;
+    lifecycle.mode.store(13, Ordering::SeqCst);
+    sqlx::query("UPDATE memberships SET role='MAINTAINER' WHERE organization_id=$1 AND user_id=$2")
+        .bind(f.org)
+        .bind(f.owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut approval = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE proposals DISABLE TRIGGER merge_proposal_state")
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE proposals SET state='APPROVED' WHERE id=$1")
+        .bind(f.proposal)
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE proposals ENABLE TRIGGER merge_proposal_state")
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    approval.commit().await.unwrap();
+    sqlx::query("UPDATE repositories SET current_main_sha=$2 WHERE id=$1")
+        .bind(f.repository)
+        .bind(sha(2).as_str())
+        .execute(&pool)
+        .await
+        .unwrap();
+    due(&pool, f.proposal).await;
+    observer.run_once().await.unwrap();
+    let (operation, _, _) = seed_uncertain_merge(&pool, &f).await;
+    let mut tx = pool.begin().await.unwrap();
+    let conflict = sqlx::query("INSERT INTO merge_repository_locks(repository_id,organization_id,operation_id) VALUES($1,$2,$3)")
+        .bind(f.repository)
+        .bind(f.org)
+        .bind(operation)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        conflict
+            .as_database_error()
+            .and_then(|error| error.constraint()),
+        Some("merge_repository_locks_pkey")
+    );
+    tx.rollback().await.unwrap();
+
+    let first_still_owns_lock: bool = sqlx::query_scalar("SELECT p.state='MERGING' AND o.state='UNKNOWN' AND l.operation_id=$2 FROM proposals p JOIN git_operations o ON o.proposal_id=p.id JOIN merge_repository_locks l ON l.repository_id=p.repository_id WHERE p.id=$1 AND o.id=$2")
+        .bind(f.proposal)
+        .bind(operation)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(first_still_owns_lock);
+}
+
 async fn frame(pool: &PgPool, p: Uuid) -> serde_json::Value {
     sqlx::query_scalar("SELECT provider_workflow_frame(p) FROM proposals p WHERE id=$1")
         .bind(p)

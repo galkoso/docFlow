@@ -24,7 +24,11 @@ real data is connected (DEC-01–15); this does not block local implementation.
 
 ## Stage 1 — knowledge source and branches
 
-- [ ] OIDC sessions, server resource authorization, organizations and roles.
+- [x] Local OIDC sessions, server resource authorization, organizations and roles.
+  PostgreSQL HTTP acceptance completes login/callback through a synthetic
+  discovery/JWKS/token provider, provisions the Reader profile, and proves callback
+  state replay cannot mint another session. Real identity-provider configuration
+  and physical browser login acceptance remain open.
 - [ ] Git provider contract and GitHub App implementation.
 - [ ] PostgreSQL schema, migrations, operation journal, audit and outbox.
 - [ ] Commit-pinned catalog, continuous book and historical views (AC-01).
@@ -307,28 +311,31 @@ Checkboxes represent verified work only.
   test verifies current membership/disabled-user/tenant checks. Parsing runs in a
   bounded blocking pool; declared and actual text-size limits are checked.
   The full Rust suite now passes **37 tests**, including seven PostgreSQL tests,
-  and workspace Clippy passes with warnings denied. HTTP/UI/OIDC wiring is pending.
+  and workspace Clippy passes with warnings denied. HTTP/UI wiring remains in progress.
 - Server-session storage: two additional PostgreSQL tests pass for hashed bearer
   tokens, per-session CSRF secrets, expiry, logout isolation and immediate account
-  disablement. OIDC flow/session tables are migrated in tests. Login callbacks,
-  cookie attributes and HTTP CSRF enforcement are still pending.
+  disablement. OIDC flow/session tables are migrated in tests. Callback/session
+  integration and cookie/CSRF checks are covered in the authentication HTTP stage.
 - Login-flow persistence: a tenth PostgreSQL test verifies browser binding,
   concurrent single-use state consumption and expiry. An incorrect binding cannot
-  consume another browser's valid flow. OIDC signature verification and callback
-  routing still need integration with these records.
+  consume another browser's valid flow. Callback integration consumes these records
+  before token exchange and session issuance; replay rejection is covered below.
 - OIDC identity verification: two tests pass against a local discovery/JWKS/token
   server with an ephemeral RSA key. Authorization Code + S256 PKCE succeeds;
   invalid signature, issuer, audience, nonce, expiry and access-token hash fail.
   Production requires HTTPS, local HTTP is loopback-only, redirects/retries are
   disabled and fresh JWKS are loaded per login operation. This module returns
-  verified issuer/subject only; HTTP callbacks and session cookies remain open.
+  verified issuer/subject only; the HTTP callback and session integration is covered
+  below with a synthetic provider.
 - Authentication HTTP stage: login/callback/profile/logout are wired to the OIDC
   verifier, single-use flow store and hashed sessions. Two unit checks verify
   host-scoped Secure/HttpOnly/SameSite cookies and duplicate-cookie refusal. Two
   PostgreSQL HTTP checks verify session-derived identity (ignoring injected roles),
-  Origin+CSRF enforcement and logout isolation. API unit/integration checks and
-  workspace Clippy pass. Callback-to-browser validation against a configured real
-  identity provider, `/me` capability expansion and frontend sign-in remain open.
+  Origin+CSRF enforcement and logout isolation. An additional end-to-end PostgreSQL
+  check exercises PKCE authorization, callback signature validation, browser-bound
+  state consumption, session cookie issuance, Reader `/me` profile, and replay
+  rejection through a synthetic provider. Real identity-provider configuration,
+  physical browser login and frontend sign-in remain open.
 - API contract: Rust derives now generate `docs/openapi.json` for all current
   endpoints, profile capabilities and structured errors. Backend CI regenerates
   and compares the artifact. `/me` returns capabilities derived from current

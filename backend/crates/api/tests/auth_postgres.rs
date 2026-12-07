@@ -1,8 +1,15 @@
 use axum::{
+    Json, Router,
     body::Body,
+    extract::{Form, State},
     http::{Request, StatusCode},
+    routing::{get, post},
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use http_body_util::BodyExt;
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use specspace_api::{AppState, auth::CookiePolicy, router};
 use specspace_application::{book::BookError, reader::BookProviderFactory};
 use specspace_domain::{BranchName, RepositoryPath};
@@ -15,6 +22,8 @@ use specspace_infrastructure::sessions::SessionStore;
 use sqlx::PgPool;
 use std::{
     collections::HashMap,
+    io::Write,
+    process::{Command, Stdio},
     sync::{Arc, Mutex},
 };
 use tower::ServiceExt;
@@ -273,6 +282,96 @@ async fn user_with_organization(pool: &PgPool) -> (Uuid, Uuid) {
     (user, org)
 }
 
+struct LocalOidcProvider {
+    origin: String,
+    signing_key: EncodingKey,
+    jwk: Value,
+    nonce: Mutex<String>,
+    challenge: Mutex<String>,
+}
+
+async fn oidc_discovery(State(provider): State<Arc<LocalOidcProvider>>) -> Json<Value> {
+    Json(json!({
+        "issuer": provider.origin,
+        "authorization_endpoint": format!("{}/authorize", provider.origin),
+        "token_endpoint": format!("{}/token", provider.origin),
+        "jwks_uri": format!("{}/jwks", provider.origin),
+        "response_types_supported": ["code"],
+        "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+        "token_endpoint_auth_methods_supported": ["client_secret_basic"],
+        "code_challenge_methods_supported": ["S256"]
+    }))
+}
+
+async fn oidc_jwks(State(provider): State<Arc<LocalOidcProvider>>) -> Json<Value> {
+    Json(json!({"keys": [provider.jwk]}))
+}
+
+async fn oidc_token(
+    State(provider): State<Arc<LocalOidcProvider>>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Json<Value> {
+    assert_eq!(form["grant_type"], "authorization_code");
+    assert_eq!(form["code"], "synthetic-code");
+    assert_eq!(
+        URL_SAFE_NO_PAD.encode(Sha256::digest(form["code_verifier"].as_bytes())),
+        *provider.challenge.lock().unwrap()
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let access_token = "synthetic-access-token";
+    let at_hash = URL_SAFE_NO_PAD.encode(&Sha256::digest(access_token.as_bytes())[..16]);
+    let claims = json!({
+        "iss": provider.origin,
+        "sub": "synthetic-subject",
+        "aud": "synthetic-client",
+        "iat": now,
+        "exp": now + 300,
+        "nonce": *provider.nonce.lock().unwrap(),
+        "at_hash": at_hash
+    });
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some("synthetic-key".into());
+    let id_token = encode(&header, &claims, &provider.signing_key).unwrap();
+    Json(json!({
+        "access_token": access_token,
+        "token_type": "Bearer",
+        "expires_in": 3600,
+        "id_token": id_token
+    }))
+}
+
+fn rsa_jwk(private_key: &[u8]) -> Value {
+    let mut child = Command::new("openssl")
+        .args(["rsa", "-noout", "-modulus"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(private_key)
+        .unwrap();
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let modulus = String::from_utf8(output.stdout).unwrap();
+    let hex = modulus.trim().strip_prefix("Modulus=").unwrap();
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+        .collect::<Vec<_>>();
+    json!({
+        "kty": "RSA", "kid": "synthetic-key", "use": "sig", "alg": "RS256",
+        "n": URL_SAFE_NO_PAD.encode(bytes), "e": "AQAB"
+    })
+}
+
 #[sqlx::test(migrations = "../../migrations")]
 async fn me_uses_server_session_and_ignores_client_identity_headers(pool: PgPool) {
     let user = user(&pool).await;
@@ -318,6 +417,168 @@ async fn me_uses_server_session_and_ignores_client_identity_headers(pool: PgPool
     assert_eq!(body["capabilities"]["read_specification"], true);
     assert_eq!(body["capabilities"]["merge"], false);
     assert_eq!(body["capabilities"]["manage_policy"], false);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn oidc_login_callback_creates_a_browser_bound_session_and_profile(pool: PgPool) {
+    let private = Command::new("openssl")
+        .args(["genrsa", "-traditional", "2048"])
+        .output()
+        .unwrap();
+    assert!(private.status.success());
+    let jwk = rsa_jwk(&private.stdout);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let provider = Arc::new(LocalOidcProvider {
+        origin: issuer.clone(),
+        signing_key: EncodingKey::from_rsa_pem(&private.stdout).unwrap(),
+        jwk,
+        nonce: Mutex::new(String::new()),
+        challenge: Mutex::new(String::new()),
+    });
+    let provider_app = Router::new()
+        .route("/.well-known/openid-configuration", get(oidc_discovery))
+        .route("/jwks", get(oidc_jwks))
+        .route("/token", post(oidc_token))
+        .with_state(provider.clone());
+    let provider_server = tokio::spawn(async move {
+        axum::serve(listener, provider_app).await.unwrap();
+    });
+
+    let user_id = Uuid::new_v4();
+    let organization = Uuid::new_v4();
+    sqlx::query("INSERT INTO organizations(id,name) VALUES($1,'OIDC callback fixture')")
+        .bind(organization)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO users(id,issuer,external_subject,display_name) VALUES($1,$2,'synthetic-subject','OIDC Reader')")
+        .bind(user_id)
+        .bind(&issuer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO memberships(organization_id,user_id,role) VALUES($1,$2,'READER')")
+        .bind(organization)
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let oidc = specspace_infrastructure::oidc::Oidc::new(
+        &issuer,
+        "synthetic-client",
+        "synthetic-secret",
+        "http://127.0.0.1:3000/api/v1/auth/callback",
+        specspace_infrastructure::oidc::Deployment::LocalDevelopment,
+    )
+    .unwrap();
+    let mut state = AppState::new(pool.clone());
+    state.cookies = CookiePolicy::new("http://localhost:4200", true).unwrap();
+    state.oidc = Some(Arc::new(oidc));
+    let app = router(state);
+    let login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/login")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::TEMPORARY_REDIRECT);
+    let redirect = url::Url::parse(login.headers()["location"].to_str().unwrap()).unwrap();
+    let query: HashMap<_, _> = redirect
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    assert_eq!(query["response_type"], "code");
+    assert_eq!(query["code_challenge_method"], "S256");
+    *provider.nonce.lock().unwrap() = query["nonce"].clone();
+    *provider.challenge.lock().unwrap() = query["code_challenge"].clone();
+    let login_cookie = login
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert!(login_cookie.starts_with("specspace-login="));
+
+    let mut callback = url::Url::parse("http://localhost").unwrap();
+    callback.set_path("/api/v1/auth/callback");
+    callback
+        .query_pairs_mut()
+        .append_pair("state", &query["state"])
+        .append_pair("code", "synthetic-code");
+    let callback_uri = format!("{}?{}", callback.path(), callback.query().unwrap());
+    let callback_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&callback_uri)
+                .header("Cookie", &login_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(callback_response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(callback_response.headers()["location"], "/specification");
+    let session_cookie = callback_response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("specspace-session="))
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let profile = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/me")
+                .header("Cookie", session_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(profile.status(), StatusCode::OK);
+    let profile: Value =
+        serde_json::from_slice(&profile.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(profile["user_id"], user_id.to_string());
+    assert_eq!(profile["display_name"], "OIDC Reader");
+    assert_eq!(profile["memberships"][0]["role"], "READER");
+    let replay = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&callback_uri)
+                .header("Cookie", login_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
+    let replay_body: Value =
+        serde_json::from_slice(&replay.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(replay_body["error"]["code"], "LOGIN_STATE_INVALID");
+    let session_count: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id=$1")
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(session_count, 1);
+    provider_server.abort();
 }
 
 #[sqlx::test(migrations = "../../migrations")]

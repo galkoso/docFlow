@@ -98,7 +98,12 @@ real data is connected (DEC-01–15); this does not block local implementation.
   (AC-17/E-S15 partial; end-to-end acceptance remains open).
 - [x] PostgreSQL coverage confirms disabled policy blocks preview/reservation and fences
   already-running export workers before authorization or bundle publication.
-- [ ] Private staging, ZIP/schema/path/hash/ID/catalog/link validation (AC-17).
+- [x] AC-17 named negative acceptance: zip-slip, symlink, duplicate entries,
+  high-compression ZIP bomb, policy-file entry, cross-organization bundle and a
+  mismatched exported source hash are rejected before Git apply operations. The
+  authenticated route matrix also rejects decomposed Unicode paths, and asserts
+  malformed archives create no import sessions, apply jobs or import outbox events.
+- [ ] Complete remaining private staging and schema/path/hash/ID/catalog/link validation (section 13).
   A valid READY export bundle now traverses the authenticated upload and preview
   routes using an in-memory private object store and a pinned Git snapshot; the
   preview returns the expected document update and durable staging evidence is

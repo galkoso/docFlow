@@ -1446,6 +1446,13 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("decisions.md", decisions.as_bytes()),
     ]);
+    let import_operations_before_bad_hash: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM git_operations WHERE proposal_id=$1 AND kind='IMPORT_APPLY'",
+    )
+    .bind(proposal)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let bad_hash_response = app
         .clone()
         .oneshot(
@@ -1479,6 +1486,17 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     )
     .unwrap();
     assert_eq!(bad_hash_body["error"]["code"], "IMPORT_HASH_MISMATCH");
+    let import_operations_after_bad_hash: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM git_operations WHERE proposal_id=$1 AND kind='IMPORT_APPLY'",
+    )
+    .bind(proposal)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        import_operations_after_bad_hash, import_operations_before_bad_hash,
+        "a mismatched exported source hash must be rejected before any Git write operation"
+    );
     let staged_repair_sessions: i64 =
         sqlx::query_scalar("SELECT count(*) FROM ai_import_sessions WHERE proposal_id=$1")
             .bind(proposal)

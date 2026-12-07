@@ -649,11 +649,15 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     use sha2::{Digest, Sha256};
     use specspace_application::{
         ai_bundle::{BundleManifest, BundleScope},
-        proposal::IdempotencyKey,
+        proposal::{IdempotencyKey, UiImpact},
+        review_configuration::{
+            ReviewArea, ReviewConfigurationRequest, ReviewSettings, ReviewerSelection,
+        },
     };
     use specspace_infrastructure::ai_bundles::{
         BundleExportRequest, BundleExportResult, PgAiBundles,
     };
+    use specspace_infrastructure::review_configuration::PgReviewConfiguration;
     use std::io::Write;
 
     let (actor, organization) = user_with_organization(&pool).await;
@@ -690,7 +694,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO repositories(id,organization_id,provider,remote_id,installation_id,current_main_sha) VALUES($1,$2,'GITHUB','import-preview-fixture','fixture',$3)")
+    sqlx::query("INSERT INTO repositories(id,organization_id,provider,remote_id,installation_id,current_main_sha) VALUES($1,$2,'GITHUB','84001','84002',$3)")
         .bind(repository).bind(organization).bind(&target).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO proposals(id,organization_id,repository_id,title,branch,owner_id,author_id,team_id,state,description,ui_impact,base_sha,head_sha,target_sha) VALUES($1,$2,$3,'Import preview fixture',$4,$5,$5,$6,'DRAFT','Synthetic proposal for valid import preview testing','UNDECIDED',$7,$8,$9)")
         .bind(proposal).bind(organization).bind(repository).bind(branch).bind(actor).bind(team).bind(&base).bind(&head).bind(&target).execute(&pool).await.unwrap();
@@ -2339,6 +2343,111 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         manually_saved,
         proposed.replace("Updated text.", "Manually refined text.")
     );
+
+    let product_reviewer = Uuid::new_v4();
+    let development_reviewer = Uuid::new_v4();
+    for (reviewer, domain, display_name) in [
+        (product_reviewer, "PRODUCT", "Product reviewer"),
+        (development_reviewer, "DEVELOPMENT", "Development reviewer"),
+    ] {
+        sqlx::query("INSERT INTO users(id,issuer,external_subject,display_name) VALUES($1,'import-review-fixture',$1::text,$2)")
+            .bind(reviewer)
+            .bind(display_name)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO memberships(organization_id,user_id,role,review_domains) VALUES($1,$2,'REVIEWER',ARRAY[$3::text])")
+            .bind(organization)
+            .bind(reviewer)
+            .bind(domain)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    PgReviewConfiguration::new(pool.clone())
+        .update(
+            actor,
+            proposal,
+            ReviewConfigurationRequest {
+                request_id: Uuid::new_v4(),
+                expected_head_sha: "d".repeat(40),
+                expected_proposal_version: 4,
+                expected_configuration_version: 1,
+                settings: ReviewSettings {
+                    ui_impact: UiImpact::No,
+                    ui_impact_reason: Some("No UI impact in this proposal".into()),
+                    assignments: vec![
+                        ReviewerSelection {
+                            reviewer_id: product_reviewer,
+                            domain: ReviewArea::Product,
+                            required: true,
+                        },
+                        ReviewerSelection {
+                            reviewer_id: development_reviewer,
+                            domain: ReviewArea::Development,
+                            required: true,
+                        },
+                    ],
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let review_context: (String, i64, i64, i64) = sqlx::query_as(
+        "SELECT p.head_sha,p.version,p.review_configuration_version,o.policy_version FROM proposals p JOIN organizations o ON o.id=p.organization_id WHERE p.id=$1",
+    )
+    .bind(proposal)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(review_context, ("d".repeat(40), 5, 2, 2));
+    let review_submission = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/proposals/{proposal}/submit"))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Idempotency-Key", Uuid::new_v4().to_string())
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "expected_head_sha": review_context.0,
+                        "expected_target_sha": target,
+                        "expected_proposal_version": review_context.1,
+                        "expected_configuration_version": review_context.2,
+                        "expected_policy_version": review_context.3
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let review_status = review_submission.status();
+    let review_ticket: serde_json::Value = serde_json::from_slice(
+        &review_submission
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(review_status, StatusCode::ACCEPTED, "{review_ticket}");
+    let review_job = Uuid::parse_str(review_ticket["job_id"].as_str().unwrap()).unwrap();
+    let review_job_state: (String, String) =
+        sqlx::query_as("SELECT kind,state FROM jobs WHERE id=$1")
+            .bind(review_job)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(review_job_state, ("SUBMIT_REVIEW".into(), "QUEUED".into()));
 }
 
 fn git_blob_sha(bytes: &[u8]) -> String {

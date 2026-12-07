@@ -1143,6 +1143,77 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .contains("הגרסאות הנתמכות כעת: 1.0")
     );
 
+    let mut unknown_changes = changes.clone();
+    unknown_changes["ignored"] = serde_json::json!(true);
+    let unknown_schema_upload = zip_entries(&[
+        (
+            "result.json",
+            serde_json::to_string(&result).unwrap().as_bytes(),
+        ),
+        (
+            "changes.json",
+            serde_json::to_string(&unknown_changes).unwrap().as_bytes(),
+        ),
+        ("files/docs/a.md", proposed.as_bytes()),
+        ("files/docs/b.md", proposed_b.as_bytes()),
+        ("files/docs/c.md", created_c.as_bytes()),
+        (
+            "open-questions.json",
+            serde_json::to_string(&open_questions).unwrap().as_bytes(),
+        ),
+        ("decisions.md", decisions.as_bytes()),
+    ]);
+    let unknown_schema_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(unknown_schema_upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        unknown_schema_response.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let unknown_schema_body: serde_json::Value = serde_json::from_slice(
+        &unknown_schema_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        unknown_schema_body["error"]["code"],
+        "INVALID_IMPORT_RESULT"
+    );
+    let rejected_schema_writes: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM ai_import_sessions WHERE proposal_id=$1), \
+         (SELECT count(*) FROM git_operations WHERE proposal_id=$1 AND kind='IMPORT_APPLY'), \
+         (SELECT count(*) FROM jobs j JOIN git_operations o ON o.id=j.operation_id WHERE o.proposal_id=$1 AND j.kind='IMPORT_APPLY'), \
+         (SELECT count(*) FROM outbox WHERE entity_id=$1 AND event_type LIKE '%IMPORT%')",
+    )
+    .bind(proposal)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rejected_schema_writes, (0, 0, 0, 0));
+
     let extra_file_upload = zip_entries(&[
         (
             "result.json",

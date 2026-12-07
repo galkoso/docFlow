@@ -188,7 +188,8 @@ impl GitProvider for SnapshotProvider {
         descendant: &CommitSha,
     ) -> Result<bool, GitError> {
         Ok(ancestor == descendant
-            || (ancestor.as_str() == "b".repeat(40) && descendant == &*self.head.lock().unwrap()))
+            || (ancestor.as_str() == "b".repeat(40) && descendant == &*self.head.lock().unwrap())
+            || (ancestor.as_str() == "d".repeat(40) && descendant.as_str() == "e".repeat(40)))
     }
 }
 
@@ -662,13 +663,13 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
 
     let (actor, organization) = user_with_organization(&pool).await;
     let (team, repository, proposal) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-    let head = "b".repeat(40);
+    let mut head = "b".repeat(40);
     let base = "a".repeat(40);
     let target = "c".repeat(40);
     let branch = "change/import-preview";
     let original = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-A -->\n## Body\n\nOriginal text.\n";
-    let proposal_text = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-A -->\n## Body\n\nOriginal text.\n";
-    let proposed = proposal_text.replace("Original text.", "Updated text.");
+    let proposal_text = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-A -->\n## Body\n\nManually edited text before export.\n";
+    let proposed = proposal_text.replace("Manually edited text before export.", "Updated text.");
     let original_b = "---\ndocument_id: DOC-B\ntitle: B\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-B -->\n## Body\n\nKeep this text.\n";
     let proposal_text_b = original_b;
     let proposed_b = proposal_text_b.replace("Keep this text.", "Do not select this update.");
@@ -714,7 +715,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .await
             .unwrap();
 
-    let manifest = BundleManifest {
+    let mut manifest = BundleManifest {
         schema_version: "1.0".into(),
         bundle_id: Uuid::new_v4(),
         organization_id: organization,
@@ -780,50 +781,6 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         .as_ref()
         .map(|storage| Arc::new(storage.clone()) as Arc<dyn BundleObjectStore>)
         .unwrap_or_else(|| Arc::new(MemoryBundleObjects(Mutex::new(HashMap::new()))));
-    let journal = PgAiBundles::new(pool.clone());
-    let ticket = journal
-        .reserve(
-            &BundleExportRequest {
-                proposal_id: proposal,
-                actor_id: actor,
-                expected_head_sha: head.clone(),
-                scope: BundleScope::Full,
-                related_document_ids: vec![],
-                coverage_index: None,
-            },
-            &IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap(),
-        )
-        .await
-        .unwrap();
-    // The export archive key is tied to the reserved bundle ID.
-    let export_key = format!(
-        "specspace/exports/{}/{}.zip",
-        organization, ticket.bundle_id
-    );
-    objects
-        .put(&export_key, export_bytes.clone())
-        .await
-        .unwrap();
-    let manifest = BundleManifest {
-        bundle_id: ticket.bundle_id,
-        ..manifest
-    };
-    let lease = journal.claim(Uuid::new_v4()).await.unwrap().unwrap();
-    journal
-        .complete(
-            &lease,
-            BundleExportResult {
-                manifest: serde_json::to_value(&manifest).unwrap(),
-                manifest_hash: manifest.sha256().unwrap(),
-                storage_key: export_key.clone(),
-                archive_bytes: 1024,
-                file_count: 4,
-                character_count: (proposal_text.chars().count() + proposal_text_b.chars().count())
-                    as i64,
-            },
-        )
-        .await
-        .unwrap();
 
     let head_sha = CommitSha::parse(head.clone()).unwrap();
     let provider = Arc::new(SnapshotProvider {
@@ -871,6 +828,110 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         .await
         .unwrap();
     let app = router(state);
+
+    // Make a manual edit before reserving/exporting the AI bundle.
+    let initial_manual = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/proposals/{proposal}/commits"))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Idempotency-Key", Uuid::new_v4().to_string())
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "expected_head_sha": head,
+                        "expected_proposal_version": 1,
+                        "message": "Manually edit before external review",
+                        "documents": [{
+                            "document_id": "DOC-A",
+                            "expected_document_sha256": sha256(original.as_bytes()),
+                            "markdown": proposal_text,
+                        }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(initial_manual.status(), StatusCode::ACCEPTED);
+    let initial_manual_ticket: serde_json::Value = serde_json::from_slice(
+        &initial_manual
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert!(matches!(
+        save_worker.run_once().await.unwrap(),
+        specspace_infrastructure::save_worker::SaveWork::Completed(id)
+            if id == Uuid::parse_str(initial_manual_ticket["job_id"].as_str().unwrap()).unwrap()
+    ));
+    head = "d".repeat(40);
+    let head_sha = CommitSha::parse(head.clone()).unwrap();
+    manifest.export_head_sha = head.clone();
+    let pre_export_state: (String, i64) =
+        sqlx::query_as("SELECT head_sha,version FROM proposals WHERE id=$1")
+            .bind(proposal)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(pre_export_state, (head.clone(), 2));
+
+    let journal = PgAiBundles::new(pool.clone());
+    let ticket = journal
+        .reserve(
+            &BundleExportRequest {
+                proposal_id: proposal,
+                actor_id: actor,
+                expected_head_sha: head.clone(),
+                scope: BundleScope::Full,
+                related_document_ids: vec![],
+                coverage_index: None,
+            },
+            &IdempotencyKey::parse(Uuid::new_v4().to_string()).unwrap(),
+        )
+        .await
+        .unwrap();
+    // The export archive key is tied to the reserved bundle ID.
+    let export_key = format!(
+        "specspace/exports/{}/{}.zip",
+        organization, ticket.bundle_id
+    );
+    objects
+        .put(&export_key, export_bytes.clone())
+        .await
+        .unwrap();
+    let manifest = BundleManifest {
+        bundle_id: ticket.bundle_id,
+        ..manifest
+    };
+    let lease = journal.claim(Uuid::new_v4()).await.unwrap().unwrap();
+    journal
+        .complete(
+            &lease,
+            BundleExportResult {
+                manifest: serde_json::to_value(&manifest).unwrap(),
+                manifest_hash: manifest.sha256().unwrap(),
+                storage_key: export_key.clone(),
+                archive_bytes: 1024,
+                file_count: 4,
+                character_count: (proposal_text.chars().count() + proposal_text_b.chars().count())
+                    as i64,
+            },
+        )
+        .await
+        .unwrap();
 
     let reader = Uuid::new_v4();
     sqlx::query("INSERT INTO users(id,issuer,external_subject,display_name) VALUES($1,'import-preview-reader',$1::text,'Import reader')")
@@ -1492,7 +1553,8 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
 
     // A concurrent edit to the same exported paragraph must return a three-sided
     // conflict preview, preserving the export baseline, live branch, and AI text.
-    let conflict_proposed = proposal_text.replace("Original text.", "AI proposed text.");
+    let conflict_proposed =
+        proposal_text.replace("Manually edited text before export.", "AI proposed text.");
     let conflict_changes = serde_json::json!({"operations":[{
         "action":"update", "path":"docs/a.md", "document_id":"DOC-A",
         "expected_export_sha256":proposal_sha, "content_path":"files/docs/a.md",
@@ -1543,7 +1605,10 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     )
     .unwrap();
     let conflict_session = conflict_staged["import_session_id"].as_str().unwrap();
-    let concurrent = proposal_text.replace("Original text.", "Concurrent branch edit.");
+    let concurrent = proposal_text.replace(
+        "Manually edited text before export.",
+        "Concurrent branch edit.",
+    );
     *provider.text.lock().unwrap().get_mut("docs/a.md").unwrap() = concurrent.clone();
     for entry in provider.files.lock().unwrap().iter_mut() {
         if entry.path.as_str() == "docs/a.md" {
@@ -1583,16 +1648,19 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(conflict_preview["conflicts"][0]["base"], proposal_text);
     assert_eq!(
         conflict_preview["conflicts"][0]["current"],
-        proposal_text.replace("Original text.", "Concurrent branch edit.")
+        proposal_text.replace(
+            "Manually edited text before export.",
+            "Concurrent branch edit."
+        )
     );
     assert_eq!(
         conflict_preview["conflicts"][0]["proposed"],
         conflict_proposed
     );
-    *provider.text.lock().unwrap().get_mut("docs/a.md").unwrap() = original.into();
+    *provider.text.lock().unwrap().get_mut("docs/a.md").unwrap() = proposal_text.into();
     for entry in provider.files.lock().unwrap().iter_mut() {
         if entry.path.as_str() == "docs/a.md" {
-            entry.blob_sha = CommitSha::parse(doc_sha.clone()).unwrap();
+            entry.blob_sha = CommitSha::parse(git_blob_sha(proposal_text.as_bytes())).unwrap();
             entry.size = proposal_text.len() as u64;
         }
     }
@@ -1690,11 +1758,11 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .unwrap();
     assert_eq!(apply_status, StatusCode::OK, "apply response: {applied}");
     assert_eq!(applied["state"], "APPLIED");
-    assert_eq!(applied["head_sha"], "d".repeat(40));
+    assert_eq!(applied["head_sha"], "e".repeat(40));
     assert_eq!(
         provider
             .read_text(
-                &CommitSha::parse("d".repeat(40)).unwrap(),
+                &CommitSha::parse("e".repeat(40)).unwrap(),
                 &RepositoryPath::parse("docs/b.md").unwrap()
             )
             .await
@@ -1959,7 +2027,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .await
             .unwrap();
     assert_eq!(failed_link_operations, 0);
-    assert_eq!(provider.head.lock().unwrap().as_str(), "d".repeat(40));
+    assert_eq!(provider.head.lock().unwrap().as_str(), "e".repeat(40));
 
     let folder_apply_response = app
         .clone()
@@ -2002,10 +2070,10 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     )
     .unwrap();
     assert_eq!(folder_applied["state"], "APPLIED");
-    assert_eq!(folder_applied["head_sha"], "e".repeat(40));
+    assert_eq!(folder_applied["head_sha"], "d".repeat(40));
     let applied_b = provider
         .read_text(
-            &CommitSha::parse("e".repeat(40)).unwrap(),
+            &CommitSha::parse("d".repeat(40)).unwrap(),
             &RepositoryPath::parse("docs/b.md").unwrap(),
         )
         .await
@@ -2210,7 +2278,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .unwrap();
     assert_eq!(
         finalized,
-        ("APPLIED".into(), "e".repeat(40), "SUCCEEDED".into(), 3)
+        ("APPLIED".into(), "d".repeat(40), "SUCCEEDED".into(), 4)
     );
     let main_head: String =
         sqlx::query_scalar("SELECT current_main_sha FROM repositories WHERE id=$1")
@@ -2226,7 +2294,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(audit_and_change_events, (2, 2));
+    assert_eq!(audit_and_change_events, (2, 3));
     let imported_question: (String, String, Option<String>) = sqlx::query_as(
         "SELECT q.source,q.source_item_id,r.question_text FROM product_questions q JOIN product_question_revisions r ON r.id=q.opening_revision WHERE q.source_reference=$1 AND q.source_item_id='q-import-1'",
     )
@@ -2270,8 +2338,8 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     // external-model imports have advanced its branch twice.
     let manual_markdown = proposed.replace("Updated text.", "Manually refined text.");
     let manual_body = serde_json::json!({
-        "expected_head_sha": "e".repeat(40),
-        "expected_proposal_version": 3,
+        "expected_head_sha": "d".repeat(40),
+        "expected_proposal_version": 4,
         "message": "Manually refine imported chapter",
         "documents": [{
             "document_id": "DOC-A",
@@ -2331,10 +2399,10 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(manual_final, ("d".repeat(40), 4, branch.into()));
+    assert_eq!(manual_final, ("e".repeat(40), 5, branch.into()));
     let manually_saved = provider
         .read_text(
-            &CommitSha::parse("d".repeat(40)).unwrap(),
+            &CommitSha::parse("e".repeat(40)).unwrap(),
             &RepositoryPath::parse("docs/a.md").unwrap(),
         )
         .await
@@ -2343,6 +2411,21 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         manually_saved,
         proposed.replace("Updated text.", "Manually refined text.")
     );
+    let imported_document_b = provider
+        .read_text(
+            &CommitSha::parse("e".repeat(40)).unwrap(),
+            &RepositoryPath::parse("docs/b.md").unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(imported_document_b, proposed_b);
+    let final_main: String =
+        sqlx::query_scalar("SELECT current_main_sha FROM repositories WHERE id=$1")
+            .bind(repository)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(final_main, target);
 
     let product_reviewer = Uuid::new_v4();
     let development_reviewer = Uuid::new_v4();
@@ -2370,8 +2453,8 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             proposal,
             ReviewConfigurationRequest {
                 request_id: Uuid::new_v4(),
-                expected_head_sha: "d".repeat(40),
-                expected_proposal_version: 4,
+                expected_head_sha: "e".repeat(40),
+                expected_proposal_version: 5,
                 expected_configuration_version: 1,
                 settings: ReviewSettings {
                     ui_impact: UiImpact::No,
@@ -2400,7 +2483,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(review_context, ("d".repeat(40), 5, 2, 2));
+    assert_eq!(review_context, ("e".repeat(40), 6, 2, 2));
     let review_submission = app
         .oneshot(
             Request::builder()
@@ -2441,6 +2524,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .unwrap();
     assert_eq!(review_status, StatusCode::ACCEPTED, "{review_ticket}");
     let review_job = Uuid::parse_str(review_ticket["job_id"].as_str().unwrap()).unwrap();
+    assert_eq!(review_ticket["proposal_id"], proposal.to_string());
     let review_job_state: (String, String) =
         sqlx::query_as("SELECT kind,state FROM jobs WHERE id=$1")
             .bind(review_job)

@@ -138,13 +138,13 @@ real data is connected (DEC-01–15); this does not block local implementation.
   base/current/proposed text are asserted through the authenticated conflict-preview
   HTTP response. Reposting the same result after apply returns the
   original session as a replay without a duplicate staged event.
-- [ ] Manual and external-model paths work within the same proposal (AC-06).
-  Partial route-level integration coverage applies external-model updates and
-  then submits a manual save on the same proposal/branch, configures separate
-  qualified Product and Development reviewers, and queues review submission for
-  that proposal. The manual commit advances it to version 4 while main remains
-  unchanged. AC-06 still requires a manual edit before export; this route-level
-  test also stops at queued review rather than publishing a review snapshot.
+- [x] Manual and external-model paths work within the same proposal (AC-06).
+  The PostgreSQL integration scenario manually edits and commits before bundle
+  reservation, exports that new head, applies AI and folder updates, manually
+  edits and commits again, then configures independent qualified Product and
+  Development reviewers and submits the same proposal for review. It verifies
+  the proposal ID and branch remain stable, main is unchanged, and the review job
+  is queued against the latest head/configuration/policy versions.
 - [ ] Folder upload alternative, repair report, expiry/revocation and download authorization.
   The authenticated folder endpoint accepts the same valid result as ZIP and returns
   the existing applied session on replay. A distinct folder result now creates a

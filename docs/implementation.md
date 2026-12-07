@@ -145,9 +145,11 @@ real data is connected (DEC-01–15); this does not block local implementation.
   Reader and a revoked policy before storage signing; authorized signed-link
   delivery now passes an opt-in integration path against local Garage: the API
   returns a 900-second SigV4 URL and fetching it returns the exact private archive
-  bytes. The ordinary test run continues to use in-memory storage; configure
-  `SPECSPACE_TEST_LIVE_OBJECT_STORAGE=1` plus the local S3 environment to exercise
-  Garage. Provider expiry behavior remains unverified.
+  bytes. PostgreSQL route coverage also ages a completed export, verifies download
+  is denied, removes its private object, and checks the retained EXPIRED manifest,
+  audit event and outbox event. The ordinary test run continues to use in-memory
+  storage; configure `SPECSPACE_TEST_LIVE_OBJECT_STORAGE=1` plus the local S3
+  environment to exercise Garage.
 
 ## Stage 4 — hardening and pilot
 

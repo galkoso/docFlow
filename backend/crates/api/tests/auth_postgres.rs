@@ -773,7 +773,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             BundleExportResult {
                 manifest: serde_json::to_value(&manifest).unwrap(),
                 manifest_hash: manifest.sha256().unwrap(),
-                storage_key: export_key,
+                storage_key: export_key.clone(),
                 archive_bytes: 1024,
                 file_count: 4,
                 character_count: (proposal_text.chars().count() + proposal_text_b.chars().count())
@@ -2011,6 +2011,75 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .unwrap();
     assert_eq!(expired_state, "EXPIRED");
     assert_eq!(retained_record, 1);
+
+    let mut export_expiry_tx = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE export_bundles DISABLE TRIGGER export_bundle_update")
+        .execute(&mut *export_expiry_tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE export_bundles SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+    )
+    .bind(ticket.bundle_id)
+    .execute(&mut *export_expiry_tx)
+    .await
+    .unwrap();
+    sqlx::query("ALTER TABLE export_bundles ENABLE TRIGGER export_bundle_update")
+        .execute(&mut *export_expiry_tx)
+        .await
+        .unwrap();
+    export_expiry_tx.commit().await.unwrap();
+    let expired_download = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/download",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(expired_download.status(), StatusCode::NOT_FOUND);
+    let expired_export_objects = import_journal.expired_export_objects(100).await.unwrap();
+    let (expired_export_id, expired_export_key) = expired_export_objects
+        .into_iter()
+        .find(|(id, _)| *id == ticket.bundle_id)
+        .expect("expired export should be selected for private-object cleanup");
+    assert_eq!(expired_export_key, export_key);
+    objects.delete(&expired_export_key).await.unwrap();
+    assert!(
+        import_journal
+            .expire_export(expired_export_id, &expired_export_key)
+            .await
+            .unwrap()
+    );
+    assert!(objects.get(&expired_export_key, 1024).await.is_err());
+    let (expired_export_state, retained_manifest, expiry_audit, expiry_outbox): (
+        String,
+        bool,
+        i64,
+        i64,
+    ) = sqlx::query_as(
+        "SELECT b.status,b.manifest IS NOT NULL,(SELECT count(*) FROM audit_events WHERE action='AI_BUNDLE_EXPORT_EXPIRED' AND entity_id=b.proposal_id AND after_ref=b.id::text),(SELECT count(*) FROM outbox WHERE event_type='AI_BUNDLE_EXPORT_EXPIRED' AND entity_id=b.proposal_id AND payload->>'bundle_id'=b.id::text) FROM export_bundles b WHERE b.id=$1",
+    )
+    .bind(expired_export_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(expired_export_state, "EXPIRED");
+    assert!(retained_manifest);
+    assert_eq!((expiry_audit, expiry_outbox), (1, 1));
 
     sqlx::query("UPDATE organizations SET external_ai_export_enabled=false WHERE id=$1")
         .bind(organization)

@@ -1126,6 +1126,58 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(findings[0]["code"], "IMPORT_FILE_MISSING");
     assert_eq!(findings[0]["path"], "files/docs/a.md");
 
+    let wrong_document_id = proposed.replacen("document_id: DOC-A", "document_id: DOC-X", 1);
+    let wrong_id_upload = zip_entries(&[
+        (
+            "result.json",
+            serde_json::to_string(&result).unwrap().as_bytes(),
+        ),
+        (
+            "changes.json",
+            serde_json::to_string(&changes).unwrap().as_bytes(),
+        ),
+        ("files/docs/a.md", wrong_document_id.as_bytes()),
+        ("files/docs/b.md", proposed_b.as_bytes()),
+        (
+            "open-questions.json",
+            serde_json::to_string(&open_questions).unwrap().as_bytes(),
+        ),
+        ("decisions.md", decisions.as_bytes()),
+    ]);
+    let wrong_id_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(wrong_id_upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong_id_response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let wrong_id_body: serde_json::Value = serde_json::from_slice(
+        &wrong_id_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(wrong_id_body["error"]["code"], "INVALID_IMPORT_DOCUMENT");
+
     let mut bad_hash_changes = changes.clone();
     bad_hash_changes["operations"][0]["expected_export_sha256"] =
         serde_json::Value::String("f".repeat(64));

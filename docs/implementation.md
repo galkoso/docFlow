@@ -98,7 +98,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
   durable `IMPORT_FILE_MISSING` finding and its path. A Markdown document whose
   embedded ID differs from its declared action returns `INVALID_IMPORT_DOCUMENT`
   before staging. The rest of the full
-  schema/path/ID/catalog/link validation matrix remains open.
+  schema/path/ID/catalog/link validation matrix remains open. An otherwise valid
+  staged update with a missing cross-document target can be previewed, but apply
+  returns `IMPORT_VALIDATION_FAILED` before creating a Git operation or moving the
+  branch head.
 - API staging-route coverage verifies malformed/truncated ZIP, ZIP-slip,
   case-insensitive duplicate names, policy-file entries, symlink entries and high
   compression ratio payloads return `INVALID_IMPORT_ARCHIVE` without creating

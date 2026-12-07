@@ -1640,6 +1640,138 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(folder_preview["state"], "READY");
     assert_eq!(folder_preview["actions"].as_array().unwrap().len(), 2);
 
+    let broken_link_b = proposal_text_b.replace(
+        "Keep this text.",
+        "Keep this text.\n\n[broken reference](ss:DOC-ABSENT#SEC-MISSING)",
+    );
+    let mut broken_link_result = fresh_folder_result.clone();
+    broken_link_result["summary"] =
+        serde_json::Value::String("Reject unresolved imported reference".into());
+    let mut broken_link_upload = folder_upload.clone();
+    broken_link_upload["result_json"] = serde_json::Value::String(encode(
+        serde_json::to_string(&broken_link_result)
+            .unwrap()
+            .as_bytes(),
+    ));
+    broken_link_upload["files"]["files/docs/b.md"] =
+        serde_json::Value::String(encode(broken_link_b.as_bytes()));
+    let broken_link_staged_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports/files",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/json")
+                .body(Body::from(broken_link_upload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(broken_link_staged_response.status(), StatusCode::ACCEPTED);
+    let broken_link_staged: serde_json::Value = serde_json::from_slice(
+        &broken_link_staged_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let broken_link_session = broken_link_staged["import_session_id"].as_str().unwrap();
+    let broken_link_preview_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{broken_link_session}"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(broken_link_preview_response.status(), StatusCode::OK);
+    let broken_link_preview: serde_json::Value = serde_json::from_slice(
+        &broken_link_preview_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(broken_link_preview["actions"].as_array().unwrap().len(), 2);
+    let broken_link_apply_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{broken_link_session}/apply"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "expected_head_sha": broken_link_preview["expected_head_sha"],
+                        "preview_digest": broken_link_preview["preview_digest"],
+                        "action_ids": ["1"],
+                        "delete_confirmations": [],
+                        "question_ids": []
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        broken_link_apply_response.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let broken_link_body: serde_json::Value = serde_json::from_slice(
+        &broken_link_apply_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        broken_link_body["error"]["code"],
+        "IMPORT_VALIDATION_FAILED"
+    );
+    let failed_link_operations: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM git_operations WHERE id=$1")
+            .bind(Uuid::parse_str(broken_link_session).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(failed_link_operations, 0);
+    assert_eq!(provider.head.lock().unwrap().as_str(), "d".repeat(40));
+
     let folder_apply_response = app
         .clone()
         .oneshot(

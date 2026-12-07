@@ -45,6 +45,7 @@ export class ProposalDetailPage implements OnDestroy {
   readonly importQuestionSelection = signal<Record<string, boolean>>({});
   readonly importSelection = signal<Record<string, boolean>>({});
   readonly importDeleteConfirmed = signal<Record<string, boolean>>({});
+  readonly importApplyFindings = signal<Array<{ code: string; path: string; severity: string }>>([]);
   readonly importBusy = signal(false);
   readonly importError = signal<string | null>(null);
   readonly importMessage = signal<string | null>(null);
@@ -176,18 +177,18 @@ export class ProposalDetailPage implements OnDestroy {
       error: error => { this.importBusy.set(false); this.importError.set(error?.error?.error?.message_he ?? 'לא ניתן ליצור תצוגה מקדימה. ייתכן שהענף השתנה.'); },
     });
   }
-  toggleImportAction(id: string, checked: boolean): void { this.importSelection.update(value => ({ ...value, [id]: checked })); }
+  toggleImportAction(id: string, checked: boolean): void { this.importApplyFindings.set([]); this.importSelection.update(value => ({ ...value, [id]: checked })); }
   toggleImportQuestion(id: string, checked: boolean): void { this.importQuestionSelection.update(value => ({ ...value, [id]: checked })); }
   confirmImportDelete(id: string, checked: boolean): void { this.importDeleteConfirmed.update(value => ({ ...value, [id]: checked })); }
   applyImport(proposal: ProposalDetail): void {
     const actor=this.session.profile()?.user_id, preview=this.importPreview(), session=this.importSessionId(); if(!actor||!preview||!session||!proposal.capabilities.can_edit||this.importBusy())return;
     const ids=preview.actions.filter(action=>this.importSelection()[action.action_id]).map(action=>action.action_id); const deletes=preview.actions.filter(action=>ids.includes(action.action_id)&&action.requires_delete_confirmation);
     if(!ids.length||deletes.some(action=>!this.importDeleteConfirmed()[action.action_id])){this.importError.set('יש לבחור שינוי אחד לפחות ולאשר כל מחיקה בנפרד.');return;}
-    this.importBusy.set(true);this.importError.set(null);this.importMessage.set(null);
+    this.importBusy.set(true);this.importError.set(null);this.importMessage.set(null);this.importApplyFindings.set([]);
     const questionIds=(this.importedQuestionSuggestions() ?? []).filter(question=>this.importQuestionSelection()[question.id]).map(question=>question.id);
     this.aiImportApi.apply(actor,proposal.proposal_id,session,{expected_head_sha:preview.expected_head_sha,preview_digest:preview.preview_digest,action_ids:ids,delete_confirmations:deletes.map(action=>action.document_id),question_ids:questionIds}).subscribe({
       next: result=>{this.importBusy.set(false);if(result.state!=='APPLIED'||result.head_sha===preview.expected_head_sha){this.importError.set('תוצאת הייבוא לא עברה אימות. יש לרענן את ההצעה.');return;}this.importMessage.set('השינויים נשמרו ב־Commit אחד בענף ההצעה. השאלות שנבחרו נרשמו כהצעות ממתינות; החלטות דורשות אישור מוצר והסקירה נדרשת מחדש.');this.importPreview.set(null);this.refresh();},
-      error:error=>{this.importBusy.set(false);this.importError.set(error?.error?.error?.message_he??'הענף השתנה או שלא ניתן להחיל את הייבוא. יש ליצור תצוגה מקדימה חדשה.');},
+      error:error=>{this.importBusy.set(false);const findings=error?.error?.error?.details?.findings;if(Array.isArray(findings))this.importApplyFindings.set(findings.filter((finding: unknown): finding is {code:string;path:string;severity:string}=>!!finding&&typeof finding==='object'&&typeof (finding as {code?:unknown}).code==='string'&&typeof (finding as {path?:unknown}).path==='string'&&typeof (finding as {severity?:unknown}).severity==='string'));this.importError.set(error?.error?.error?.message_he??'הענף השתנה או שלא ניתן להחיל את הייבוא. יש ליצור תצוגה מקדימה חדשה.');},
     });
   }
   closeProposal(proposal: ProposalDetail): void {

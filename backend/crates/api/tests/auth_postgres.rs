@@ -1895,6 +1895,18 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         broken_link_body["error"]["code"],
         "IMPORT_VALIDATION_FAILED"
     );
+    assert_eq!(
+        broken_link_body["error"]["details"]["findings"][0]["code"],
+        "DOCUMENT_REFERENCE_MISSING"
+    );
+    assert_eq!(
+        broken_link_body["error"]["details"]["findings"][0]["path"],
+        "docs/b.md"
+    );
+    assert_eq!(
+        broken_link_body["error"]["details"]["findings"][0]["severity"],
+        "blocker"
+    );
     let failed_link_operations: i64 =
         sqlx::query_scalar("SELECT count(*) FROM git_operations WHERE id=$1")
             .bind(Uuid::parse_str(broken_link_session).unwrap())

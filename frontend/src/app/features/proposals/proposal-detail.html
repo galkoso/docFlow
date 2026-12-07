@@ -90,6 +90,17 @@
       <button type="button" (click)="stageImportFolder(proposal)" [disabled]="importBusy() || !importBundleId().trim() || !importFolder().length">בדיקת תיקייה ויצירת תצוגה מקדימה</button>
       @if (importError(); as error) {<p role="alert">{{ error }}</p>}
       @if (importMessage(); as message) {<p role="status">{{ message }}</p>}
+      @if (importApplyFindings().length) {
+        <section class="import-repair" aria-label="ממצאי בדיקת בחירת ייבוא" role="alert">
+          <h3>הפעולות שנבחרו עדיין לא תקינות</h3>
+          <ul>
+            @for (finding of importApplyFindings(); track finding.code + finding.path) {
+              <li><code>{{ finding.code }}</code> · <bdi>{{ finding.path }}</bdi></li>
+            }
+          </ul>
+          <p>לא בוצע Commit. אפשר לבטל את בחירת הפעולה המתאימה ולנסות שוב, או להעלות תוצאה מתוקנת.</p>
+        </section>
+      }
       @if (importFindings().length) {
         <section class="import-repair" aria-label="דוח תיקון תוצאת AI" role="alert">
           <h3>נדרש תיקון לפני תצוגה מקדימה</h3>

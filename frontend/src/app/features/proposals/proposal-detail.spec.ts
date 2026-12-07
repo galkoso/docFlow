@@ -128,4 +128,31 @@ describe('Proposal detail Git refresh', () => {
     expect(text).not.toContain('החלת הבחירות ב־Commit אחד');
     page.ngOnDestroy(); http.verify();
   });
+  it('shows safe path and code details for selected import validation blockers', async () => {
+    const { harness, page, http } = await create();
+    page.importSessionId.set(id);
+    page.importPreview.set({ import_session_id: id, bundle_id: id, expected_head_sha: 'a'.repeat(40),
+      preview_digest: 'b'.repeat(64), state: 'READY', summary: 'Updated two documents',
+      actions: [{ action_id: '0', action: 'update', path: 'docs/b.md', document_id: 'DOC-B',
+        before: 'before', after: 'after', requires_delete_confirmation: false }],
+      conflicts: [], findings: [], imported_questions: [] });
+    page.importSelection.set({ '0': true });
+    page.applyImport(detail);
+    const request = http.expectOne(`${root}/imports/${id}/apply`);
+    expect(request.request.body.action_ids).toEqual(['0']);
+    request.flush({ error: { code: 'IMPORT_VALIDATION_FAILED', message_he: 'נמצאו חסמים.', retryable: false,
+      trace_id: id, field_errors: {}, details: { findings: [{ code: 'DOCUMENT_REFERENCE_MISSING',
+        path: 'docs/b.md', severity: 'blocker' }], findings_total: 1, blockers_total: 1, findings_truncated: false } } },
+    { status: 422, statusText: 'Unprocessable Entity' });
+    harness.detectChanges();
+    const element: HTMLElement = harness.routeNativeElement!;
+    expect(element.textContent).toContain('הפעולות שנבחרו עדיין לא תקינות');
+    expect(element.textContent).toContain('DOCUMENT_REFERENCE_MISSING');
+    expect(element.textContent).toContain('docs/b.md');
+    expect(element.textContent).toContain('לא בוצע Commit');
+    const checkbox = element.querySelector<HTMLInputElement>('.import-change input[type="checkbox"]')!;
+    checkbox.checked = false; checkbox.dispatchEvent(new Event('change')); harness.detectChanges();
+    expect(element.textContent).not.toContain('הפעולות שנבחרו עדיין לא תקינות');
+    page.ngOnDestroy(); http.verify();
+  });
 });

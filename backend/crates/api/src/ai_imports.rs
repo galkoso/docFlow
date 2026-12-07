@@ -989,7 +989,18 @@ pub(crate) async fn apply(
         &asset_paths,
     );
     if !validation.ready() {
-        return problem(StatusCode::UNPROCESSABLE_ENTITY, "IMPORT_VALIDATION_FAILED");
+        return proposals::problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "IMPORT_VALIDATION_FAILED",
+            "נמצאו חסמים באחת מפעולות הייבוא שנבחרו.",
+            false,
+            Some(serde_json::json!({
+                "findings": validation.findings,
+                "findings_total": validation.findings_total,
+                "blockers_total": validation.blockers_total,
+                "findings_truncated": validation.findings_truncated,
+            })),
+        );
     }
     let branch = match specspace_domain::BranchName::parse(&branch_text) {
         Ok(v) => v,

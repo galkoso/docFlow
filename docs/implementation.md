@@ -99,9 +99,13 @@ real data is connected (DEC-01–15); this does not block local implementation.
   embedded ID differs from its declared action returns `INVALID_IMPORT_DOCUMENT`
   before staging. The rest of the full
   schema/path/ID/catalog/link validation matrix remains open. An otherwise valid
-  staged update with a missing cross-document target can be previewed, but apply
-  returns `IMPORT_VALIDATION_FAILED` before creating a Git operation or moving the
-  branch head. A missing declared file returns a `NEEDS_REPAIR` preview with its
+  staged update with a missing cross-document target remains selectable in the
+  preview; apply revalidates the selected final tree and returns
+  `IMPORT_VALIDATION_FAILED` with the blocker code, severity and path before
+  creating a Git operation or moving the branch head. The proposal page displays
+  those findings and clears them when the selection changes, so the user can
+  deselect the responsible action or upload a corrected result. A missing
+  declared file returns a `NEEDS_REPAIR` preview with its
   durable code/path finding and no apply actions; the Angular proposal page renders
   the repair report and suppresses apply. Uploading a corrected result from the same
   bundle creates a new import session linked to the repairable session; its findings

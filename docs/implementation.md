@@ -129,15 +129,17 @@ real data is connected (DEC-01–15); this does not block local implementation.
   unchanged and the imported decision stays pending. The route fixture offers two
   document updates and proves both selection modes: selecting one leaves the other
   unchanged, while selecting both applies them in one additional commit.
-- [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
+- [x] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
   The import planner now has a plan-level test proving a stale AI edit to one line
   preserves an independent live edit to another; overlapping same-line edits still
-  produce a conflict. The API test also advances the provider head after preview and
-  confirms apply returns `IMPORT_HEAD_CHANGED` without creating a Git operation;
+  produce a conflict. The API test now previews a stale AI edit and a concurrent
+  edit to separate paragraphs of the same document and returns a READY merged
+  preview containing both changes. It also advances the provider head after preview
+  and confirms apply returns `IMPORT_HEAD_CHANGED` without creating a Git operation;
   restoring the pinned head allows the reviewed apply. Conflict details with
   base/current/proposed text are asserted through the authenticated conflict-preview
-  HTTP response. Reposting the same result after apply returns the
-  original session as a replay without a duplicate staged event.
+  HTTP response. Reposting the same result after apply returns the original session
+  as a replay without a duplicate staged event.
 - [x] Manual and external-model paths work within the same proposal (AC-06).
   The PostgreSQL integration scenario manually edits and commits before bundle
   reservation, exports that new head, applies AI and folder updates, manually

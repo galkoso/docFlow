@@ -668,7 +668,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     let target = "c".repeat(40);
     let branch = "change/import-preview";
     let original = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-A -->\n## Body\n\nOriginal text.\n";
-    let proposal_text = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-A -->\n## Body\n\nManually edited text before export.\n";
+    let proposal_text = "---\ndocument_id: DOC-A\ntitle: A\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-A -->\n## Body\n\nManually edited text before export.\n\nIndependent paragraph.\n";
     let proposed = proposal_text.replace("Manually edited text before export.", "Updated text.");
     let original_b = "---\ndocument_id: DOC-B\ntitle: B\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-B -->\n## Body\n\nKeep this text.\n";
     let proposal_text_b = original_b;
@@ -1714,6 +1714,115 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .await
             .unwrap();
     assert_eq!(premature_operations, 0);
+
+    let nonoverlap_current = proposal_text.replace(
+        "Independent paragraph.",
+        "Concurrent edit in an independent paragraph.",
+    );
+    *provider.text.lock().unwrap().get_mut("docs/a.md").unwrap() = nonoverlap_current.clone();
+    for entry in provider.files.lock().unwrap().iter_mut() {
+        if entry.path.as_str() == "docs/a.md" {
+            entry.blob_sha = CommitSha::parse(git_blob_sha(nonoverlap_current.as_bytes())).unwrap();
+            entry.size = nonoverlap_current.len() as u64;
+        }
+    }
+    let mut nonoverlap_result = result.clone();
+    nonoverlap_result["summary"] =
+        serde_json::Value::String("Preserve an independent concurrent paragraph edit".into());
+    let nonoverlap_upload = zip_entries(&[
+        (
+            "result.json",
+            serde_json::to_string(&nonoverlap_result)
+                .unwrap()
+                .as_bytes(),
+        ),
+        (
+            "changes.json",
+            serde_json::to_string(&changes).unwrap().as_bytes(),
+        ),
+        ("files/docs/a.md", proposed.as_bytes()),
+        ("files/docs/b.md", proposed_b.as_bytes()),
+        (
+            "open-questions.json",
+            serde_json::to_string(&open_questions).unwrap().as_bytes(),
+        ),
+        ("decisions.md", decisions.as_bytes()),
+    ]);
+    let nonoverlap_stage_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(nonoverlap_upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(nonoverlap_stage_response.status(), StatusCode::ACCEPTED);
+    let nonoverlap_stage: serde_json::Value = serde_json::from_slice(
+        &nonoverlap_stage_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let nonoverlap_session = nonoverlap_stage["import_session_id"].as_str().unwrap();
+    let nonoverlap_preview_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{nonoverlap_session}"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(nonoverlap_preview_response.status(), StatusCode::OK);
+    let nonoverlap_preview: serde_json::Value = serde_json::from_slice(
+        &nonoverlap_preview_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(nonoverlap_preview["state"], "READY");
+    assert_eq!(
+        nonoverlap_preview["actions"][0]["after"],
+        proposed.replace(
+            "Independent paragraph.",
+            "Concurrent edit in an independent paragraph."
+        )
+    );
+    *provider.text.lock().unwrap().get_mut("docs/a.md").unwrap() = proposal_text.into();
+    for entry in provider.files.lock().unwrap().iter_mut() {
+        if entry.path.as_str() == "docs/a.md" {
+            entry.blob_sha = CommitSha::parse(git_blob_sha(proposal_text.as_bytes())).unwrap();
+            entry.size = proposal_text.len() as u64;
+        }
+    }
     *provider.head.lock().unwrap() = head_sha.clone();
 
     let apply_response = app

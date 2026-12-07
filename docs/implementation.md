@@ -71,10 +71,14 @@ real data is connected (DEC-01–15); this does not block local implementation.
   physical keyboard/layout acceptance remains open.
 - [x] Independent qualified reviewers and approval invalidation (AC-05,10,19).
   Durable domain-qualified decisions, current-authority checks and stale-snapshot
-  invalidation are implemented. Mandatory section-level coverage remains an open
-  review-readiness integration item.
-- [ ] Complete mandatory section-level review coverage and connect it to final
-  review readiness (AC-05, section 10).
+  invalidation are implemented. Each READY snapshot freezes the required section
+  and file units; reviewers record separate visits and explicit approvals against
+  the exact fingerprint, while regular APPROVE decisions require complete current
+  unit coverage in stored readiness and merge admission. APPROVE_ALL is an explicit
+  separate snapshot override and does not fabricate unit approvals.
+- [x] Complete mandatory section-level review coverage and connect it to final
+  review readiness (AC-05, section 10). PostgreSQL-backed coverage is consumed by
+  both stored readiness and required-check admission; visits alone do not approve.
 - [x] Maintainer-only, durable expected-head base refresh with pinned Base/Ours/Theirs
   conflict stages (AC-11, MERGE-07; conflict inspection is complete).
 - [x] User conflict-resolution commit, reference validation and fresh approval cycle

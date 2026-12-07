@@ -268,6 +268,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
 
 ## Stage 4 — hardening and pilot
 
+- [x] Frontend unit/component suite: 77 files and 854 tests pass with
+  `npm test -- --watch=false`; keyboard, RTL and narrow-screen browser acceptance
+  remains open under AC-18.
 - [x] The app shell shows an offline/local-view notice and explicitly says saves
   are not considered complete without network connectivity (E-S16).
 - [ ] Complete section 23 technical tests and section 22 edge-case coverage.

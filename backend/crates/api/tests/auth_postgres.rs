@@ -807,6 +807,48 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         .unwrap();
     let app = router(state);
 
+    let reader = Uuid::new_v4();
+    sqlx::query("INSERT INTO users(id,issuer,external_subject,display_name) VALUES($1,'import-preview-reader',$1::text,'Import reader')")
+        .bind(reader)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO memberships(organization_id,user_id,role) VALUES($1,$2,'READER')")
+        .bind(organization)
+        .bind(reader)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let reader_credentials = SessionStore::new(pool.clone())
+        .mint(reader, 3600)
+        .await
+        .unwrap();
+    let reader_download = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/download",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!(
+                        "specspace-session={}",
+                        reader_credentials.session_cookie_value()
+                    ),
+                )
+                .header("X-Expected-Actor", reader.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", reader_credentials.csrf_cookie_value())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reader_download.status(), StatusCode::NOT_FOUND);
+
     let result = serde_json::json!({
         "schema_version":"1.0", "bundle_id":ticket.bundle_id,
         "export_head_sha":head, "summary":"Update one selected document",

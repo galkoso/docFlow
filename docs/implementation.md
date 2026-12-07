@@ -132,7 +132,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   revocation and download authorization lifecycle cases remain open. An expired
   staged session is hidden from preview before cleanup; the cleanup journal then
   removes its private object and marks the session EXPIRED while retaining its
-  durable record.
+  durable record. The export download route rejects an unassigned same-organization
+  Reader before storage signing; authorized signed-link delivery and provider expiry
+  remain unverified in the API fixture.
 
 ## Stage 4 — hardening and pilot
 

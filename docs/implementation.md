@@ -108,7 +108,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   routes using an in-memory private object store and a pinned Git snapshot; the
   preview returns the expected document update and durable staging evidence is
   recorded. Unsupported schema and an undeclared document return
-  `UNSUPPORTED_RESULT_SCHEMA` and `IMPORT_FILE_EXTRA`; a structurally valid result
+  `UNSUPPORTED_RESULT_SCHEMA` and `IMPORT_FILE_EXTRA`; the schema error also names
+  supported version `1.0` and directs the user to the exported schema. A structurally valid result
   with a bad source SHA returns `IMPORT_HASH_MISMATCH`. All three are rejected
   before creating an import session. Unit coverage also confirms unknown fields in
   `result.json` and change operations are rejected rather than silently ignored.

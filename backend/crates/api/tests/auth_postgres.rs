@@ -1136,6 +1136,12 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         unsupported_body["error"]["code"],
         "UNSUPPORTED_RESULT_SCHEMA"
     );
+    assert!(
+        unsupported_body["error"]["message_he"]
+            .as_str()
+            .unwrap()
+            .contains("הגרסאות הנתמכות כעת: 1.0")
+    );
 
     let extra_file_upload = zip_entries(&[
         (

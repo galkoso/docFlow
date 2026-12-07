@@ -3866,3 +3866,14 @@ Checkboxes represent verified work only.
   review items and answers remain PROPOSED until a Product-qualified decision action.
   Focused application and PostgreSQL integration tests pass; the Angular production
   build passes. Human review of imported suggestions and end-to-end acceptance remain open.
+
+- Provider conversation transport foundation (AC-14, GIT-07; partial): a separate
+  GitHub App capability reads bounded issue comments for a repository- and
+  branch-verified PR and validates provider IDs, author, body size and timestamps.
+  Site comment writes carry an outbox operation marker; retries scan the bounded
+  comment history and return the existing provider comment instead of posting it
+  again. Marker injection in caller content is rejected. Transport tests cover
+  paging and duplicate-safe replay; all 62 Git adapter tests and strict adapter
+  Clippy pass. Durable synchronization with site discussion revisions/outbox,
+  provider reply ingestion, retry UI, and ensuring provider replies never affect
+  reviewer authority remain open.

@@ -1,5 +1,7 @@
 use super::*;
-use crate::pull_requests::PullRequestMergeProvider;
+use crate::pull_requests::{
+    PullRequestCommentContent, PullRequestConversationProvider, PullRequestMergeProvider,
+};
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -20,6 +22,8 @@ struct TestState {
     writes: Mutex<Vec<Value>>,
     queries: Mutex<Vec<std::collections::HashMap<String, String>>>,
     merge_writes: Mutex<Vec<Value>>,
+    comments: Mutex<Vec<Value>>,
+    comment_writes: Mutex<Vec<Value>>,
 }
 struct Fixture {
     adapter: GitHub,
@@ -155,6 +159,53 @@ async fn merge(
     }
     Json(json!({"sha":BASE,"merged":true,"message":"merged"})).into_response()
 }
+fn comment_row(id: u64, body: String) -> Value {
+    json!({"id":id,"node_id":format!("COMMENT_{id}"),"user":{"login":"reviewer"},"body":body,
+        "created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"})
+}
+async fn comments(
+    State(state): State<Arc<TestState>>,
+    Path(number): Path<u64>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    request_headers: HeaderMap,
+) -> Response {
+    headers(&request_headers);
+    assert_eq!(number, 7);
+    let page = query
+        .get("page")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let per_page = query
+        .get("per_page")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    assert!(page > 0 && (1..=100).contains(&per_page));
+    let comments = state.comments.lock().unwrap();
+    let start = (page - 1) * per_page;
+    Json(
+        comments
+            .iter()
+            .skip(start)
+            .take(per_page)
+            .cloned()
+            .collect::<Vec<_>>(),
+    )
+    .into_response()
+}
+async fn create_comment(
+    State(state): State<Arc<TestState>>,
+    Path(number): Path<u64>,
+    request_headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    headers(&request_headers);
+    assert_eq!(number, 7);
+    assert_eq!(body.as_object().unwrap().len(), 1);
+    let value = comment_row(501, body["body"].as_str().unwrap().to_owned());
+    state.comment_writes.lock().unwrap().push(value.clone());
+    state.comments.lock().unwrap().push(value.clone());
+    (StatusCode::CREATED, Json(value)).into_response()
+}
 fn mutate(state: Arc<TestState>, body: Value, create: bool) -> Response {
     state.writes.lock().unwrap().push(body.clone());
     let mode = state.mode.load(Ordering::SeqCst);
@@ -192,6 +243,8 @@ async fn fixture() -> Fixture {
         writes: Mutex::new(vec![]),
         queries: Mutex::new(vec![]),
         merge_writes: Mutex::new(vec![]),
+        comments: Mutex::new(vec![]),
+        comment_writes: Mutex::new(vec![]),
     });
     let app = Router::new()
         .route("/repos/synthetic/specs/pulls", post(create).get(list))
@@ -200,6 +253,10 @@ async fn fixture() -> Fixture {
             get(read).patch(update),
         )
         .route("/repos/synthetic/specs/pulls/{number}/merge", put(merge))
+        .route(
+            "/repos/synthetic/specs/issues/{number}/comments",
+            get(comments).post(create_comment),
+        )
         .with_state(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -328,6 +385,49 @@ async fn squash_merge_is_scoped_to_an_open_non_draft_exact_head_and_checks_the_r
         PullRequestError::Provider(GitError::ResultUnknown)
     );
     assert_eq!(f.state.merge_writes.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn conversation_comments_are_bounded_and_outbox_replays_reconcile_by_marker() {
+    let f = fixture().await;
+    f.state.comments.lock().unwrap().extend([
+        comment_row(501, "provider reply".into()),
+        comment_row(502, "second reply".into()),
+    ]);
+    let first = f
+        .adapter
+        .pull_request_comments(
+            &scope(),
+            PullRequestNumber::new(7).unwrap(),
+            PullRequestPage::new(1, 1).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0].id, 501);
+    assert_eq!(first.items[0].author, "reviewer");
+    assert_eq!(first.items[0].body, "provider reply");
+    assert_eq!(first.next.unwrap().page(), 2);
+
+    f.state.comments.lock().unwrap().clear();
+    let content = PullRequestCommentContent::new(
+        uuid::Uuid::parse_str("018f0000-0000-7000-8000-000000000025").unwrap(),
+        "Site discussion reply".into(),
+    )
+    .unwrap();
+    let first_write = f
+        .adapter
+        .create_pull_request_comment(&scope(), PullRequestNumber::new(7).unwrap(), &content)
+        .await
+        .unwrap();
+    let replay = f
+        .adapter
+        .create_pull_request_comment(&scope(), PullRequestNumber::new(7).unwrap(), &content)
+        .await
+        .unwrap();
+    assert_eq!(first_write.id, replay.id);
+    assert!(first_write.body.contains(&content.marker()));
+    assert_eq!(f.state.comment_writes.lock().unwrap().len(), 1);
 }
 #[tokio::test]
 async fn reads_pin_repository_branch_main_and_full_provider_state_without_returning_unsafe_links() {

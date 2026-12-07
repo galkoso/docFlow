@@ -6,6 +6,7 @@ use specspace_domain::BranchName;
 
 pub const MAX_PR_BODY_BYTES: usize = 64 * 1024;
 pub const MAX_PR_PAGES: u16 = 100;
+pub const MAX_PR_COMMENT_BYTES: usize = 64 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PullRequestNumber(u64);
 impl PullRequestNumber {
@@ -203,6 +204,49 @@ pub struct PullRequestListing {
     pub items: Vec<PullRequest>,
     pub next: Option<PullRequestPage>,
 }
+/// Provider-originated conversation only. This deliberately carries no review
+/// decision or approval authority and is not serializable or Debug-printable.
+pub struct PullRequestComment {
+    pub id: u64,
+    pub node_id: String,
+    pub author: String,
+    pub body: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+pub struct PullRequestCommentListing {
+    pub items: Vec<PullRequestComment>,
+    pub next: Option<PullRequestPage>,
+}
+/// An operation-bound site comment. The provider adapter embeds the operation
+/// marker in the posted body and reconciles it before retrying an uncertain
+/// write, preventing an outbox replay from publishing the same comment twice.
+pub struct PullRequestCommentContent {
+    operation_id: uuid::Uuid,
+    body: String,
+}
+impl PullRequestCommentContent {
+    pub fn new(operation_id: uuid::Uuid, body: String) -> Result<Self, PullRequestError> {
+        if operation_id.is_nil()
+            || body.trim().is_empty()
+            || body.len() + 64 > MAX_PR_COMMENT_BYTES
+            || body.contains('\0')
+            || body.contains("<!-- specspace-outbox:")
+        {
+            return Err(PullRequestError::InvalidInput);
+        }
+        Ok(Self { operation_id, body })
+    }
+    pub fn operation_id(&self) -> uuid::Uuid {
+        self.operation_id
+    }
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+    pub fn marker(&self) -> String {
+        format!("<!-- specspace-outbox:{} -->", self.operation_id)
+    }
+}
 #[derive(Debug, PartialEq, Eq)]
 pub enum PullRequestError {
     InvalidInput,
@@ -255,6 +299,25 @@ pub trait PullRequestMergeProvider: Send + Sync {
     ) -> Result<SquashMergeReceipt, PullRequestError>;
 }
 
+/// Conversation synchronization is separate from lifecycle, review, and merge
+/// capabilities. Provider-authored comments remain informational data.
+#[async_trait]
+pub trait PullRequestConversationProvider: Send + Sync {
+    async fn pull_request_comments(
+        &self,
+        scope: &PullRequestScope,
+        number: PullRequestNumber,
+        page: PullRequestPage,
+    ) -> Result<PullRequestCommentListing, PullRequestError>;
+
+    async fn create_pull_request_comment(
+        &self,
+        scope: &PullRequestScope,
+        number: PullRequestNumber,
+        content: &PullRequestCommentContent,
+    ) -> Result<PullRequestComment, PullRequestError>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +338,12 @@ mod tests {
             PullRequestContent::new("כותרת".into(), "body\n<!-- identity -->".into()).unwrap();
         assert_eq!(text.title(), "כותרת");
         assert_eq!(text.body(), "body\n<!-- identity -->");
+        assert!(
+            PullRequestCommentContent::new(
+                uuid::Uuid::new_v4(),
+                "reply <!-- specspace-outbox:spoof -->".into()
+            )
+            .is_err()
+        );
     }
 }

@@ -5,6 +5,7 @@ use crate::pull_requests::{
     PullRequestState,
 };
 
+mod conversation;
 mod lifecycle;
 mod merge;
 struct PrIdentity {

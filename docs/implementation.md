@@ -11,7 +11,12 @@ all edge cases in section 22. The supplied requirements remain authoritative.
 - [x] Separately selectable API/worker process roles; default `all` preserves local combined operation.
 - [ ] Editor feasibility: Hebrew, tables, images, stable IDs, protected unsupported blocks.
 - [ ] GitHub App feasibility: atomic commits, branches, PRs, required-check enforcement.
-- [ ] 20MiB book search including content outside the rendered DOM.
+- [x] 20MiB book search including content outside the rendered DOM at the API layer.
+  Release-mode authenticated HTTP acceptance indexed 20 MiB across 1,000 documents,
+  returned 8,000 literal matches to six concurrent readers, and verified warm
+  requests did not fetch Git content. Indexing took 2.864 s; p95 was 80 ms for
+  search, 116 ms for no-match search, 34 ms for chapter fetch and 53 ms for book
+  metadata. Browser rendering and remote provider latency remain separate checks.
 
 Development uses synthetic fixtures and the specification's default decisions.
 Production identity, GitHub installation and hosting must be configured before

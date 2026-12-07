@@ -165,6 +165,7 @@ pub enum ImportError {
     UnsupportedSchema,
     InvalidIdentity,
     InvalidPath,
+    ForbiddenPath,
     InvalidChanges,
     MissingFile(String),
     ExtraFile(String),
@@ -342,6 +343,13 @@ pub fn plan(
                 )
             }
         };
+        if !path.starts_with("docs/")
+            || from_path
+                .as_deref()
+                .is_some_and(|source| !source.starts_with("docs/"))
+        {
+            return Err(ImportError::ForbiddenPath);
+        }
         if !safe_doc_path(&path)
             || from_path
                 .as_deref()

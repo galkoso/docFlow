@@ -115,8 +115,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
   embedded ID differs from its declared action returns `INVALID_IMPORT_DOCUMENT`
   before staging. An existing document ID paired with a path outside its exported
   catalog binding returns `INVALID_IMPORT_PATH` before staging or creating a Git
-  operation. The rest of the full
-  schema/path/ID/catalog/link validation matrix remains open. An otherwise valid
+  operation. The import planner now distinguishes targets outside `docs/` as
+  `PATH_FORBIDDEN` for policy/CI protection; route-level acceptance for that error
+  remains unverified. The rest of the full schema/path/ID/catalog/link validation
+  matrix remains open. An otherwise valid
   staged update with a missing cross-document target remains selectable in the
   preview; apply revalidates the selected final tree and returns
   `IMPORT_VALIDATION_FAILED` with the blocker code, severity and path before

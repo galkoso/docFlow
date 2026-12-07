@@ -1963,6 +1963,10 @@ fn import_error(error: ai_import::ImportError) -> Response {
             "INVALID_IMPORT_PATH",
             "נתיב באחד מקובצי התוצאה אינו מותר. השתמשו רק בנתיבי המסמכים שמופיעים בחבילת הייצוא.",
         ),
+        ai_import::ImportError::ForbiddenPath => (
+            "PATH_FORBIDDEN",
+            "תוצאת AI יכולה לשנות רק מסמכי אפיון. שינוי קובצי מדיניות, הרשאות או CI אסור.",
+        ),
         ai_import::ImportError::InvalidIdentity => (
             "INVALID_IMPORT_IDENTITY",
             "זהות החבילה, ההצעה או המסמך אינה תואמת לייצוא. בדקו שאתם מחזירים תוצאה לאותה הצעה ולחבילה שנבחרה.",

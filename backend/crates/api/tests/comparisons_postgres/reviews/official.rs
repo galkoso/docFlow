@@ -87,11 +87,7 @@ async fn shared_history_and_qualified_snapshot_decisions_keep_comments_and_repla
     assert_eq!(revoked.1["entries"][1]["effective"], true);
     assert_eq!(revoked.1["entries"][1]["reviewer_eligible"], false);
     assert_eq!(revoked.1["entries"][1]["valid_for_stored_context"], false);
-    sqlx::query("UPDATE proposals SET state='CLOSED' WHERE id=$1")
-        .bind(f.proposal)
-        .execute(&pool)
-        .await
-        .unwrap();
+    close_proposal_for_test(&pool, &f).await;
     assert_eq!(
         get(&f.app, &f.actor, &path, true).await.1["current_for_metadata"],
         false
@@ -212,6 +208,55 @@ async fn outdated_base_blocks_full_approval_but_allows_a_qualified_revision_requ
         .await
         .unwrap();
     assert_eq!(state, "CHANGES_REQUESTED");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn proposal_returns_to_review_only_after_every_current_change_request_is_replaced(
+    pool: PgPool,
+) {
+    let (f, product, development, path, fp) = ready(&pool, true).await;
+    assert_eq!(
+        post(&f, &product, &path, body(&fp, "REQUEST_CHANGES"))
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    let mut development_request = body(&fp, "REQUEST_CHANGES");
+    development_request["domain"] = json!("DEVELOPMENT");
+    assert_eq!(
+        post(&f, &development, &path, development_request).await.0,
+        StatusCode::CREATED
+    );
+    let state: String = sqlx::query_scalar("SELECT state FROM proposals WHERE id=$1")
+        .bind(f.proposal)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "CHANGES_REQUESTED");
+
+    assert_eq!(
+        post(&f, &product, &path, body(&fp, "APPROVE_ALL")).await.0,
+        StatusCode::CREATED
+    );
+    let state: String = sqlx::query_scalar("SELECT state FROM proposals WHERE id=$1")
+        .bind(f.proposal)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "CHANGES_REQUESTED");
+
+    let mut development_approval = body(&fp, "APPROVE_ALL");
+    development_approval["domain"] = json!("DEVELOPMENT");
+    assert_eq!(
+        post(&f, &development, &path, development_approval).await.0,
+        StatusCode::CREATED
+    );
+    let state: String = sqlx::query_scalar("SELECT state FROM proposals WHERE id=$1")
+        .bind(f.proposal)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "IN_REVIEW");
 }
 #[sqlx::test(migrations = "../../migrations")]
 async fn provider_cooldown_preserves_retry_after_without_repeating_provider_reads(pool: PgPool) {

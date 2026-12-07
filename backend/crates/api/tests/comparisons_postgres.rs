@@ -452,6 +452,37 @@ async fn fixture_review_options(
     }
 }
 
+async fn close_proposal_for_test(pool: &PgPool, f: &Fixture) {
+    let version: i64 = sqlx::query_scalar("SELECT version FROM proposals WHERE id=$1")
+        .bind(f.proposal)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let response = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/proposals/{}/close", f.proposal))
+                .header("Cookie", format!("specspace-session={}", f.owner.token))
+                .header("X-Expected-Actor", f.owner.id.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", &f.owner.csrf)
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({"expected_version":version,"reason":"Test fixture closure"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, StatusCode::OK, "{value}");
+}
+
 #[sqlx::test(migrations = "../../migrations")]
 async fn application_state_binds_review_preparation_to_the_configured_comparison_source(
     pool: PgPool,
@@ -781,19 +812,18 @@ async fn historical_results_keep_their_content_and_report_current_closed_context
     let (_, ticket, location, _) = get(&f.app, &f.actor, &request, true).await;
     f.worker.run_once().await.unwrap();
     let reads = f.provider.reads.load(Ordering::SeqCst);
-    sqlx::query(
-        "UPDATE proposals SET head_sha=repeat('4',40),version=2,state='CLOSED' WHERE id=$1",
-    )
-    .bind(f.proposal)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE proposals SET head_sha=repeat('4',40),version=version+1 WHERE id=$1")
+        .bind(f.proposal)
+        .execute(&pool)
+        .await
+        .unwrap();
+    close_proposal_for_test(&pool, &f).await;
     let (status, historical, _, _) = get(&f.app, &f.actor, &location.unwrap(), true).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(historical["snapshot_id"], ticket["snapshot_id"]);
     assert_eq!(historical["summary"]["head_sha"], HEAD);
     assert_eq!(historical["summary"]["proposal_version"], 1);
-    assert_eq!(historical["current_proposal_version"], 2);
+    assert_eq!(historical["current_proposal_version"], 3);
     assert_eq!(historical["current_proposal_state"], "CLOSED");
     assert_eq!(historical["context_changed"], true);
     assert_eq!(historical["historical_head"], true);
@@ -904,14 +934,13 @@ async fn raw_http_windows_reconstruct_exact_pinned_source_after_later_head_and_c
         pages += 1;
         if pages == 1 {
             // Keep this accepted snapshot while the proposal becomes historical.
-            sqlx::query(
-                "UPDATE proposals SET head_sha=$2,version=version+1,state='CLOSED' WHERE id=$1",
-            )
-            .bind(f.proposal)
-            .bind("4".repeat(40))
-            .execute(&pool)
-            .await
-            .unwrap();
+            sqlx::query("UPDATE proposals SET head_sha=$2,version=version+1 WHERE id=$1")
+                .bind(f.proposal)
+                .bind("4".repeat(40))
+                .execute(&pool)
+                .await
+                .unwrap();
+            close_proposal_for_test(&pool, &f).await;
         }
         if window["raw"]["next"].is_null() {
             break;
@@ -1109,12 +1138,13 @@ async fn warm_raw_windows_never_bypass_current_actor_membership_or_repository_bi
     assert!(changed.1.get("raw").is_none());
     sqlx::query("UPDATE repositories SET installation_id='7' WHERE id=(SELECT repository_id FROM proposals WHERE id=$1)")
         .bind(f.proposal).execute(&pool).await.unwrap();
-    sqlx::query("UPDATE proposals SET head_sha=$2,version=version+1,state='CLOSED' WHERE id=$1")
+    sqlx::query("UPDATE proposals SET head_sha=$2,version=version+1 WHERE id=$1")
         .bind(f.proposal)
         .bind("4".repeat(40))
         .execute(&pool)
         .await
         .unwrap();
+    close_proposal_for_test(&pool, &f).await;
     assert_eq!(get(&f.app, &f.actor, &path, true).await.1, original);
     sqlx::query("DELETE FROM memberships WHERE organization_id=$1 AND user_id=$2")
         .bind(f.organization)
@@ -1231,14 +1261,13 @@ async fn readable_http_pages_and_code_windows_keep_exact_frozen_identity_after_c
         }
         pages += 1;
         if pages == 1 {
-            sqlx::query(
-                "UPDATE proposals SET head_sha=$2,version=version+1,state='CLOSED' WHERE id=$1",
-            )
-            .bind(f.proposal)
-            .bind("4".repeat(40))
-            .execute(&pool)
-            .await
-            .unwrap();
+            sqlx::query("UPDATE proposals SET head_sha=$2,version=version+1 WHERE id=$1")
+                .bind(f.proposal)
+                .bind("4".repeat(40))
+                .execute(&pool)
+                .await
+                .unwrap();
+            close_proposal_for_test(&pool, &f).await;
         }
         if response["window"]["next"].is_null() {
             break;
@@ -1590,12 +1619,13 @@ async fn comparison_image_returns_only_verified_pixels_with_private_snapshot_and
     use sha2::{Digest, Sha256};
     let f = fixture_source(&pool, true, "before", true).await;
     let (ticket, file, path) = ready_image(&f).await;
-    sqlx::query("UPDATE proposals SET state='CLOSED',head_sha=$2,version=version+1 WHERE id=$1")
+    sqlx::query("UPDATE proposals SET head_sha=$2,version=version+1 WHERE id=$1")
         .bind(f.proposal)
         .bind("4".repeat(40))
         .execute(&pool)
         .await
         .unwrap();
+    close_proposal_for_test(&pool, &f).await;
     let reads = f.provider.reads.load(Ordering::SeqCst);
     let (status, headers, body) = image_response(&f.app, &f.actor, &path, true).await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));

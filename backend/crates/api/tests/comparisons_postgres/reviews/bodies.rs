@@ -30,8 +30,13 @@ async fn shared_bodies_are_readable_by_members_and_preserve_exact_historical_sou
     let (_, snapshot) = publish(&f, 2).await;
     let (document, image, base) = files(&f, &snapshot).await;
     let reader = user(&pool, f.organization, "READER").await;
-    sqlx::query("UPDATE proposals SET state='CLOSED',head_sha=$2,target_sha=$2,version=version+1 WHERE id=$1")
-        .bind(f.proposal).bind("4".repeat(40)).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE proposals SET head_sha=$2,target_sha=$2,version=version+1 WHERE id=$1")
+        .bind(f.proposal)
+        .bind("4".repeat(40))
+        .execute(&pool)
+        .await
+        .unwrap();
+    close_proposal_for_test(&pool, &f).await;
     let raw = get(&f.app, &reader, &body_path(&base, &document, "raw"), true).await;
     assert_eq!(raw.0, StatusCode::OK, "{}", raw.1);
     assert_eq!(raw.1["file"], document);
@@ -342,12 +347,13 @@ async fn shared_referenced_image_http_proves_unchanged_media_from_sealed_receipt
         .unwrap()
         .strip_prefix("assets/")
         .unwrap();
-    sqlx::query("UPDATE proposals SET state='CLOSED',head_sha=$2,version=version+1 WHERE id=$1")
+    sqlx::query("UPDATE proposals SET head_sha=$2,version=version+1 WHERE id=$1")
         .bind(f.proposal)
         .bind("4".repeat(40))
         .execute(&pool)
         .await
         .unwrap();
+    close_proposal_for_test(&pool, &f).await;
     let start = f.provider.reads.load(Ordering::SeqCst);
     let (status, headers, bytes) =
         image_response(&f.app, &f.actor, &format!("{path}/{filename}/image"), true).await;
@@ -508,7 +514,13 @@ async fn before_media_http_binds_document_reference_base_source_and_png_after_cl
         .unwrap()
         .strip_prefix("assets/")
         .unwrap();
-    sqlx::query("UPDATE proposals SET state='CLOSED',head_sha=$2,target_sha=$2,version=version+1 WHERE id=$1").bind(f.proposal).bind("4".repeat(40)).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE proposals SET head_sha=$2,target_sha=$2,version=version+1 WHERE id=$1")
+        .bind(f.proposal)
+        .bind("4".repeat(40))
+        .execute(&pool)
+        .await
+        .unwrap();
+    close_proposal_for_test(&pool, &f).await;
     let path = body_path(&base, &document, &format!("before-media/{filename}/image"));
     let (status, headers, bytes) = image_response(&f.app, &f.actor, &path, true).await;
     assert_eq!(

@@ -3969,3 +3969,13 @@ Checkboxes represent verified work only.
   neither internal discussion revisions nor official reviews. The targeted API
   check, frontend discussion tests, and production build pass. Broader worker
   failure/lease tests and outbound delivery retry visibility remain open.
+
+- Official review state guard (AC-05): migration 072 permits proposal state
+  changes to `CHANGES_REQUESTED` only when the current READY review snapshot has
+  an effective request in the same transaction. It returns the proposal to
+  `IN_REVIEW` only when that transaction replaces the final still-effective
+  request, while preserving the original lifecycle, provider, submission,
+  base-update, and merge transition guards. Comparison fixtures now close
+  proposals through the authorized lifecycle endpoint instead of bypassing
+  database invariants. The PostgreSQL comparison suite passes 104/104, including
+  sequential replacement of independent Product and Development requests.

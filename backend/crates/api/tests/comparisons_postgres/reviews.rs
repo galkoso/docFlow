@@ -700,11 +700,7 @@ async fn review_http_replay_busy_terminal_and_changed_key_behavior_is_explicit(p
         f.review_worker.run_once().await.unwrap(),
         ReviewWork::Completed(job)
     );
-    sqlx::query("UPDATE proposals SET state='CLOSED',version=version+1 WHERE id=$1")
-        .bind(f.proposal)
-        .execute(&pool)
-        .await
-        .unwrap();
+    close_proposal_for_test(&pool, &f).await;
     assert_eq!(submit(&f, &f.owner, 2, &key).await.1, first.1);
     assert_eq!(
         submit(&f, &f.owner, 4, &Uuid::new_v4().to_string()).await.1["error"]["code"],
@@ -772,12 +768,13 @@ async fn review_http_shared_history_is_scoped_strict_and_available_without_git(p
         .0,
         StatusCode::NOT_FOUND
     );
-    sqlx::query("UPDATE proposals SET head_sha=$2,version=version+1,state='CLOSED' WHERE id=$1")
+    sqlx::query("UPDATE proposals SET head_sha=$2,version=version+1 WHERE id=$1")
         .bind(f.proposal)
         .bind(OLD)
         .execute(&pool)
         .await
         .unwrap();
+    close_proposal_for_test(&pool, &f).await;
     sqlx::query("UPDATE repositories SET remote_id='unavailable' WHERE id=(SELECT repository_id FROM proposals WHERE id=$1)").bind(f.proposal).execute(&pool).await.unwrap();
     let old = get(&f.app, &f.actor, &path, true).await;
     assert_eq!(old.0, StatusCode::OK);

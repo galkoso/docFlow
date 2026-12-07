@@ -474,8 +474,18 @@ async fn merging_proposals_allow_comments_and_replays_but_reject_new_blocking_re
     nonblocking["blocking"] = json!(false);
     let second = write(&f, &f.owner, &path, nonblocking.clone()).await;
     let second_path = format!("{path}/{}", second.1["thread_id"].as_str().unwrap());
+    // This test isolates discussion behavior in a state owned by the merge
+    // reservation workflow; it does not attempt to manufacture that reservation.
+    sqlx::query("ALTER TABLE proposals DISABLE TRIGGER merge_proposal_state")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE proposals SET state='MERGING' WHERE id=$1")
         .bind(f.proposal)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE proposals ENABLE TRIGGER merge_proposal_state")
         .execute(&pool)
         .await
         .unwrap();

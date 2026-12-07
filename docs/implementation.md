@@ -58,7 +58,13 @@ real data is connected (DEC-01–15); this does not block local implementation.
   requeue, exact replay, the audited eight-attempt extension and observation-only
   continuation without another commit marker. Separate tests cover the admin gate
   and missing-job rejection.
-- [ ] Remaining restoration provider synchronization and recovery drills (AC-15,16).
+- [x] External provider ref events refresh current heads and invalidate stale approvals (AC-16).
+  PostgreSQL coverage changes the branch and main SHAs, verifies proposal version and
+  review snapshot invalidation, then dispatches failure for the exact old check. A
+  duplicate delivery is replayed without another poll. A distinct older push event
+  only wakes a fresh provider sample; it cannot apply the event's old `after` SHA or
+  rewind the synchronized proposal refs.
+- [ ] Remaining restoration provider synchronization and recovery drills (AC-15).
 - [x] Durable PLANNED/IMPLEMENTED/RELEASED decisions with domain-qualified
   Product/Development reviewer attestations, HTTPS evidence references, replay
   protection, audit/outbox and stale-snapshot invalidation (AC-20 partial).

@@ -128,13 +128,13 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] Folder upload alternative, repair report, expiry/revocation and download authorization.
   The authenticated folder endpoint accepts the same valid result as ZIP and returns
   the existing applied session on replay. A distinct folder result now creates a
-  fresh READY session and returns its two-action preview; repair report, expiry/
-  revocation and download authorization lifecycle cases remain open. An expired
+  fresh READY session and returns its two-action preview; repair report and
+  authorized signed-link delivery remain open. An expired
   staged session is hidden from preview before cleanup; the cleanup journal then
   removes its private object and marks the session EXPIRED while retaining its
   durable record. The export download route rejects an unassigned same-organization
-  Reader before storage signing; authorized signed-link delivery and provider expiry
-  remain unverified in the API fixture.
+  Reader and a revoked policy before storage signing; authorized signed-link
+  delivery and provider expiry remain unverified in the API fixture.
 
 ## Stage 4 — hardening and pilot
 

@@ -1590,6 +1590,28 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         .execute(&pool)
         .await
         .unwrap();
+    let revoked_download = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/download",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoked_download.status(), StatusCode::NOT_FOUND);
     let revoked_replay = app
         .oneshot(
             Request::builder()

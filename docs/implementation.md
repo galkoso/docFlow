@@ -9,7 +9,12 @@ all edge cases in section 22. The supplied requirements remain authoritative.
 - [x] Angular strict standalone application and Rust workspace; locked dependencies.
 - [x] Local PostgreSQL and private S3-compatible object storage in Compose (development only).
 - [x] Separately selectable API/worker process roles; default `all` preserves local combined operation.
-- [ ] Editor feasibility: Hebrew, tables, images, stable IDs, protected unsupported blocks.
+- [x] Editor feasibility: Hebrew, tables, images, stable IDs, protected unsupported blocks.
+  The browser editor round-trips six repository fixtures plus a synthetic Hebrew/GFM
+  fixture through server-generated editor models; tests cover tables, private image
+  paths, stable and nested IDs, and protected HTML. Unsupported blocks remain inert
+  and cannot be deleted through rich transactions. Browser IME/RTL and visual layout
+  acceptance remain open.
 - [ ] GitHub App feasibility: atomic commits, branches, PRs, required-check enforcement.
 - [x] 20MiB book search including content outside the rendered DOM at the API layer.
   Release-mode authenticated HTTP acceptance indexed 20 MiB across 1,000 documents,

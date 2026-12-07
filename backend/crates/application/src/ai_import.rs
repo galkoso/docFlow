@@ -197,10 +197,12 @@ pub fn plan(
     if result.schema_version != RESULT_SCHEMA_VERSION {
         return Err(ImportError::UnsupportedSchema);
     }
+    if result.summary.trim().is_empty() || result.summary.chars().count() > 10_000 {
+        return Err(ImportError::InvalidChanges);
+    }
     if bundle.schema_version != BUNDLE_SCHEMA_VERSION
         || result.bundle_id != bundle.bundle_id
         || result.export_head_sha != bundle.export_head_sha
-        || result.summary.chars().count() > 10_000
         || !valid_git_sha(&result.export_head_sha)
     {
         return Err(ImportError::InvalidIdentity);
@@ -986,6 +988,35 @@ mod tests {
         assert_eq!(
             run_with_result(&result_bytes, update_with_extra, HashMap::new()).unwrap_err(),
             ImportError::InvalidChanges
+        );
+    }
+
+    #[test]
+    fn requires_a_nonempty_bounded_result_summary() {
+        let mut manifest: serde_json::Value = serde_json::from_slice(result()).unwrap();
+        let overlong_summary = "x".repeat(10_001);
+        for summary in ["", " \n\t", overlong_summary.as_str()] {
+            manifest["summary"] = serde_json::Value::String(summary.into());
+            let result_bytes = serde_json::to_vec(&manifest).unwrap();
+            assert_eq!(
+                run_with_result(
+                    &result_bytes,
+                    serde_json::json!({"operations": []}),
+                    HashMap::new()
+                )
+                .unwrap_err(),
+                ImportError::InvalidChanges
+            );
+        }
+        manifest["summary"] = serde_json::Value::String("A meaningful change".into());
+        let result_bytes = serde_json::to_vec(&manifest).unwrap();
+        assert!(
+            run_with_result(
+                &result_bytes,
+                serde_json::json!({"operations": []}),
+                HashMap::new()
+            )
+            .is_ok()
         );
     }
 

@@ -124,6 +124,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   as `INVALID_IMPORT_RESULT` before creating a session, operation, job or outbox event.
   Results with a different `bundle_id` or `export_head_sha` return
   `INVALID_IMPORT_IDENTITY` before session creation.
+  The result summary must contain non-whitespace text and stay within its 10,000
+  character limit; invalid summaries map to the result-schema error.
   Planner regression tests reject duplicate document actions and case-insensitive
   destination-path collisions before a plan can be staged; the planner also rejects
   aggregate payloads above 10 MiB, individual Markdown files above 2 MiB and more

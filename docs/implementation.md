@@ -285,6 +285,14 @@ real data is connected (DEC-01–15); this does not block local implementation.
   search benchmarks passed with six concurrent readers. Six concurrent editor
   writes and large-diff responsiveness remain unmeasured.
 - [ ] Failure drills: provider races/timeouts, crash recovery, outbox and webhook replay.
+  Verified slices: saves reconcile a crash after the provider write without a
+  duplicate write; review PR sync fences expired workers and reaps final-attempt
+  crashes while preserving whether a provider write started; webhook PostgreSQL
+  acceptance covers concurrent identical deliveries, changed-payload conflicts,
+  target reconfiguration, audit rollback/retry and one durable wake; restoration
+  tests exercise UNKNOWN after `COMMIT_STARTED`, audited admin recovery, and
+  observation-only retry. Full live-provider race/timeout drills and broader
+  worker/outbox crash-boundary acceptance remain open.
 - [ ] Backup/restore exercise, retention, telemetry, resource quotas and deployment docs.
 - [ ] Security review: XSS, CSRF, resource access, archives, secrets and provider privileges.
 - [ ] Human pilot with product, development and design reviewers.

@@ -141,6 +141,13 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] Complete release/deployment acceptance across organizational policy
   variants (AC-20).
 - [ ] Keyboard, RTL, narrow-screen and state-isolation verification (AC-18).
+  Partial local browser observation: the Angular app renders its Hebrew/RTL
+  shell and an explicit sign-in-required state at a 1512×827 browser window.
+  The local API reports that authentication is not configured, so protected
+  create/search/review/reply flows cannot be reached. A 320px viewport and
+  physical keyboard traversal remain unverified; Chrome was on another desktop
+  Space, and the computer-use tool refused keyboard input without bringing it
+  forward.
 
 ## Stage 3 — external AI bundles
 

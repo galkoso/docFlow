@@ -407,6 +407,11 @@ async fn malformed_ai_import_archive_is_rejected_before_creating_import_state(po
             ("changes.json", b"{}"),
             ("policy.json", b"{\"allow\":true}"),
         ]),
+        zip_entries(&[
+            ("result.json", b"{}"),
+            ("changes.json", b"{}"),
+            ("files/docs/nested.zip", b"PK\x03\x04nested archive payload"),
+        ]),
         symlink.finish().unwrap().into_inner(),
         bomb,
     ] {

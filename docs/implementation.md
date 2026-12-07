@@ -334,6 +334,11 @@ Checkboxes represent verified work only.
   PostgreSQL search path; it does not exercise browser rendering, assert a
   specific result in an unloaded DOM chapter, Git-provider latency, or six
   concurrent editors, so those broader Stage 0/4 gates remain open.
+- Reader result navigation: an Angular component test now starts with a selected
+  proposal snapshot and query, receives a hit for an initially unloaded chapter,
+  fetches that chapter at the same SHA, and renders the active UTF-16 highlight.
+  This closes the result-to-unloaded-chapter behavior gap; a browser-run 20MiB
+  end-to-end measurement and six-editor load gate remain open.
 - Reader render contract: three additional document-engine tests prove canonical
   visible-text/UTF-16 parity across formatting, tables, code and nested lists;
   raw HTML becomes located placeholders and unsafe link/image destinations are

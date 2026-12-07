@@ -47,14 +47,18 @@ real data is connected (DEC-01–15); this does not block local implementation.
   completes the merge journal, and schedules indexing without a second Merge.
 - [x] Close/reopen with durable actor/reason history, branch retention, exact-head
   reopening and a fresh review cycle (AC-15).
-- [ ] Inverse restoration proposals and remaining provider synchronization (AC-15,16).
+- [x] Inverse restoration proposal reservation and uncertain-commit recovery (AC-15 partial).
   Inverse restoration now reserves a new proposal and durably journals branch/commit
   phases. Started commits are never repeated; uncertain outcomes remain UNKNOWN.
   Exhausted uncertain commits now have an admin-only, idempotent recovery route with
   an audited eight-attempt observation window; the recorded write marker continues
-  to prohibit a second commit. PostgreSQL integration tests cover the admin gate and
-  missing-job rejection; the successful requeue/replay path still needs a fully
-  journaled `COMMIT_STARTED` fixture.
+-  to prohibit a second commit. The PostgreSQL integration test now reconciles a real
+  journaled merge, reserves its inverse, records `BRANCH_STARTED`, `BRANCH_READY` and
+  `COMMIT_STARTED` under a live fence, fails into `UNKNOWN`, and verifies admin
+  requeue, exact replay, the audited eight-attempt extension and observation-only
+  continuation without another commit marker. Separate tests cover the admin gate
+  and missing-job rejection.
+- [ ] Remaining restoration provider synchronization and recovery drills (AC-15,16).
 - [x] Durable PLANNED/IMPLEMENTED/RELEASED decisions with domain-qualified
   Product/Development reviewer attestations, HTTPS evidence references, replay
   protection, audit/outbox and stale-snapshot invalidation (AC-20 partial).

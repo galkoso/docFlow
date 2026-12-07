@@ -11,6 +11,7 @@ use specspace_infrastructure::merges::{
     MergeStoreError, MergeWork, MergeWorker, MergeWorkerProviders, PgMerges,
 };
 use specspace_infrastructure::pr_lifecycle::{ProviderWorkflowDispatcher, ProviderWorkflowWork};
+use specspace_infrastructure::restorations::PgRestorations;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -228,6 +229,169 @@ async fn timed_out_provider_merge_is_reconciled_without_a_second_merge(pool: PgP
     let cleared: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM merge_repository_locks WHERE operation_id=$1) AND EXISTS(SELECT 1 FROM merge_writes WHERE operation_id=$1) AND EXISTS(SELECT 1 FROM merge_intents WHERE operation_id=$1 AND snapshot_id=$2)")
         .bind(operation).bind(snapshot).fetch_one(&pool).await.unwrap();
     assert!(cleared);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn uncertain_restoration_commit_recovery_requeues_and_replays_same_journal(pool: PgPool) {
+    let (f, lifecycle, git, observer) = setup_observer(&pool, true).await;
+    lifecycle.mode.store(13, Ordering::SeqCst);
+    sqlx::query("UPDATE memberships SET role='MAINTAINER' WHERE organization_id=$1 AND user_id=$2")
+        .bind(f.org)
+        .bind(f.owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut approval = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE proposals DISABLE TRIGGER merge_proposal_state")
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE proposals SET state='APPROVED' WHERE id=$1")
+        .bind(f.proposal)
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE proposals ENABLE TRIGGER merge_proposal_state")
+        .execute(&mut *approval)
+        .await
+        .unwrap();
+    approval.commit().await.unwrap();
+    sqlx::query("UPDATE repositories SET current_main_sha=$2 WHERE id=$1")
+        .bind(f.repository)
+        .bind(sha(2).as_str())
+        .execute(&pool)
+        .await
+        .unwrap();
+    due(&pool, f.proposal).await;
+    observer.run_once().await.unwrap();
+    lifecycle.mode.store(2, Ordering::SeqCst);
+    let (merge_operation, merge_job, _) = seed_uncertain_merge(&pool, &f).await;
+    let unused = Arc::new(UnusedAdmissionProviders);
+    let merge_worker = MergeWorker::new(
+        Arc::new(PgMerges::new(pool.clone())),
+        MergeWorkerProviders {
+            refs: Arc::new(GitFactory {
+                repository: f.repository,
+                git,
+            }),
+            prs: unused.clone(),
+            merge: Arc::new(UnusedMergeProvider(AtomicUsize::new(0))),
+            enforcement: unused.clone(),
+            checks: unused,
+            lifecycle: Arc::new(LifecycleFactory {
+                repository: f.repository,
+                provider: lifecycle,
+            }),
+        },
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    assert_eq!(
+        merge_worker.run_once().await.unwrap(),
+        MergeWork::Completed(merge_job, "MERGED".into())
+    );
+    let source = PgMerges::new(pool.clone())
+        .restoration_source(f.owner, f.repository, sha(2).as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    let before = CommitSha::parse(source.merge_parent_sha.clone()).unwrap();
+    let observed_main = CommitSha::parse(source.observed_main_sha.clone()).unwrap();
+    let restorations = PgRestorations::new(pool.clone());
+    let ticket = restorations
+        .reserve(
+            f.owner,
+            &source,
+            &before,
+            &observed_main,
+            &"d".repeat(64),
+            &IdempotencyKey::parse("restore-unknown-commit").unwrap(),
+        )
+        .await
+        .unwrap();
+    let worker = Uuid::new_v4();
+    let lease = restorations.claim(worker, 60).await.unwrap().unwrap();
+    assert_eq!(lease.operation(), ticket.operation_id);
+    restorations.begin_branch(&lease).await.unwrap();
+    restorations.branch_ready(&lease).await.unwrap();
+    restorations.begin_commit(&lease).await.unwrap();
+    assert!(
+        !restorations
+            .fail(&lease, "PROVIDER_RESPONSE_LOST", None, true)
+            .await
+            .unwrap()
+    );
+
+    let admin = user(&pool, f.org, "ADMIN", vec![]).await;
+    let request_id = Uuid::new_v4();
+    let first = restorations
+        .recover_unknown(admin, ticket.proposal_id, request_id)
+        .await
+        .unwrap();
+    assert!(!first.replayed);
+    let replay = restorations
+        .recover_unknown(admin, ticket.proposal_id, request_id)
+        .await
+        .unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.proposal_id, ticket.proposal_id);
+
+    let (job_state, attempts, max_attempts, operation_state, write_count, recovery_count): (
+        String,
+        i32,
+        i32,
+        String,
+        i64,
+        i64,
+    ) = sqlx::query_as("SELECT j.state,j.attempts,j.max_attempts,o.state,(SELECT count(*) FROM restoration_writes w WHERE w.operation_id=o.id AND w.phase='COMMIT_STARTED'),(SELECT count(*) FROM restoration_recoveries r WHERE r.operation_id=o.id) FROM jobs j JOIN git_operations o ON o.id=j.operation_id WHERE o.id=$1")
+        .bind(ticket.operation_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            job_state.as_str(),
+            attempts,
+            max_attempts,
+            operation_state.as_str()
+        ),
+        ("QUEUED", 1, 13, "UNKNOWN")
+    );
+    assert_eq!((write_count, recovery_count), (1, 1));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM audit_events WHERE operation_id=$1 AND action='PROPOSAL_RESTORATION_RECOVERY_QUEUED' AND actor_id=$2 AND after_ref=$3 AND result='OBSERVE_STARTED'")
+            .bind(ticket.operation_id)
+            .bind(admin)
+            .bind(request_id.to_string())
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+
+    let observer_worker = Uuid::new_v4();
+    let observer_lease = restorations
+        .claim(observer_worker, 60)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(observer_lease.phase(), Some("COMMIT_STARTED"));
+    restorations.begin_commit(&observer_lease).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM restoration_writes WHERE operation_id=$1 AND phase='COMMIT_STARTED'")
+            .bind(ticket.operation_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        1,
+        "a recovered COMMIT_STARTED operation remains observation-only"
+    );
+    let op_state: String = sqlx::query_scalar("SELECT state FROM git_operations WHERE id=$1")
+        .bind(merge_operation)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(op_state, "SUCCEEDED");
 }
 
 #[sqlx::test(migrations = "../../migrations")]

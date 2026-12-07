@@ -101,7 +101,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   schema/path/ID/catalog/link validation matrix remains open. An otherwise valid
   staged update with a missing cross-document target can be previewed, but apply
   returns `IMPORT_VALIDATION_FAILED` before creating a Git operation or moving the
-  branch head.
+  branch head. A missing declared file returns a `NEEDS_REPAIR` preview with its
+  durable code/path finding and no apply actions; the Angular proposal page renders
+  the repair report and suppresses apply.
 - API staging-route coverage verifies malformed/truncated ZIP, ZIP-slip,
   case-insensitive duplicate names, policy-file entries, symlink entries and high
   compression ratio payloads return `INVALID_IMPORT_ARCHIVE` without creating
@@ -133,9 +135,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   The authenticated folder endpoint accepts the same valid result as ZIP and returns
   the existing applied session on replay. A distinct folder result now creates a
   fresh READY session, returns its two-action preview, and applies both selected
-  actions in one expected-head commit; repair report and
-  authorized signed-link delivery remain open. An expired
-  staged session is hidden from preview before cleanup; the cleanup journal then
+  actions in one expected-head commit; authorized signed-link delivery remains open.
+  An expired staged session is hidden from preview before cleanup; the cleanup journal then
   removes its private object and marks the session EXPIRED while retaining its
   durable record. The export download route rejects an unassigned same-organization
   Reader and a revoked policy before storage signing; authorized signed-link

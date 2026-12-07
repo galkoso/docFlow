@@ -112,4 +112,20 @@ describe('Proposal detail Git refresh', () => {
     expect(button()).toBeUndefined(); expect(page.state.detail()?.state).toBe('MERGED');
     page.ngOnDestroy(); http.verify();
   });
+  it('shows a durable import repair report without offering apply', async () => {
+    const { harness, page, http } = await create();
+    page.loadImportPreview('proposal', 'actor', id);
+    http.expectOne(`${root}/imports/${id}`).flush({
+      import_session_id: id, bundle_id: id, expected_head_sha: 'a'.repeat(40), preview_digest: '',
+      state: 'NEEDS_REPAIR', summary: 'Declared files are missing.', actions: [], conflicts: [],
+      findings: [{ code: 'IMPORT_FILE_MISSING', path: 'files/docs/a.md' }], imported_questions: [],
+    });
+    harness.detectChanges();
+    const text = harness.routeNativeElement!.textContent;
+    expect(text).toContain('נדרש תיקון לפני תצוגה מקדימה');
+    expect(text).toContain('files/docs/a.md');
+    expect(text).toContain('לא בוצע Commit');
+    expect(text).not.toContain('החלת הבחירות ב־Commit אחד');
+    page.ngOnDestroy(); http.verify();
+  });
 });

@@ -2233,6 +2233,10 @@ export interface components {
             path: string;
             proposed?: string | null;
         };
+        ImportFinding: {
+            code: string;
+            path: string;
+        };
         ImportedQuestion: {
             blocking: boolean;
             id: string;
@@ -2471,6 +2475,7 @@ export interface components {
             conflicts: components["schemas"]["ImportConflict"][];
             decisions_markdown?: string | null;
             expected_head_sha: string;
+            findings: components["schemas"]["ImportFinding"][];
             /** Format: uuid */
             import_session_id: string;
             imported_questions: components["schemas"]["ImportedQuestion"][];
@@ -3722,6 +3727,7 @@ export interface components {
         Staged: {
             /** Format: uuid */
             bundle_id: string;
+            findings: components["schemas"]["ImportFinding"][];
             /** Format: uuid */
             import_session_id: string;
             replayed: boolean;

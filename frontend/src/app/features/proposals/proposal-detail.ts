@@ -40,6 +40,7 @@ export class ProposalDetailPage implements OnDestroy {
   readonly importFolder = signal<File[]>([]);
   readonly importSessionId = signal<string | null>(null);
   readonly importPreview = signal<ImportPreview | null>(null);
+  readonly importFindings = signal<ImportPreview['findings']>([]);
   readonly importedQuestionSuggestions = computed(() => this.importPreview()?.imported_questions ?? []);
   readonly importQuestionSelection = signal<Record<string, boolean>>({});
   readonly importSelection = signal<Record<string, boolean>>({});
@@ -86,21 +87,21 @@ export class ProposalDetailPage implements OnDestroy {
   stageImport(proposal: ProposalDetail): void {
     const actor = this.session.profile()?.user_id, bundle = this.importBundleId().trim(), file = this.importFile();
     if (!actor || !proposal.capabilities.can_edit || !bundle || !file || file.size > 50 * 1024 * 1024 || this.importBusy()) return;
-    this.importBusy.set(true); this.importError.set(null); this.importMessage.set(null); this.importPreview.set(null); this.importSessionId.set(null);
+    this.importBusy.set(true); this.importError.set(null); this.importMessage.set(null); this.importPreview.set(null); this.importFindings.set([]); this.importSessionId.set(null);
     this.aiImportApi.stageZip(actor, proposal.proposal_id, bundle, file).subscribe({
-      next: staged => { this.importSessionId.set(staged.import_session_id); this.loadImportPreview(proposal.proposal_id, actor, staged.import_session_id); },
+      next: staged => { this.importSessionId.set(staged.import_session_id); this.importFindings.set(staged.findings); this.loadImportPreview(proposal.proposal_id, actor, staged.import_session_id); },
       error: error => { this.importBusy.set(false); this.importError.set(error?.error?.error?.message_he ?? 'לא ניתן לבדוק את קובץ הייבוא.'); },
     });
   }
   async stageImportFolder(proposal: ProposalDetail): Promise<void> {
     const actor=this.session.profile()?.user_id,bundle=this.importBundleId().trim(),files=this.importFolder();if(!actor||!proposal.capabilities.can_edit||!bundle||!files.length||this.importBusy())return;
-    this.importBusy.set(true);this.importError.set(null);this.importMessage.set(null);this.importPreview.set(null);this.importSessionId.set(null);
+    this.importBusy.set(true);this.importError.set(null);this.importMessage.set(null);this.importPreview.set(null);this.importFindings.set([]);this.importSessionId.set(null);
     try {
       const mapped: Record<string,string>={};let resultJson:string|undefined,changesJson:string|undefined;
       for(const file of files){const path=(file as File & {webkitRelativePath?:string}).webkitRelativePath??file.name;const clean=path.split('/').slice(1).join('/');const bytes=new Uint8Array(await file.arrayBuffer());const base64=this.toBase64(bytes);if(clean==='result.json')resultJson=base64;else if(clean==='changes.json')changesJson=base64;else if(clean)mapped[clean]=base64;}
       if(!resultJson||!changesJson)throw new Error('התיקייה חייבת לכלול result.json ו־changes.json.');
       const body:ImportFolderUpload={result_json:resultJson,changes_json:changesJson,files:mapped};
-      this.aiImportApi.stageFiles(actor,proposal.proposal_id,bundle,body).subscribe({next:staged=>{this.importSessionId.set(staged.import_session_id);this.loadImportPreview(proposal.proposal_id,actor,staged.import_session_id);},error:error=>{this.importBusy.set(false);this.importError.set(error?.error?.error?.message_he??'לא ניתן לבדוק את תיקיית התוצאה.');}});
+      this.aiImportApi.stageFiles(actor,proposal.proposal_id,bundle,body).subscribe({next:staged=>{this.importSessionId.set(staged.import_session_id);this.importFindings.set(staged.findings);this.loadImportPreview(proposal.proposal_id,actor,staged.import_session_id);},error:error=>{this.importBusy.set(false);this.importError.set(error?.error?.error?.message_he??'לא ניתן לבדוק את תיקיית התוצאה.');}});
     } catch(error) {this.importBusy.set(false);this.importError.set(error instanceof Error?error.message:'לא ניתן לקרוא את תיקיית התוצאה.');}
   }
   private toBase64(bytes: Uint8Array): string { let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(binary); }
@@ -171,7 +172,7 @@ export class ProposalDetailPage implements OnDestroy {
   }
   loadImportPreview(proposal: string, actor: string, session: string): void {
     this.aiImportApi.preview(actor, proposal, session).subscribe({
-      next: preview => { this.importPreview.set(preview); this.importSelection.set(Object.fromEntries(preview.actions.map(action => [action.action_id, true]))); this.importQuestionSelection.set(Object.fromEntries(preview.imported_questions.map(question => [question.id, true]))); this.importDeleteConfirmed.set({}); this.importBusy.set(false); },
+      next: preview => { this.importPreview.set(preview); this.importFindings.set(preview.findings); this.importSelection.set(Object.fromEntries(preview.actions.map(action => [action.action_id, true]))); this.importQuestionSelection.set(Object.fromEntries(preview.imported_questions.map(question => [question.id, true]))); this.importDeleteConfirmed.set({}); this.importBusy.set(false); },
       error: error => { this.importBusy.set(false); this.importError.set(error?.error?.error?.message_he ?? 'לא ניתן ליצור תצוגה מקדימה. ייתכן שהענף השתנה.'); },
     });
   }

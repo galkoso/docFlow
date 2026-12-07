@@ -15087,6 +15087,21 @@
           }
         }
       },
+      "ImportFinding": {
+        "type": "object",
+        "required": [
+          "code",
+          "path"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
       "ImportedQuestion": {
         "type": "object",
         "required": [
@@ -15871,6 +15886,7 @@
           "summary",
           "actions",
           "conflicts",
+          "findings",
           "imported_questions"
         ],
         "properties": {
@@ -15898,6 +15914,12 @@
           },
           "expected_head_sha": {
             "type": "string"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportFinding"
+            }
           },
           "import_session_id": {
             "type": "string",
@@ -20509,12 +20531,19 @@
           "bundle_id",
           "result_sha256",
           "state",
-          "replayed"
+          "replayed",
+          "findings"
         ],
         "properties": {
           "bundle_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportFinding"
+            }
           },
           "import_session_id": {
             "type": "string",

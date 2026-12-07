@@ -90,6 +90,17 @@
       <button type="button" (click)="stageImportFolder(proposal)" [disabled]="importBusy() || !importBundleId().trim() || !importFolder().length">בדיקת תיקייה ויצירת תצוגה מקדימה</button>
       @if (importError(); as error) {<p role="alert">{{ error }}</p>}
       @if (importMessage(); as message) {<p role="status">{{ message }}</p>}
+      @if (importFindings().length) {
+        <section class="import-repair" aria-label="דוח תיקון תוצאת AI" role="alert">
+          <h3>נדרש תיקון לפני תצוגה מקדימה</h3>
+          <ul>
+            @for (finding of importFindings(); track finding.code + finding.path) {
+              <li>{{ finding.code === 'IMPORT_FILE_MISSING' ? 'חסר קובץ שהוצהר בשינויים:' : 'נמצא ממצא בקובץ:' }} <bdi>{{ finding.path }}</bdi></li>
+            }
+          </ul>
+          <p>תקנו את הקבצים מול חבילת הייצוא והעלו תוצאה מתוקנת. לא בוצע Commit.</p>
+        </section>
+      }
       @if (importPreview(); as preview) {
         <h3>הצעת ייבוא: {{ preview.summary }}</h3>
         <p>Head שנבדק: <bdi>{{ preview.expected_head_sha }}</bdi>. הבחירות החלקיות ייבדקו מחדש מול הקטלוג לפני Commit. מסמכים חדשים יתווספו לסוף הספר כברירת מחדל; אפשר לבחור פעולת שינוי סדר מפורשת בתצוגה.</p>
@@ -120,7 +131,7 @@
           </ul>
           <p>השאלות והתשובות המוצעות אינן נרשמות כהחלטות. הכרעה זהה להחלטה שכבר נשמרה תידלג. הצעות חדשות יופיעו בשאלות מוצר וידרשו הכרעה מפורשת.</p>
         }
-        @if (!preview.conflicts.length) {<button type="button" (click)="applyImport(proposal)" [disabled]="importBusy()">{{ importBusy() ? 'מחילים…' : 'החלת הבחירות ב־Commit אחד' }}</button>}
+        @if (!preview.conflicts.length && preview.state !== 'NEEDS_REPAIR' && preview.actions.length) {<button type="button" (click)="applyImport(proposal)" [disabled]="importBusy()">{{ importBusy() ? 'מחילים…' : 'החלת הבחירות ב־Commit אחד' }}</button>}
       }
     </section>
   }

@@ -1130,6 +1130,38 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .unwrap();
     assert_eq!(findings[0]["code"], "IMPORT_FILE_MISSING");
     assert_eq!(findings[0]["path"], "files/docs/a.md");
+    let repair_preview_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{missing_file_session}"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(repair_preview_response.status(), StatusCode::OK);
+    let repair_preview: serde_json::Value = serde_json::from_slice(
+        &repair_preview_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(repair_preview["state"], "NEEDS_REPAIR");
+    assert_eq!(repair_preview["findings"][0]["code"], "IMPORT_FILE_MISSING");
+    assert_eq!(repair_preview["findings"][0]["path"], "files/docs/a.md");
+    assert_eq!(repair_preview["actions"].as_array().unwrap().len(), 0);
+    assert_eq!(repair_preview["preview_digest"], "");
 
     let wrong_document_id = proposed.replacen("document_id: DOC-A", "document_id: DOC-X", 1);
     let wrong_id_upload = zip_entries(&[

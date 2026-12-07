@@ -83,6 +83,7 @@ pub(crate) struct Staged {
     result_sha256: String,
     state: String,
     replayed: bool,
+    findings: Vec<ImportFinding>,
 }
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct Preview {
@@ -94,9 +95,15 @@ pub(crate) struct Preview {
     summary: String,
     actions: Vec<PreviewAction>,
     conflicts: Vec<ImportConflict>,
+    findings: Vec<ImportFinding>,
     decisions_markdown: Option<String>,
     open_questions_json: Option<String>,
     imported_questions: Vec<ai_import::ImportedQuestion>,
+}
+#[derive(Deserialize, Serialize, utoipa::ToSchema)]
+pub(crate) struct ImportFinding {
+    code: String,
+    path: String,
 }
 #[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct ImportConflict {
@@ -309,6 +316,7 @@ async fn stage(
             state: String::new(),
             preview_digest: None,
             expires_at: String::new(),
+            findings: serde_json::json!([]),
             branch: record.branch.clone(),
             repository_id: record.repository_id,
         },
@@ -332,10 +340,16 @@ async fn stage(
     let findings = match preliminary {
         Ok(_) => vec![],
         Err(ai_import::ImportError::Conflict(path)) => {
-            vec![serde_json::json!({"code":"IMPORT_CONFLICT","path":path})]
+            vec![ImportFinding {
+                code: "IMPORT_CONFLICT".into(),
+                path,
+            }]
         }
         Err(ai_import::ImportError::MissingFile(path)) => {
-            vec![serde_json::json!({"code":"IMPORT_FILE_MISSING","path":path})]
+            vec![ImportFinding {
+                code: "IMPORT_FILE_MISSING".into(),
+                path,
+            }]
         }
         Err(e) => return import_error(e),
     };
@@ -414,6 +428,7 @@ async fn stage(
             result_sha256: upload_hash,
             state: if replayed { "APPLIED" } else { "READY" }.into(),
             replayed,
+            findings,
         }),
     )
         .into_response()
@@ -507,7 +522,49 @@ pub(crate) async fn preview(
                 &current,
                 &exported,
             );
-            return Json(Preview{import_session_id:session,bundle_id:record.bundle_id,expected_head_sha:head,preview_digest:String::new(),state:"CONFLICT".into(),summary:"The proposal branch changed in a conflicting region. Review base, current, and proposed text before preparing a corrected result.".into(),actions:vec![],conflicts,decisions_markdown:None,open_questions_json:None,imported_questions:vec![]}).into_response();
+            let findings = record
+                .findings
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|finding| serde_json::from_value(finding.clone()).ok())
+                .collect();
+            return Json(Preview {
+                import_session_id: session,
+                bundle_id: record.bundle_id,
+                expected_head_sha: head,
+                preview_digest: String::new(),
+                state: "CONFLICT".into(),
+                summary: "The proposal branch changed in a conflicting region. Review base, current, and proposed text before preparing a corrected result.".into(),
+                actions: vec![],
+                conflicts,
+                findings,
+                decisions_markdown: None,
+                open_questions_json: None,
+                imported_questions: vec![],
+            })
+            .into_response();
+        }
+        Err(ai_import::ImportError::MissingFile(path)) => {
+            let findings = vec![ImportFinding {
+                code: "IMPORT_FILE_MISSING".into(),
+                path,
+            }];
+            return Json(Preview {
+                import_session_id: session,
+                bundle_id: record.bundle_id,
+                expected_head_sha: head,
+                preview_digest: String::new(),
+                state: "NEEDS_REPAIR".into(),
+                summary: "התוצאה נשמרה באזור בדיקה, אך חסרים קבצים שהוצהרו. תקנו את התוצאה והעלו קובץ מתוקן.".into(),
+                actions: vec![],
+                conflicts: vec![],
+                findings,
+                decisions_markdown: None,
+                open_questions_json: None,
+                imported_questions: vec![],
+            })
+            .into_response();
         }
         Err(e) => return import_error(e),
     };
@@ -529,6 +586,7 @@ pub(crate) async fn preview(
         summary: plan.summary,
         actions,
         conflicts: vec![],
+        findings: vec![],
         decisions_markdown: plan.decisions_markdown,
         open_questions_json: plan.open_questions_json,
         imported_questions: plan.imported_questions,

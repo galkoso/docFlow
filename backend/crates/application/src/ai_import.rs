@@ -215,10 +215,24 @@ pub fn plan(
     let mut exported = HashMap::new();
     let mut exported_ids = HashSet::new();
     for file in &bundle.files {
-        if !exported_ids.insert(file.document_id.to_lowercase()) {
+        if !crate::draft::valid_document_id(&file.document_id)
+            || !safe_doc_path(&file.repository_path)
+            || !exported_ids.insert(file.document_id.to_lowercase())
+        {
             return Err(ImportError::InvalidIdentity);
         }
         exported.insert(file.document_id.as_str(), file);
+    }
+    let mut catalog_ids = HashSet::new();
+    let mut catalog_paths = HashSet::new();
+    for (id, path) in exported_catalog {
+        if !crate::draft::valid_document_id(id)
+            || !safe_doc_path(path)
+            || !catalog_ids.insert(id.to_lowercase())
+            || !catalog_paths.insert(path.to_lowercase())
+        {
+            return Err(ImportError::InvalidIdentity);
+        }
     }
     let mut acknowledged = HashSet::new();
     for id in result
@@ -239,12 +253,28 @@ pub fn plan(
     let mut live_by_id = HashMap::new();
     let mut live_paths = HashMap::new();
     for doc in current {
-        live_by_id.insert(doc.document_id.as_str(), doc);
-        live_paths.insert(doc.path.to_lowercase(), doc.document_id.as_str());
+        if !crate::draft::valid_document_id(&doc.document_id)
+            || !safe_doc_path(&doc.path)
+            || live_by_id.insert(doc.document_id.as_str(), doc).is_some()
+            || live_paths
+                .insert(doc.path.to_lowercase(), doc.document_id.as_str())
+                .is_some()
+        {
+            return Err(ImportError::InvalidIdentity);
+        }
     }
     let mut exported_text = HashMap::new();
+    let mut exported_paths = HashSet::new();
     for doc in exported_content {
-        exported_text.insert(doc.document_id.as_str(), doc);
+        if !crate::draft::valid_document_id(&doc.document_id)
+            || !safe_doc_path(&doc.path)
+            || exported_text
+                .insert(doc.document_id.as_str(), doc)
+                .is_some()
+            || !exported_paths.insert(doc.path.to_lowercase())
+        {
+            return Err(ImportError::InvalidIdentity);
+        }
     }
     let mut seen_ids = HashSet::new();
     let mut seen_paths = HashSet::new();
@@ -359,12 +389,17 @@ pub fn plan(
         {
             return Err(ImportError::InvalidPath);
         }
-        if !crate::draft::valid_document_id(&id)
-            || !safe_doc_path(&path)
-            || !seen_ids.insert(id.clone())
-            || !seen_paths.insert(path.to_lowercase())
-        {
+        if !crate::draft::valid_document_id(&id) || !safe_doc_path(&path) {
             return Err(ImportError::InvalidPath);
+        }
+        if !seen_ids.insert(id.clone()) || !seen_paths.insert(path.to_lowercase()) {
+            return Err(ImportError::InvalidPath);
+        }
+        if from_path
+            .as_deref()
+            .is_some_and(|source| !seen_paths.insert(source.to_lowercase()))
+        {
+            return Err(ImportError::InvalidChanges);
         }
         if action == 0
             && (exported.contains_key(id.as_str())
@@ -1101,6 +1136,142 @@ mod tests {
         assert_eq!(
             run(incomplete_order, files).unwrap_err(),
             ImportError::InvalidChanges
+        );
+    }
+
+    #[test]
+    fn rejects_colliding_rename_sources_and_destinations() {
+        let current = vec![
+            CurrentDocument {
+                document_id: "DOC-A".into(),
+                path: "docs/a.md".into(),
+                sha256: "d".repeat(64),
+                markdown: markdown("DOC-A", "A"),
+            },
+            CurrentDocument {
+                document_id: "DOC-B".into(),
+                path: "docs/b.md".into(),
+                sha256: "e".repeat(64),
+                markdown: markdown("DOC-B", "B"),
+            },
+        ];
+        let mut manifest = bundle();
+        manifest.files.push(BundleFile {
+            document_id: "DOC-B".into(),
+            repository_path: "docs/b.md".into(),
+            baseline_path: "baseline/docs/b.md".into(),
+            proposal_path: "proposal/proposed-docs/b.md".into(),
+            baseline_sha256: "f".repeat(64),
+            proposal_sha256: "e".repeat(64),
+        });
+        let exported = vec![
+            ExportedDocument {
+                document_id: "DOC-A".into(),
+                path: "docs/a.md".into(),
+                sha256: "d".repeat(64),
+                markdown: markdown("DOC-A", "A"),
+            },
+            ExportedDocument {
+                document_id: "DOC-B".into(),
+                path: "docs/b.md".into(),
+                sha256: "e".repeat(64),
+                markdown: markdown("DOC-B", "B"),
+            },
+        ];
+        let result = serde_json::json!({
+            "schema_version":"1.0", "bundle_id":manifest.bundle_id,
+            "export_head_sha":manifest.export_head_sha, "summary":"Rename documents",
+            "reviewed_document_ids":["DOC-A", "DOC-B"], "unreviewed_document_ids":[],
+            "open_questions_file":null
+        });
+        let operations = serde_json::json!({"operations":[
+            {"action":"rename", "from_path":"docs/a.md", "path":"docs/c.md", "document_id":"DOC-A", "expected_export_sha256":"d".repeat(64), "content_path":"files/docs/a.md", "reason":"Move A"},
+            {"action":"rename", "from_path":"docs/c.md", "path":"docs/b.md", "document_id":"DOC-B", "expected_export_sha256":"e".repeat(64), "content_path":"files/docs/b.md", "reason":"Move B"}
+        ]});
+        let files = HashMap::from([
+            (
+                "files/docs/a.md".into(),
+                markdown("DOC-A", "A").into_bytes(),
+            ),
+            (
+                "files/docs/b.md".into(),
+                markdown("DOC-B", "B").into_bytes(),
+            ),
+        ]);
+        assert_eq!(
+            plan(
+                &manifest,
+                &serde_json::to_vec(&result).unwrap(),
+                &serde_json::to_vec(&operations).unwrap(),
+                &files,
+                &current,
+                &exported,
+                &HashMap::from([
+                    ("DOC-A".into(), "docs/a.md".into()),
+                    ("DOC-B".into(), "docs/b.md".into()),
+                ]),
+            )
+            .unwrap_err(),
+            ImportError::InvalidChanges
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_live_or_exported_snapshot_identities() {
+        let current = vec![
+            CurrentDocument {
+                document_id: "DOC-A".into(),
+                path: "docs/a.md".into(),
+                sha256: "d".repeat(64),
+                markdown: markdown("DOC-A", "A"),
+            },
+            CurrentDocument {
+                document_id: "DOC-A".into(),
+                path: "docs/duplicate.md".into(),
+                sha256: "e".repeat(64),
+                markdown: markdown("DOC-A", "Duplicate"),
+            },
+        ];
+        let exported = vec![ExportedDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/a.md".into(),
+            sha256: "d".repeat(64),
+            markdown: markdown("DOC-A", "A"),
+        }];
+        assert_eq!(
+            plan(
+                &bundle(),
+                result(),
+                br#"{"operations":[]}"#,
+                &HashMap::new(),
+                &current,
+                &exported,
+                &HashMap::from([("DOC-A".into(), "docs/a.md".into())]),
+            )
+            .unwrap_err(),
+            ImportError::InvalidIdentity
+        );
+
+        let current = vec![current[0].clone()];
+        let mut duplicate_exported = exported.clone();
+        duplicate_exported.push(ExportedDocument {
+            document_id: "DOC-A".into(),
+            path: "docs/another.md".into(),
+            sha256: "d".repeat(64),
+            markdown: markdown("DOC-A", "A"),
+        });
+        assert_eq!(
+            plan(
+                &bundle(),
+                result(),
+                br#"{"operations":[]}"#,
+                &HashMap::new(),
+                &current,
+                &duplicate_exported,
+                &HashMap::from([("DOC-A".into(), "docs/a.md".into())]),
+            )
+            .unwrap_err(),
+            ImportError::InvalidIdentity
         );
     }
 

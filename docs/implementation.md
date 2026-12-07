@@ -142,7 +142,11 @@ real data is connected (DEC-01–15); this does not block local implementation.
   Planner regression tests reject duplicate document actions and case-insensitive
   destination-path collisions before a plan can be staged; the planner also rejects
   aggregate payloads above 10 MiB, individual Markdown files above 2 MiB and more
-  than 50 result files.
+  than 50 result files. Planner validation also rejects duplicate or malformed IDs and
+  paths in server-owned live/exported snapshots, case-insensitive catalog collisions,
+  and any result whose rename source overlaps another action's source or destination.
+  Focused planner regression tests cover duplicate snapshot identities and rename
+  collisions; application Clippy passes.
   A missing declared file is staged with a
   durable `IMPORT_FILE_MISSING` finding and its path. A Markdown document whose
   embedded ID differs from its declared action returns `INVALID_IMPORT_DOCUMENT`

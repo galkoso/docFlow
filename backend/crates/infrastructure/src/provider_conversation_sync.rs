@@ -159,13 +159,13 @@ impl ProviderConversationSync {
     }
 
     async fn complete(&self, lease: &Lease) -> Result<bool, sqlx::Error> {
-        let count = sqlx::query("UPDATE provider_conversation_sync SET state='WAITING',lease_owner=NULL,leased_until=NULL,next_at=clock_timestamp()+interval '60 seconds',synced_at=clock_timestamp(),updated_at=clock_timestamp() WHERE proposal_id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$3 AND leased_until>clock_timestamp()")
+        let count = sqlx::query("UPDATE provider_conversation_sync SET state='WAITING',lease_owner=NULL,leased_until=NULL,next_at=clock_timestamp()+interval '60 seconds',synced_at=clock_timestamp(),last_error=NULL,updated_at=clock_timestamp() WHERE proposal_id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$3 AND leased_until>clock_timestamp()")
             .bind(lease.proposal_id).bind(lease.worker).bind(lease.attempt).execute(&self.pool).await?.rows_affected();
         Ok(count == 1)
     }
 
     async fn defer(&self, lease: &Lease) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE provider_conversation_sync SET state='WAITING',lease_owner=NULL,leased_until=NULL,next_at=clock_timestamp()+make_interval(secs=>least(900,30*attempts)),updated_at=clock_timestamp() WHERE proposal_id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$3 AND leased_until>clock_timestamp()")
+        sqlx::query("UPDATE provider_conversation_sync SET state='WAITING',lease_owner=NULL,leased_until=NULL,next_at=clock_timestamp()+make_interval(secs=>least(900,30*attempts)),last_error='PROVIDER_UNAVAILABLE',updated_at=clock_timestamp() WHERE proposal_id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$3 AND leased_until>clock_timestamp()")
             .bind(lease.proposal_id).bind(lease.worker).bind(lease.attempt).execute(&self.pool).await?;
         Ok(())
     }

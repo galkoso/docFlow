@@ -16,6 +16,16 @@ pub struct ProviderConversationComment {
     pub source: &'static str,
 }
 
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProviderConversationSyncStatus {
+    pub state: String,
+    pub attempts: i32,
+    pub next_at: String,
+    pub synced_at: Option<String>,
+    pub last_error: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

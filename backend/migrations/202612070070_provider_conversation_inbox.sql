@@ -8,6 +8,7 @@ CREATE TABLE provider_conversation_sync (
   leased_until timestamptz,
   next_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   synced_at timestamptz,
+  last_error text CHECK(last_error IS NULL OR last_error IN ('PROVIDER_UNAVAILABLE')),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   CHECK((state='RUNNING' AND lease_owner IS NOT NULL AND leased_until IS NOT NULL)

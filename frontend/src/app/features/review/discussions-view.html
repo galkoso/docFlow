@@ -39,6 +39,26 @@
     <div class="actions"><button (click)="this.page()" [disabled]="sending()">לדיונים האחרונים</button>
       @if (page.next_after) {<button (click)="this.page(page.next_after)" [disabled]="sending()">דיונים קודמים</button>}</div>
   }
+  <details>
+    <summary>תגובות שהגיעו מ־GitHub · אינן אישורי סקירה</summary>
+    <p>תגובות אלה מוצגות לקריאה בלבד עם זהות המקור. הן אינן יוצרות דיון פנימי, אינן פותרות חסמים ואינן מעניקות הרשאת סוקר.</p>
+    <button type="button" (click)="loadProviderComments()" [disabled]="providerCommentsLoading()">טעינת תגובות מהספק</button>
+    @if (providerSyncStatus(); as sync) {
+      <p role="status">סנכרון GitHub: {{ sync.last_error ? 'הסנכרון האחרון נכשל; ניסיון חוזר יתבצע אוטומטית' : sync.synced_at ? 'עודכן ' + (sync.synced_at | date:'dd/MM/yyyy HH:mm:ss') : 'ממתין לסנכרון ראשון' }} · ניסיונות: {{ sync.attempts }}</p>
+      @if (sync.last_error) {<p role="alert">לא ניתן לקרוא תגובות כרגע. המערכת תנסה שוב; תגובות פנימיות נשארות זמינות.</p>}
+    }
+    @if (providerCommentsLoading()) {<p role="status">טוענים תגובות מהספק…</p>}
+    @if (providerCommentsError()) {<p role="alert">{{ providerCommentsError() }}</p>}
+    @if (providerComments(); as externalComments) {
+      @if (!externalComments.length) {<p>אין תגובות ספק שנקלטו עבור ה־PR המקושר.</p>}
+      <ol class="comments">@for (comment of externalComments; track comment.provider_comment_id) {
+        <li><p><strong>{{ comment.author }}</strong> · <bdi>GitHub</bdi> ·
+          <time [attr.datetime]="comment.created_at" [title]="comment.created_at">{{ comment.created_at | date:'dd/MM/yyyy HH:mm:ss' }}</time>
+          @if (comment.updated_at !== comment.created_at) {<span> · נערכה <time [attr.datetime]="comment.updated_at">{{ comment.updated_at | date:'dd/MM/yyyy HH:mm:ss' }}</time></span>}
+        </p><p class="message" dir="auto">{{ comment.body }}</p></li>
+      }</ol>
+    }
+  </details>
   @if (reading()) {<p role="status">טוענים הודעות…</p>}
   @if (comments(); as page) {
     <article aria-labelledby="selected-discussion-title"><h3 id="selected-discussion-title">הדיון הנבחר</h3>

@@ -1,5 +1,6 @@
 :host { display: block; min-width: 0; margin-block: 1.5rem; }
 section, article, form { min-width: 0; border: 1px solid #c7d2df; border-radius: .6rem; padding: 1rem; margin-block: 1rem; }
+details { min-width: 0; }
 article, form { background: #f8fafc; }
 button, select, input, textarea { font: inherit; max-width: 100%; }
 button { padding: .5rem .75rem; min-height: 2.75rem; cursor: pointer; white-space: normal; }

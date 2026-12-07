@@ -4,6 +4,15 @@ type Timestamp = sqlx::types::chrono::DateTime<sqlx::types::chrono::Utc>;
 type ProviderCommentRecord = (i64, String, String, String, Timestamp, Timestamp);
 
 #[derive(FromRow)]
+struct ProviderSyncStatusRow {
+    state: String,
+    attempts: i32,
+    next_at: Timestamp,
+    synced_at: Option<Timestamp>,
+    last_error: Option<String>,
+}
+
+#[derive(FromRow)]
 struct ReadScope {
     #[sqlx(flatten)]
     scope: Scope,
@@ -203,6 +212,44 @@ impl Comment {
 }
 
 impl PgDiscussions {
+    pub async fn provider_conversation_sync_status(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+    ) -> Result<
+        specspace_application::discussion::read::ProviderConversationSyncStatus,
+        DiscussionStoreError,
+    > {
+        if actor.is_nil() || proposal.is_nil() {
+            return Err(DiscussionStoreError::Invalid);
+        }
+        let mut tx = self.transaction().await?;
+        let _ = read_scope(&mut tx, actor, proposal).await?;
+        let row: Option<ProviderSyncStatusRow> = sqlx::query_as(
+            "SELECT state,attempts,next_at,synced_at,last_error FROM provider_conversation_sync WHERE proposal_id=$1",
+        )
+        .bind(proposal)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let row = row.unwrap_or_else(|| ProviderSyncStatusRow {
+            state: "WAITING".into(),
+            attempts: 0,
+            next_at: sqlx::types::chrono::Utc::now(),
+            synced_at: None,
+            last_error: None,
+        });
+        Ok(
+            specspace_application::discussion::read::ProviderConversationSyncStatus {
+                state: row.state,
+                attempts: row.attempts,
+                next_at: row.next_at.to_rfc3339(),
+                synced_at: row.synced_at.map(|value| value.to_rfc3339()),
+                last_error: row.last_error,
+            },
+        )
+    }
+
     pub async fn provider_conversation_comments(
         &self,
         actor: Uuid,

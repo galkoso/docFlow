@@ -3874,9 +3874,8 @@ Checkboxes represent verified work only.
   comment history and return the existing provider comment instead of posting it
   again. Marker injection in caller content is rejected. Transport tests cover
   paging and duplicate-safe replay; all 62 Git adapter tests and strict adapter
-  Clippy pass. Durable synchronization with site discussion revisions/outbox,
-  provider reply ingestion, retry UI, and ensuring provider replies never affect
-  reviewer authority remain open.
+  Clippy pass. Durable synchronization with the site discussion outbox and
+  provider reply ingestion are implemented in separate worker stages below.
 
 - Durable outbound discussion delivery (AC-14, GIT-07; partial): migration 069
   adds a separate lease-fenced dispatch journal for site-authored OPEN/REPLY
@@ -3887,8 +3886,8 @@ Checkboxes represent verified work only.
   because the provider adapter reconciles the outbox marker. Lifecycle/review
   state is untouched. The migration-backed discussion integration case passes,
   the workspace check passes, and strict Clippy passes for application,
-  infrastructure and API crates. Provider reply ingestion, delivery status/retry
-  UI, edit synchronization and end-to-end worker acceptance remain open.
+  infrastructure and API crates. Outbound delivery status/retry UI, edit
+  synchronization and end-to-end worker acceptance remain open.
 
 - Provider conversation ingestion (GIT-07; partial): migration 070 adds a
   separately leased poll schedule and provider-comment inbox keyed by provider
@@ -3896,8 +3895,10 @@ Checkboxes represent verified work only.
   excludes comments carrying the site outbox marker, persists edits by provider
   update time, and retries failed reads with bounded backoff. A proposal-scoped
   read endpoint applies existing discussion authorization and labels records as
-  GitHub-originated. The migration-backed test verifies duplicate polling,
-  marker filtering, and that provider replies create neither internal discussion
-  revisions nor official reviews. The workspace check passes. Displaying these
-  records in the Angular discussion view, surfacing importer health/retry status,
-  and broader worker failure/lease tests remain open.
+  GitHub-originated. The Angular discussion view displays them as read-only with
+  author and source attribution. A status endpoint and the UI show attempt count,
+  last successful sync, and automatic retry state. The migration-backed test
+  verifies duplicate polling, marker filtering, and that provider replies create
+  neither internal discussion revisions nor official reviews. The targeted API
+  check, frontend discussion tests, and production build pass. Broader worker
+  failure/lease tests and outbound delivery retry visibility remain open.

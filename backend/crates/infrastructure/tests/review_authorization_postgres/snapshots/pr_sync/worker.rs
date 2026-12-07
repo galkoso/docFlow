@@ -321,6 +321,14 @@ async fn provider_conversation_import_is_deduplicated_and_excludes_site_outbox_e
         .provider_conversation_comments(f.owner, f.proposal)
         .await
         .unwrap();
+    let sync_status = PgDiscussions::new(pool.clone())
+        .provider_conversation_sync_status(f.owner, f.proposal)
+        .await
+        .unwrap();
+    assert_eq!(sync_status.state, "WAITING");
+    assert_eq!(sync_status.attempts, 1);
+    assert!(sync_status.synced_at.is_some());
+    assert_eq!(sync_status.last_error, None);
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].provider_comment_id, 601);
     assert_eq!(visible[0].author, "reviewer-example");

@@ -9,6 +9,8 @@ export type DiscussionComment = components['schemas']['DiscussionComment'];
 export type OpenDiscussion = components['schemas']['OpenThreadRequest'];
 export type DiscussionAction = components['schemas']['ThreadMutationRequest'];
 export type DiscussionRecorded = components['schemas']['DiscussionRecorded'];
+export type ProviderConversationComment = components['schemas']['ProviderConversationComment'];
+export type ProviderConversationSyncStatus = components['schemas']['ProviderConversationSyncStatus'];
 export type DiscussionIntent = { kind: 'open'; body: Readonly<OpenDiscussion> }
   | { kind: 'action'; thread: string; body: Readonly<DiscussionAction> };
 
@@ -17,6 +19,12 @@ export class DiscussionApi {
   private readonly http = inject(HttpClient);
   threads(actor: string, proposal: string, after?: string) {
     return this.http.get<DiscussionThreads>(this.root(proposal), { headers: this.actor(actor), params: after ? { after } : {} });
+  }
+  providerComments(actor: string, proposal: string) {
+    return this.http.get<ProviderConversationComment[]>(`/api/v1/proposals/${encodeURIComponent(proposal)}/provider-comments`, { headers: this.actor(actor) });
+  }
+  providerCommentsStatus(actor: string, proposal: string) {
+    return this.http.get<ProviderConversationSyncStatus>(`/api/v1/proposals/${encodeURIComponent(proposal)}/provider-comments/status`, { headers: this.actor(actor) });
   }
   comments(actor: string, proposal: string, thread: string, version?: number, after?: string) {
     return this.http.get<DiscussionComments>(`${this.root(proposal)}/${encodeURIComponent(thread)}`, {

@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Subscription, timeout } from 'rxjs';
 import {
   DiscussionApi, type DiscussionAction, type DiscussionComment, type DiscussionComments, type DiscussionIntent,
-  type DiscussionThread, type DiscussionThreads, type OpenDiscussion,
+  type DiscussionThread, type DiscussionThreads, type OpenDiscussion, type ProviderConversationComment, type ProviderConversationSyncStatus,
 } from '../../core/api/discussion-api';
 import { ReviewApi, type ReviewBookDocument, type ReviewDocuments, type ReviewSnapshot } from '../../core/api/review-api';
 import type { ComparisonChange } from '../../core/api/comparison-api';
@@ -44,9 +44,15 @@ export class DiscussionsView implements OnDestroy {
   private detailRead?: Subscription;
   private write?: Subscription;
   private bookRead?: Subscription;
+  private providerRead?: Subscription;
+  private providerStatusRead?: Subscription;
   private readonly bookData = signal<ReviewDocuments | null>(null);
   readonly bookLoading = signal(false);
   readonly bookError = signal('');
+  readonly providerComments = signal<ProviderConversationComment[] | null>(null);
+  readonly providerCommentsLoading = signal(false);
+  readonly providerCommentsError = signal('');
+  readonly providerSyncStatus = signal<ProviderConversationSyncStatus | null>(null);
   readonly book = computed(() => this.owns(this.owner, this.epoch) ? this.bookData() : null);
   private timer?: ReturnType<typeof setInterval>;
   private readonly now = signal(Date.now());
@@ -114,6 +120,35 @@ export class DiscussionsView implements OnDestroy {
         this.bookLoading.set(false); if (this.denied(e)) { this.rejectAccess(); return; }
         this.bookError.set('לא ניתן לטעון את מסמכי הספר כרגע.');
       },
+    });
+  }
+  loadProviderComments(): void {
+    const scope = this.owner, epoch = this.epoch;
+    if (!this.owns(scope, epoch)) return;
+    this.providerRead?.unsubscribe(); this.providerComments.set(null); this.providerCommentsLoading.set(true); this.providerCommentsError.set('');
+    this.providerRead = this.api.providerComments(scope!.actor, scope!.proposal).pipe(timeout(20000)).subscribe({
+      next: comments => {
+        if (!this.owns(scope, epoch)) return;
+        this.providerCommentsLoading.set(false);
+        if (!Array.isArray(comments) || comments.length > 1000 || comments.some(c => !Number.isSafeInteger(c.provider_comment_id) || c.provider_comment_id < 1 || !c.provider_comment_node_id || !c.author || typeof c.body !== 'string' || c.source !== 'github' || !Number.isFinite(Date.parse(c.created_at)) || !Number.isFinite(Date.parse(c.updated_at))) || new Set(comments.map(c => c.provider_comment_id)).size !== comments.length) {
+          this.providerCommentsError.set('תגובות הספק אינן תואמות למבנה הצפוי.'); return;
+        }
+        this.providerComments.set(comments);
+      },
+      error: e => {
+        if (!this.owns(scope, epoch)) return;
+        this.providerCommentsLoading.set(false); if (this.denied(e)) { this.rejectAccess(); return; }
+        this.providerCommentsError.set('לא ניתן לטעון תגובות מהספק כרגע.');
+      },
+    });
+    this.providerStatusRead?.unsubscribe(); this.providerSyncStatus.set(null);
+    this.providerStatusRead = this.api.providerCommentsStatus(scope!.actor, scope!.proposal).pipe(timeout(20000)).subscribe({
+      next: status => {
+        if (!this.owns(scope, epoch)) return;
+        if (!['WAITING', 'RUNNING'].includes(status.state) || !Number.isSafeInteger(status.attempts) || status.attempts < 0 || !Number.isFinite(Date.parse(status.next_at)) || status.synced_at != null && !Number.isFinite(Date.parse(status.synced_at)) || status.last_error != null && status.last_error !== 'PROVIDER_UNAVAILABLE') return;
+        this.providerSyncStatus.set(status);
+      },
+      error: e => { if (this.owns(scope, epoch) && this.denied(e)) this.rejectAccess(); },
     });
   }
   bookHref(entry: ReviewBookDocument): string | null {
@@ -288,9 +323,10 @@ export class DiscussionsView implements OnDestroy {
   }
   private clear(): void {
     ++this.listGeneration; ++this.detailGeneration; ++this.writeGeneration;
-    this.listRead?.unsubscribe(); this.detailRead?.unsubscribe(); this.write?.unsubscribe(); clearInterval(this.timer);
+    this.listRead?.unsubscribe(); this.detailRead?.unsubscribe(); this.write?.unsubscribe(); this.providerRead?.unsubscribe(); this.providerStatusRead?.unsubscribe(); clearInterval(this.timer);
     ++this.bookGeneration; this.bookRead?.unsubscribe(); this.bookData.set(null); this.bookLoading.set(false); this.bookError.set('');
     this.list.set(null); this.detail.set(null); this.selected.set(null); this.draft.set(null); this.pending.set(null); this.body.set('');
+    this.providerComments.set(null); this.providerCommentsLoading.set(false); this.providerCommentsError.set(''); this.providerSyncStatus.set(null);
     this.loading.set(false); this.reading.set(false); this.sending.set(false); this.retryUntil.set(0); this.error.set(''); this.message.set('');
   }
   ngOnDestroy(): void { this.clear(); }

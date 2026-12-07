@@ -27,6 +27,10 @@ pub fn routes() -> Router<AppState> {
             get(provider_comments),
         )
         .route(
+            "/api/v1/proposals/{proposal}/provider-comments/status",
+            get(provider_comments_status),
+        )
+        .route(
             "/api/v1/proposals/{proposal}/threads/{thread}",
             get(comments),
         )
@@ -57,6 +61,31 @@ pub(crate) async fn provider_comments(
         .await
     {
         Ok(comments) => Json(comments).into_response(),
+        Err(error) => failure(error),
+    }
+}
+
+#[utoipa::path(get,path="/api/v1/proposals/{proposal}/provider-comments/status",operation_id="proposalProviderCommentsStatus",security(("sessionCookie"=[])),
+    params(("proposal"=Uuid,Path),("X-Expected-Actor"=Uuid,Header)),
+    responses((status=200,body=specspace_application::discussion::read::ProviderConversationSyncStatus),(status=400,body=ErrorBody),(status=401,body=ErrorBody),(status=404,body=ErrorBody),(status=503,body=ErrorBody)))]
+pub(crate) async fn provider_comments_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+) -> Response {
+    let actor = match identity(&state, &headers, false).await {
+        Ok(value) => value,
+        Err(error) => return error.into_response(),
+    };
+    let Ok(Path(proposal)) = path else {
+        return proposals::invalid_query();
+    };
+    match state
+        .discussions
+        .provider_conversation_sync_status(actor, proposal)
+        .await
+    {
+        Ok(status) => Json(status).into_response(),
         Err(error) => failure(error),
     }
 }

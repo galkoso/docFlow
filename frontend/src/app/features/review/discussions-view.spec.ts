@@ -73,6 +73,24 @@ describe('Discussion UI', () => {
     view.beginBook(reviewDocuments(product).documents[0]); expect(view.draft()).toBeNull(); view.beginOpen();
     view.body.set('General note'); expect(view.canSend()).toBe(true); http.expectNone(r => r.method === 'POST');
   });
+  it('shows provider replies as read-only source-labelled information', async () => {
+    const { fixture, view, http } = await create();
+    view.loadProviderComments();
+    const request = http.expectOne(`/api/v1/proposals/${proposal}/provider-comments`);
+    expect(request.request.method).toBe('GET');
+    expect(request.request.headers.get('X-Expected-Actor')).toBe(product);
+    request.flush([{ provider_comment_id: 601, provider_comment_node_id: 'ISSUE_COMMENT_601', author: 'external-reviewer',
+      body: 'Provider reply only', created_at: '2026-11-20T12:00:00Z', updated_at: '2026-11-20T12:00:00Z', source: 'github' }]);
+    http.expectOne(`/api/v1/proposals/${proposal}/provider-comments/status`).flush({ state: 'WAITING', attempts: 1,
+      next_at: '2026-11-20T12:01:00Z', synced_at: '2026-11-20T12:00:00Z', last_error: null });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('אינן אישורי סקירה');
+    expect(fixture.nativeElement.textContent).toContain('external-reviewer');
+    expect(fixture.nativeElement.textContent).toContain('Provider reply only');
+    expect(view.providerComments()?.[0].provider_comment_id).toBe(601);
+    expect(view.providerSyncStatus()?.attempts).toBe(1);
+    expect(http.match(r => r.method === 'POST')).toHaveLength(0);
+  });
   it('rejects foreign book metadata, cancels old pages and purges book drafts on scoped denial', async () => {
     const { view, http } = await create(); view.loadBook(20); const old = http.expectOne(r => r.url === documents);
     view.loadBook(); expect(old.cancelled).toBe(true); http.expectOne(r => r.url === documents).flush(reviewDocuments(actor));

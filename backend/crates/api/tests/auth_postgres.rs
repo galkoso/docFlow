@@ -1214,6 +1214,82 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .unwrap();
     assert_eq!(rejected_schema_writes, (0, 0, 0, 0));
 
+    for (invalid_identity, field) in [
+        (
+            {
+                let mut result = result.clone();
+                result["bundle_id"] = serde_json::Value::String(Uuid::new_v4().to_string());
+                result
+            },
+            "bundle_id",
+        ),
+        (
+            {
+                let mut result = result.clone();
+                result["export_head_sha"] = serde_json::Value::String("f".repeat(64));
+                result
+            },
+            "export_head_sha",
+        ),
+    ] {
+        let invalid_identity_upload = zip_entries(&[
+            (
+                "result.json",
+                serde_json::to_string(&invalid_identity).unwrap().as_bytes(),
+            ),
+            (
+                "changes.json",
+                serde_json::to_string(&changes).unwrap().as_bytes(),
+            ),
+            ("files/docs/a.md", proposed.as_bytes()),
+            ("files/docs/b.md", proposed_b.as_bytes()),
+            ("files/docs/c.md", created_c.as_bytes()),
+            (
+                "open-questions.json",
+                serde_json::to_string(&open_questions).unwrap().as_bytes(),
+            ),
+            ("decisions.md", decisions.as_bytes()),
+        ]);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!(
+                        "/api/v1/proposals/{proposal}/exports/{}/imports",
+                        ticket.bundle_id
+                    ))
+                    .header(
+                        "Cookie",
+                        format!("specspace-session={}", credentials.session_cookie_value()),
+                    )
+                    .header("X-Expected-Actor", actor.to_string())
+                    .header("Origin", "http://localhost:4200")
+                    .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                    .header("Content-Type", "application/zip")
+                    .body(Body::from(invalid_identity_upload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{field}"
+        );
+        let body: serde_json::Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(body["error"]["code"], "INVALID_IMPORT_IDENTITY", "{field}");
+    }
+    let rejected_identity_sessions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ai_import_sessions WHERE proposal_id=$1")
+            .bind(proposal)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rejected_identity_sessions, 0);
+
     let extra_file_upload = zip_entries(&[
         (
             "result.json",

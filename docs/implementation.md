@@ -122,6 +122,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   `result.json` and change operations are rejected rather than silently ignored.
   The authenticated upload route rejects an unknown top-level `changes.json` field
   as `INVALID_IMPORT_RESULT` before creating a session, operation, job or outbox event.
+  Results with a different `bundle_id` or `export_head_sha` return
+  `INVALID_IMPORT_IDENTITY` before session creation.
   Planner regression tests reject duplicate document actions and case-insensitive
   destination-path collisions before a plan can be staged.
   A missing declared file is staged with a

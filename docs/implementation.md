@@ -166,11 +166,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
   Development reviewers and submits the same proposal for review. It verifies
   the proposal ID and branch remain stable, main is unchanged, and the review job
   is queued against the latest head/configuration/policy versions.
-- [ ] Folder upload alternative, repair report, expiry/revocation and download authorization.
-  The authenticated folder endpoint accepts the same valid result as ZIP and returns
-  the existing applied session on replay. A distinct folder result now creates a
-  fresh READY session, returns its two-action preview, and applies both selected
-  actions in one expected-head commit; authorized signed-link delivery remains open.
+- [x] Folder upload alternative, repair report, expiry/revocation and download authorization.
+  The authenticated folder endpoint accepts a folder-staged two-update result,
+  creates a fresh READY session, returns its two-action preview, and applies both
+  selected actions in one expected-head commit.
   An expired staged session is hidden from preview before cleanup; the cleanup journal then
   removes its private object and marks the session EXPIRED while retaining its
   durable record. The export download route rejects an unassigned same-organization
@@ -180,8 +179,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   bytes. PostgreSQL route coverage also ages a completed export, verifies download
   is denied, removes its private object, and checks the retained EXPIRED manifest,
   audit event and outbox event. The ordinary test run continues to use in-memory
-  storage; configure `SPECSPACE_TEST_LIVE_OBJECT_STORAGE=1` plus the local S3
-  environment to exercise Garage.
+  storage; the Garage-backed signed-link path is covered when
+  `SPECSPACE_TEST_LIVE_OBJECT_STORAGE=1` and local S3 credentials are configured.
 
 ## Stage 4 — hardening and pilot
 

@@ -78,10 +78,10 @@ describe('Proposal editor page', () => {
     const recovery = () => http.expectOne(request => request.method === 'GET' && request.url.endsWith('/draft'));
     const rich = () => fixture.debugElement.query(By.directive(RichEditor))?.componentInstance as RichEditor | undefined;
     fixture.detectChanges();
-    async function opened(value: EditorSource = source, buffers: object[] = []) {
+    async function opened(value: EditorSource = source, buffers: object[] = [], draftContext = context) {
       const request = load(); expect(request.request.params.get('commit')).toBe(sha);
       expect(request.request.headers.get('X-Expected-Actor')).toBe(profile()?.user_id);
-      request.flush(value); recovery().flush({ context, buffers }); fixture.detectChanges(); await fixture.whenStable();
+      request.flush(value); recovery().flush({ context: draftContext, buffers }); fixture.detectChanges(); await fixture.whenStable();
     }
     return { fixture, page, http, load, recovery, opened, rich, profile, logoutEpoch, session, navigate, query, guard: () => logoutGuard() };
   }
@@ -412,6 +412,19 @@ describe('Proposal editor page', () => {
     expect(harness.routeNativeElement?.textContent).not.toContain('יש שינויים שטרם נשמרו');
     expect(TestBed.inject(Router).url).toContain('DOC-OTHER');
     harness.fixture.destroy(); http.verify();
+  });
+
+  it('disables server-recovery exit when policy forbids recovery while retaining download and cancel', async () => {
+    const { fixture, page, http, opened } = await create();
+    await opened(source, [], { ...context, can_store_recovery: false });
+    page.sourceMode(); page.sourceChanged(markdown + '\nlocal only');
+    const decision = page.canLeaveRoute(); fixture.detectChanges();
+    const dialog = fixture.nativeElement.querySelector('[role="dialog"]') as HTMLElement;
+    const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button')];
+    expect(buttons.find(button => button.textContent?.includes('עותק התאוששות'))?.disabled).toBe(true);
+    expect(buttons.find(button => button.textContent?.includes('הורדת עותק'))?.disabled).toBe(false);
+    page.chooseExit('cancel'); expect(await decision).toBe(false);
+    fixture.destroy(); http.verify();
   });
 
   it('cancels an older refresh before the verified source is installed', async () => {

@@ -22,7 +22,7 @@
       @if (exitChoiceError()) {<p role="alert">{{ exitChoiceError() }}</p>}
       <div class="actions">
         <button (click)="chooseExit('git')" [disabled]="git.pending() || recovery.pending() || recovery.choiceRequired() || !editable() || brokenRich()">שמירה ב־Git ואז מעבר</button>
-        <button (click)="chooseExit('recovery')" [disabled]="recovery.pending() || git.pending() || recovery.choiceRequired()">שמירת עותק התאוששות ואז מעבר</button>
+        <button (click)="chooseExit('recovery')" [disabled]="recovery.pending() || git.pending() || recovery.choiceRequired() || !recovery.context()?.can_store_recovery || !recovery.context()?.retention_days">שמירת עותק התאוששות ואז מעבר</button>
         <button (click)="downloadExitCopy()">הורדת עותק מקומי ואז מעבר</button>
         <button (click)="chooseExit('cancel')">ביטול מעבר</button>
       </div>

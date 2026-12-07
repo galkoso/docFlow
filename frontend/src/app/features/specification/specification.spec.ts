@@ -5,7 +5,14 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { SessionState } from '../../core/auth/session-state';
-import { Specification } from './specification';
+import { boundedSearchQuery, Specification } from './specification';
+
+describe('boundedSearchQuery', () => {
+  it('limits Unicode code points rather than UTF-16 code units', () => {
+    expect(boundedSearchQuery(`${'a'.repeat(199)}🌍tail`)).toBe(`${'a'.repeat(199)}🌍`);
+    expect(Array.from(boundedSearchQuery('🌍'.repeat(201))).length).toBe(200);
+  });
+});
 
 describe('Authorized reader page', () => {
   it('restores a proposal, version and document URL with private links, identity labels and logout disposal', async () => {

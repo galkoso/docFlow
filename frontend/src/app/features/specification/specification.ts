@@ -11,6 +11,10 @@ import { ChapterViewport } from './chapter-viewport';
 import { FindState } from './find-state';
 import type { SearchHit } from './render-model';
 
+export function boundedSearchQuery(query: string): string {
+  return Array.from(query).slice(0, 200).join('');
+}
+
 @Component({
   selector: 'app-specification',
   imports: [DatePipe, RouterLink, DocumentRenderer, ChapterViewport],
@@ -135,7 +139,7 @@ export class Specification implements OnDestroy {
     target?.focus({ preventScroll: true });
   }
   updateQuery(query: string, input?: HTMLInputElement) {
-    const bounded = Array.from(query).slice(0, 200).join('');
+    const bounded = boundedSearchQuery(query);
     if (input && input.value !== bounded) input.value = bounded;
     this.find.search(bounded);
     void this.router.navigate([], { relativeTo: this.route, queryParams: { q: bounded || null }, queryParamsHandling: 'merge', replaceUrl: true });

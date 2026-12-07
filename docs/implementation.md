@@ -40,7 +40,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] Full-snapshot literal search, normalization and UTF-16 source maps (AC-02).
   The reader now enforces FIND-08's 200-character limit by Unicode code point at
   input time, matching the API limit while treating supplementary characters as
-  one character. The Angular production build passes.
+  one character. A focused boundary test covers BMP and supplementary characters;
+  the Angular production build passes.
 - [ ] Proposal list/create/workspace, branch validation and idempotency (AC-03).
 
 ## Stage 2 — editing and review

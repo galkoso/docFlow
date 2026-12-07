@@ -611,6 +611,36 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
         )
         .await;
     assert!(matches!(other, Err(BundleExportError::NotFound)));
+    let staged_before_policy_change = store
+        .stage_import(
+            f.actor,
+            f.proposal,
+            ticket.bundle_id,
+            None,
+            &"2".repeat(64),
+            "specspace/imports/policy-change.zip",
+            &f.head,
+            serde_json::json!([]),
+        )
+        .await
+        .unwrap();
+    assert!(!staged_before_policy_change.1);
+    store
+        .set_preview(
+            staged_before_policy_change.0,
+            f.actor,
+            &"3".repeat(64),
+            serde_json::json!([]),
+        )
+        .await
+        .unwrap();
+    assert!(
+        store
+            .import_session(f.actor, f.proposal, staged_before_policy_change.0)
+            .await
+            .unwrap()
+            .is_some()
+    );
     sqlx::query(
         "UPDATE organizations SET policy_version=policy_version+1 WHERE id=(SELECT organization_id FROM proposals WHERE id=$1)",
     )
@@ -621,6 +651,13 @@ async fn import_sessions_bind_scope_and_replay_previously_applied_result(pool: P
     assert!(
         store
             .import_bundle(f.actor, f.proposal, ticket.bundle_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .import_session(f.actor, f.proposal, staged_before_policy_change.0)
             .await
             .unwrap()
             .is_none()

@@ -1407,8 +1407,10 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(replay["replayed"], true);
 
     let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let mut fresh_folder_result = result.clone();
+    fresh_folder_result["summary"] = serde_json::Value::String("Fresh folder-staged review".into());
     let folder_upload = serde_json::json!({
-        "result_json": encode(serde_json::to_string(&result).unwrap().as_bytes()),
+        "result_json": encode(serde_json::to_string(&fresh_folder_result).unwrap().as_bytes()),
         "changes_json": encode(serde_json::to_string(&changes).unwrap().as_bytes()),
         "files": {
             "files/docs/a.md": encode(proposed.as_bytes()),
@@ -1439,8 +1441,8 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         )
         .await
         .unwrap();
-    assert_eq!(folder_response.status(), StatusCode::OK);
-    let folder_replay: serde_json::Value = serde_json::from_slice(
+    assert_eq!(folder_response.status(), StatusCode::ACCEPTED);
+    let folder_staged: serde_json::Value = serde_json::from_slice(
         &folder_response
             .into_body()
             .collect()
@@ -1449,8 +1451,40 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .to_bytes(),
     )
     .unwrap();
-    assert_eq!(folder_replay["import_session_id"], session);
-    assert_eq!(folder_replay["replayed"], true);
+    assert_ne!(folder_staged["import_session_id"], session);
+    assert_eq!(folder_staged["state"], "READY");
+    assert_eq!(folder_staged["replayed"], false);
+
+    let folder_session = folder_staged["import_session_id"].as_str().unwrap();
+    let folder_preview_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{folder_session}"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(folder_preview_response.status(), StatusCode::OK);
+    let folder_preview: serde_json::Value = serde_json::from_slice(
+        &folder_preview_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(folder_preview["state"], "READY");
+    assert_eq!(folder_preview["actions"].as_array().unwrap().len(), 2);
 
     sqlx::query("UPDATE organizations SET external_ai_export_enabled=false WHERE id=$1")
         .bind(organization)

@@ -127,8 +127,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] Manual and external-model paths work within the same proposal (AC-06).
 - [ ] Folder upload alternative, repair report, expiry/revocation and download authorization.
   The authenticated folder endpoint accepts the same valid result as ZIP and returns
-  the existing applied session on replay; a fresh folder-staged session and the
-  remaining lifecycle/download cases still need coverage.
+  the existing applied session on replay. A distinct folder result now creates a
+  fresh READY session and returns its two-action preview; repair report, expiry/
+  revocation and download authorization lifecycle cases remain open.
 
 ## Stage 4 — hardening and pilot
 

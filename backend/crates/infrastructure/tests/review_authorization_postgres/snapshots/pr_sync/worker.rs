@@ -1,10 +1,17 @@
 use super::*;
 use specspace_application::pr_sync::{PrProviderError, PrProviderFactory, PrSyncIntent};
+use specspace_application::{
+    discussion::{OpenThreadRequest, ThreadOrigin},
+    pr_conversations::PrConversationProviderFactory,
+};
 use specspace_git_adapter::pull_requests::{
-    PullRequest, PullRequestContent, PullRequestError, PullRequestListing, PullRequestNumber,
-    PullRequestPage, PullRequestProvider, PullRequestScope, PullRequestState,
+    PullRequest, PullRequestComment, PullRequestCommentContent, PullRequestCommentListing,
+    PullRequestContent, PullRequestConversationProvider, PullRequestError, PullRequestListing,
+    PullRequestNumber, PullRequestPage, PullRequestProvider, PullRequestScope, PullRequestState,
 };
 use specspace_infrastructure::{
+    discussion_provider_sync::{DiscussionProviderSync, DiscussionProviderSyncWork},
+    discussions::PgDiscussions,
     pr_sync::PrSyncResolution,
     pr_sync_worker::{PrSyncWork, PrSyncWorker},
 };
@@ -86,6 +93,171 @@ async fn saved_review_publication_dispatches_and_synchronizes_a_draft_without_ma
             .await
             .unwrap();
     assert_eq!(current, ("IN_REVIEW".into(), Some(snapshot.snapshot_id)));
+}
+
+struct ConversationProvider {
+    comments: Mutex<Vec<PullRequestComment>>,
+}
+#[async_trait]
+impl PullRequestConversationProvider for ConversationProvider {
+    async fn pull_request_comments(
+        &self,
+        _: &PullRequestScope,
+        _: PullRequestNumber,
+        _: PullRequestPage,
+    ) -> Result<PullRequestCommentListing, PullRequestError> {
+        Ok(PullRequestCommentListing {
+            items: self
+                .comments
+                .lock()
+                .unwrap()
+                .iter()
+                .map(copy_comment)
+                .collect(),
+            next: None,
+        })
+    }
+    async fn create_pull_request_comment(
+        &self,
+        scope: &PullRequestScope,
+        number: PullRequestNumber,
+        content: &PullRequestCommentContent,
+    ) -> Result<PullRequestComment, PullRequestError> {
+        assert_eq!(scope.repository_id(), 42);
+        assert_eq!(scope.branch().as_str(), "change/review-scope");
+        assert_eq!(number.get(), 9);
+        let now = chrono::Utc::now();
+        let comment = PullRequestComment {
+            id: 501,
+            node_id: "ISSUE_COMMENT_501".into(),
+            author: "specspace[bot]".into(),
+            body: format!("{}\n\n{}", content.body(), content.marker()),
+            created_at: now,
+            updated_at: now,
+        };
+        self.comments.lock().unwrap().push(copy_comment(&comment));
+        Ok(comment)
+    }
+}
+fn copy_comment(comment: &PullRequestComment) -> PullRequestComment {
+    PullRequestComment {
+        id: comment.id,
+        node_id: comment.node_id.clone(),
+        author: comment.author.clone(),
+        body: comment.body.clone(),
+        created_at: comment.created_at,
+        updated_at: comment.updated_at,
+    }
+}
+struct ConversationFactory {
+    repository: Uuid,
+    provider: Arc<ConversationProvider>,
+}
+#[async_trait]
+impl PrConversationProviderFactory for ConversationFactory {
+    async fn pr_conversation_provider_bound(
+        &self,
+        binding: &RepositoryBinding,
+    ) -> Result<Arc<dyn PullRequestConversationProvider>, PrProviderError> {
+        assert_eq!(binding.repository, self.repository);
+        assert_eq!((binding.remote_id, binding.installation_id), (42, 7));
+        Ok(self.provider.clone())
+    }
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn discussion_provider_dispatch_delivers_once_and_audits_the_exact_comment(pool: PgPool) {
+    let (f, source, _, _event) = publication(&pool).await;
+    let journal = Arc::new(PgPrSync::new(pool.clone()));
+    let dispatch =
+        specspace_infrastructure::pr_sync::PrSyncDispatcher::new(journal.clone(), site());
+    let specspace_infrastructure::pr_sync::PrDispatchWork::Enqueued(_, job) =
+        dispatch.run_once().await.unwrap()
+    else {
+        panic!("expected publication dispatch");
+    };
+    let prs = Arc::new(Provider::new(pool.clone()));
+    let factory = Arc::new(WorkerFactory {
+        source,
+        prs: prs.clone(),
+        repository: f.repository,
+    });
+    let worker =
+        PrSyncWorker::new(journal, factory.clone(), factory, Duration::from_secs(30)).unwrap();
+    assert_eq!(
+        worker.run_once().await.unwrap(),
+        PrSyncWork::Completed(job, PrSyncResolution::Synced)
+    );
+
+    let version: i64 = sqlx::query_scalar("SELECT version FROM proposals WHERE id=$1")
+        .bind(f.proposal)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let store = PgDiscussions::new(pool.clone());
+    let body = "Site authored comment with exact text 🦀";
+    let opened = store
+        .admit_open(
+            f.owner,
+            f.proposal,
+            OpenThreadRequest {
+                request_id: Uuid::new_v4(),
+                origin: ThreadOrigin::Proposal {
+                    expected_proposal_version: version,
+                },
+                blocking: false,
+                body: body.into(),
+            },
+        )
+        .await
+        .unwrap();
+    let specspace_infrastructure::discussions::OpenAdmissionResult::Ready(admission) = opened
+    else {
+        panic!("expected discussion admission");
+    };
+    let thread = store.complete_open(&admission, None).await.unwrap();
+
+    let provider = Arc::new(ConversationProvider {
+        comments: Mutex::new(vec![]),
+    });
+    let conversation_factory = Arc::new(ConversationFactory {
+        repository: f.repository,
+        provider: provider.clone(),
+    });
+    let sync = DiscussionProviderSync::new(pool.clone(), conversation_factory);
+    let provider_event: Uuid =
+        sqlx::query_scalar("SELECT event_id FROM discussion_revisions WHERE id=$1")
+            .bind(thread.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        sync.run_once().await.unwrap(),
+        DiscussionProviderSyncWork::Delivered(provider_event)
+    );
+    assert_eq!(provider.comments.lock().unwrap().len(), 1);
+    assert_eq!(
+        provider.comments.lock().unwrap()[0].body,
+        format!("{body}\n\n<!-- specspace-outbox:{provider_event} -->")
+    );
+    let status: (String, String, Option<i64>) = sqlx::query_as("SELECT state,reason,provider_comment_id FROM discussion_provider_dispatch WHERE event_id=$1")
+        .bind(provider_event).fetch_one(&pool).await.unwrap();
+    assert_eq!(status, ("DELIVERED".into(), "DELIVERED".into(), Some(501)));
+    let audit: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE action='DISCUSSION_PROVIDER_DELIVERED' AND entity_id=$1")
+        .bind(thread.thread_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(audit, 1);
+    assert_eq!(
+        sync.run_once().await.unwrap(),
+        DiscussionProviderSyncWork::Idle
+    );
+    assert_eq!(provider.comments.lock().unwrap().len(), 1);
+    let reviews: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM official_reviews WHERE proposal_id=$1")
+            .bind(f.proposal)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(reviews, 0);
 }
 struct Provider {
     pool: PgPool,

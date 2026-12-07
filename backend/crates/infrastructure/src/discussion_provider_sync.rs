@@ -25,7 +25,8 @@ pub enum DiscussionProviderSyncError {
     Unavailable,
 }
 impl From<sqlx::Error> for DiscussionProviderSyncError {
-    fn from(_: sqlx::Error) -> Self {
+    fn from(error: sqlx::Error) -> Self {
+        tracing::error!(error=?error, "discussion provider dispatch database error");
         Self::Unavailable
     }
 }
@@ -148,7 +149,7 @@ impl DiscussionProviderSync {
             .execute(&mut *tx)
             .await?;
         let candidate: Option<Candidate> = sqlx::query_as(
-            "SELECT e.id,e.organization_id,e.entity_id,d.thread_id,d.id,d.actor_id,t.repository_id,t.remote_id,t.installation_id,t.branch,b.pr_number,d.body,coalesce(x.attempts,0) FROM outbox e JOIN discussion_revisions d ON d.event_id=e.id JOIN discussion_threads t ON t.id=d.thread_id AND t.organization_id=d.organization_id AND t.proposal_id=d.proposal_id JOIN proposal_pull_requests b ON b.proposal_id=d.proposal_id AND b.organization_id=d.organization_id AND b.repository_id=t.repository_id AND b.branch=t.branch LEFT JOIN discussion_provider_dispatch x ON x.event_id=e.id WHERE e.event_type='DISCUSSION_CHANGED' AND d.kind IN ('OPEN','REPLY') AND d.body IS NOT NULL AND (x.event_id IS NULL OR (x.state='WAITING' AND x.next_at<=clock_timestamp()) OR (x.state='RUNNING' AND x.leased_until<=clock_timestamp())) ORDER BY coalesce(x.next_at,x.leased_until,e.created_at),e.created_at,e.id FOR UPDATE OF e SKIP LOCKED LIMIT 1",
+            "SELECT e.id AS event_id,e.organization_id,e.entity_id AS proposal_id,d.thread_id,d.id AS revision_id,d.actor_id,t.repository_id,t.remote_id,t.installation_id,t.branch,b.pr_number,d.body,coalesce(x.attempts,0) AS attempts FROM outbox e JOIN discussion_revisions d ON d.event_id=e.id JOIN discussion_threads t ON t.id=d.thread_id AND t.organization_id=d.organization_id AND t.proposal_id=d.proposal_id JOIN proposal_pull_requests b ON b.proposal_id=d.proposal_id AND b.organization_id=d.organization_id AND b.repository_id=t.repository_id AND b.branch=t.branch LEFT JOIN discussion_provider_dispatch x ON x.event_id=e.id WHERE e.event_type='DISCUSSION_CHANGED' AND d.kind IN ('OPEN','REPLY') AND d.body IS NOT NULL AND (x.event_id IS NULL OR (x.state='WAITING' AND x.next_at<=clock_timestamp()) OR (x.state='RUNNING' AND x.leased_until<=clock_timestamp())) ORDER BY coalesce(x.next_at,x.leased_until,e.created_at),e.created_at,e.id FOR UPDATE OF e SKIP LOCKED LIMIT 1",
         )
         .fetch_optional(&mut *tx)
         .await?;

@@ -1215,6 +1215,73 @@ mod tests {
             Err(ImportError::Conflict(_))
         ));
     }
+
+    #[test]
+    fn rejects_duplicate_action_identities_and_case_insensitive_destinations() {
+        let files = HashMap::from([(
+            "files/docs/a.md".into(),
+            markdown("DOC-A", "Changed").into_bytes(),
+        )]);
+        let duplicate_id = serde_json::json!({
+            "operations": [
+                {
+                    "action": "update",
+                    "path": "docs/a.md",
+                    "document_id": "DOC-A",
+                    "expected_export_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                    "content_path": "files/docs/a.md",
+                    "reason": "Update the document"
+                },
+                {
+                    "action": "delete",
+                    "path": "docs/a.md",
+                    "document_id": "DOC-A",
+                    "expected_export_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                    "reason": "Remove the document"
+                }
+            ]
+        });
+        assert_eq!(
+            run(duplicate_id, files).unwrap_err(),
+            ImportError::InvalidPath
+        );
+
+        let case_collision = serde_json::json!({
+            "operations": [
+                {
+                    "action": "create",
+                    "path": "docs/new-section.md",
+                    "document_id": "DOC-B",
+                    "expected_export_sha256": null,
+                    "content_path": "files/docs/b.md",
+                    "reason": "Add a new section"
+                },
+                {
+                    "action": "create",
+                    "path": "docs/NEW-SECTION.md",
+                    "document_id": "DOC-C",
+                    "expected_export_sha256": null,
+                    "content_path": "files/docs/c.md",
+                    "reason": "Add another section"
+                }
+            ]
+        });
+        let files = HashMap::from([
+            (
+                "files/docs/b.md".into(),
+                markdown("DOC-B", "B").into_bytes(),
+            ),
+            (
+                "files/docs/c.md".into(),
+                markdown("DOC-C", "C").into_bytes(),
+            ),
+        ]);
+        assert_eq!(
+            run(case_collision, files).unwrap_err(),
+            ImportError::InvalidPath
+        );
+    }
+
     #[test]
     fn merges_disjoint_line_edits_but_reports_overlapping_edits() {
         let base = "a\nb\nc\n";

@@ -120,6 +120,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   with a bad source SHA returns `IMPORT_HASH_MISMATCH`. All three are rejected
   before creating an import session. Unit coverage also confirms unknown fields in
   `result.json` and change operations are rejected rather than silently ignored.
+  Planner regression tests reject duplicate document actions and case-insensitive
+  destination-path collisions before a plan can be staged.
   A missing declared file is staged with a
   durable `IMPORT_FILE_MISSING` finding and its path. A Markdown document whose
   embedded ID differs from its declared action returns `INVALID_IMPORT_DOCUMENT`

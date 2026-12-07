@@ -38,6 +38,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] PostgreSQL schema, migrations, operation journal, audit and outbox.
 - [ ] Commit-pinned catalog, continuous book and historical views (AC-01).
 - [ ] Full-snapshot literal search, normalization and UTF-16 source maps (AC-02).
+  The reader now enforces FIND-08's 200-character limit by Unicode code point at
+  input time, matching the API limit while treating supplementary characters as
+  one character. The Angular production build passes.
 - [ ] Proposal list/create/workspace, branch validation and idempotency (AC-03).
 
 ## Stage 2 — editing and review

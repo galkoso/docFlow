@@ -134,9 +134,11 @@ export class Specification implements OnDestroy {
     this.findReturnFocus = undefined;
     target?.focus({ preventScroll: true });
   }
-  updateQuery(query: string) {
-    this.find.search(query);
-    void this.router.navigate([], { relativeTo: this.route, queryParams: { q: query || null }, queryParamsHandling: 'merge', replaceUrl: true });
+  updateQuery(query: string, input?: HTMLInputElement) {
+    const bounded = Array.from(query).slice(0, 200).join('');
+    if (input && input.value !== bounded) input.value = bounded;
+    this.find.search(bounded);
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { q: bounded || null }, queryParamsHandling: 'merge', replaceUrl: true });
   }
   findKey(event: KeyboardEvent) {
     if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {

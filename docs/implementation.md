@@ -15,7 +15,9 @@ all edge cases in section 22. The supplied requirements remain authoritative.
   paths, stable and nested IDs, and protected HTML. Unsupported blocks remain inert
   and cannot be deleted through rich transactions. Browser IME/RTL and visual layout
   acceptance remain open.
-- [ ] GitHub App feasibility: atomic commits, branches, PRs, required-check enforcement.
+- [ ] GitHub App feasibility against a live installation: atomic commits, branches,
+  PRs and required-check configuration. Provider contract and deterministic/mock
+  execution paths are implemented, but live installation acceptance remains open.
 - [x] 20MiB book search including content outside the rendered DOM at the API layer.
   Release-mode authenticated HTTP acceptance indexed 20 MiB across 1,000 documents,
   returned 8,000 literal matches to six concurrent readers, and verified warm
@@ -34,7 +36,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   discovery/JWKS/token provider, provisions the Reader profile, and proves callback
   state replay cannot mint another session. Real identity-provider configuration
   and physical browser login acceptance remain open.
-- [ ] Git provider contract and GitHub App implementation.
+- [x] Git provider contract and GitHub App implementation (live installation
+  acceptance remains open).
 - [ ] PostgreSQL schema, migrations, operation journal, audit and outbox.
 - [ ] Commit-pinned catalog, continuous book and historical views (AC-01).
 - [ ] Full-snapshot literal search, normalization and UTF-16 source maps (AC-02).
@@ -226,7 +229,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] The app shell shows an offline/local-view notice and explicitly says saves
   are not considered complete without network connectivity (E-S16).
 - [ ] Complete section 23 technical tests and section 22 edge-case coverage.
-- [ ] Load measurements: 20MiB, 1,000 documents, six concurrent editors.
+- [ ] Load measurements: the 20MiB / 1,000-document authenticated HTTP and indexed
+  search benchmarks passed with six concurrent readers. Six concurrent editor
+  writes and large-diff responsiveness remain unmeasured.
 - [ ] Failure drills: provider races/timeouts, crash recovery, outbox and webhook replay.
 - [ ] Backup/restore exercise, retention, telemetry, resource quotas and deployment docs.
 - [ ] Security review: XSS, CSRF, resource access, archives, secrets and provider privileges.

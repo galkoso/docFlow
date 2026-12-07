@@ -113,7 +113,15 @@ real data is connected (DEC-01–15); this does not block local implementation.
   duplicate delivery is replayed without another poll. A distinct older push event
   only wakes a fresh provider sample; it cannot apply the event's old `after` SHA or
   rewind the synchronized proposal refs.
-- [ ] Remaining restoration provider synchronization and recovery drills (AC-15).
+- [x] Restoration provider synchronization (AC-15): the worker pins current main,
+  verifies the source merge is reachable, creates and rereads the exact branch,
+  rechecks its head before writing, reconciles uncertain commits by operation
+  receipt, verifies the resulting tree and branch reachability, and completes the
+  durable journal only after provider evidence matches.
+- [ ] End-to-end provider recovery drills for restoration, including branch/commit
+  races and crash boundaries (AC-15); current PostgreSQL acceptance exercises the
+  durable journal recovery path, while these provider workflow scenarios remain
+  unverified.
 - [x] Durable PLANNED/IMPLEMENTED/RELEASED decisions with domain-qualified
   Product/Development reviewer attestations, HTTPS evidence references, replay
   protection, audit/outbox and stale-snapshot invalidation (AC-20 partial).

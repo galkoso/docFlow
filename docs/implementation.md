@@ -103,7 +103,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
   returns `IMPORT_VALIDATION_FAILED` before creating a Git operation or moving the
   branch head. A missing declared file returns a `NEEDS_REPAIR` preview with its
   durable code/path finding and no apply actions; the Angular proposal page renders
-  the repair report and suppresses apply.
+  the repair report and suppresses apply. Uploading a corrected result from the same
+  bundle creates a new import session linked to the repairable session; its findings
+  are empty and its preview is READY with the expected actions. The focused
+  PostgreSQL AI import route suite passes (3 tests).
 - API staging-route coverage verifies malformed/truncated ZIP, ZIP-slip,
   case-insensitive duplicate names, policy-file entries, symlink entries and high
   compression ratio payloads return `INVALID_IMPORT_ARCHIVE` without creating

@@ -1163,6 +1163,106 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(repair_preview["actions"].as_array().unwrap().len(), 0);
     assert_eq!(repair_preview["preview_digest"], "");
 
+    let mut repaired_result = result.clone();
+    repaired_result["summary"] = serde_json::Value::String("Repaired missing import file".into());
+    let repaired_upload = zip_entries(&[
+        (
+            "result.json",
+            serde_json::to_string(&repaired_result).unwrap().as_bytes(),
+        ),
+        (
+            "changes.json",
+            serde_json::to_string(&changes).unwrap().as_bytes(),
+        ),
+        ("files/docs/a.md", proposed.as_bytes()),
+        ("files/docs/b.md", proposed_b.as_bytes()),
+        (
+            "open-questions.json",
+            serde_json::to_string(&open_questions).unwrap().as_bytes(),
+        ),
+        ("decisions.md", decisions.as_bytes()),
+    ]);
+    let repaired_stage_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(repaired_upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(repaired_stage_response.status(), StatusCode::ACCEPTED);
+    let repaired_stage: serde_json::Value = serde_json::from_slice(
+        &repaired_stage_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let repaired_session = repaired_stage["import_session_id"].as_str().unwrap();
+    assert_ne!(repaired_session, missing_file_session);
+    let predecessor: Option<Uuid> =
+        sqlx::query_scalar("SELECT predecessor_id FROM ai_import_sessions WHERE id=$1")
+            .bind(Uuid::parse_str(repaired_session).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        predecessor,
+        Some(Uuid::parse_str(missing_file_session).unwrap())
+    );
+    assert_eq!(repaired_stage["findings"].as_array().unwrap().len(), 0);
+    let repaired_preview_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{repaired_session}"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(repaired_preview_response.status(), StatusCode::OK);
+    let repaired_preview: serde_json::Value = serde_json::from_slice(
+        &repaired_preview_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(repaired_preview["state"], "READY");
+    assert_eq!(repaired_preview["actions"].as_array().unwrap().len(), 2);
+    assert!(
+        !repaired_preview["preview_digest"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+
     let wrong_document_id = proposed.replacen("document_id: DOC-A", "document_id: DOC-X", 1);
     let wrong_id_upload = zip_entries(&[
         (
@@ -1274,7 +1374,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(staged_repair_sessions, 1);
+    assert_eq!(staged_repair_sessions, 2);
 
     let staged_response = app
         .clone()

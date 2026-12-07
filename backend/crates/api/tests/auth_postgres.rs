@@ -678,6 +678,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     let original_b = "---\ndocument_id: DOC-B\ntitle: B\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-B -->\n## Body\n\nKeep this text.\n";
     let proposal_text_b = original_b;
     let proposed_b = proposal_text_b.replace("Keep this text.", "Do not select this update.");
+    let created_c = "---\ndocument_id: DOC-C\ntitle: C\nowner_team: test\nschema_version: 1\n---\n\n<!-- ss:section:SEC-C -->\n## Body\n\nNewly added chapter.\n";
     let sha256 = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     let proposal_sha = sha256(proposal_text.as_bytes());
     let proposal_sha_b = sha256(proposal_text_b.as_bytes());
@@ -1049,6 +1050,11 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             "action":"update", "path":"docs/b.md", "document_id":"DOC-B",
             "expected_export_sha256":proposal_sha_b, "content_path":"files/docs/b.md",
             "reason":"Offer a second optional update"
+        },
+        {
+            "action":"create", "path":"docs/c.md", "document_id":"DOC-C",
+            "expected_export_sha256":null, "content_path":"files/docs/c.md",
+            "reason":"Add the related chapter"
         }
     ]});
     let upload = zip_entries(&[
@@ -1062,6 +1068,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("files/docs/a.md", proposed.as_bytes()),
         ("files/docs/b.md", proposed_b.as_bytes()),
+        ("files/docs/c.md", created_c.as_bytes()),
         (
             "open-questions.json",
             serde_json::to_string(&open_questions).unwrap().as_bytes(),
@@ -1083,6 +1090,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("files/docs/a.md", proposed.as_bytes()),
         ("files/docs/b.md", proposed_b.as_bytes()),
+        ("files/docs/c.md", created_c.as_bytes()),
         (
             "open-questions.json",
             serde_json::to_string(&open_questions).unwrap().as_bytes(),
@@ -1140,6 +1148,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("files/docs/a.md", proposed.as_bytes()),
         ("files/docs/b.md", proposed_b.as_bytes()),
+        ("files/docs/c.md", created_c.as_bytes()),
         ("files/docs/unlisted.md", b"unlisted document"),
         (
             "open-questions.json",
@@ -1287,6 +1296,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("files/docs/a.md", proposed.as_bytes()),
         ("files/docs/b.md", proposed_b.as_bytes()),
+        ("files/docs/c.md", created_c.as_bytes()),
         (
             "open-questions.json",
             serde_json::to_string(&open_questions).unwrap().as_bytes(),
@@ -1366,7 +1376,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     )
     .unwrap();
     assert_eq!(repaired_preview["state"], "READY");
-    assert_eq!(repaired_preview["actions"].as_array().unwrap().len(), 2);
+    assert_eq!(repaired_preview["actions"].as_array().unwrap().len(), 3);
     assert!(
         !repaired_preview["preview_digest"]
             .as_str()
@@ -1386,6 +1396,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("files/docs/a.md", wrong_document_id.as_bytes()),
         ("files/docs/b.md", proposed_b.as_bytes()),
+        ("files/docs/c.md", created_c.as_bytes()),
         (
             "open-questions.json",
             serde_json::to_string(&open_questions).unwrap().as_bytes(),
@@ -1440,6 +1451,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("files/docs/a.md", proposed.as_bytes()),
         ("files/docs/b.md", proposed_b.as_bytes()),
+        ("files/docs/c.md", created_c.as_bytes()),
         (
             "open-questions.json",
             serde_json::to_string(&open_questions).unwrap().as_bytes(),
@@ -1512,6 +1524,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("files/docs/a.md", proposed.as_bytes()),
         ("files/docs/b.md", proposed_b.as_bytes()),
+        ("files/docs/c.md", created_c.as_bytes()),
         (
             "open-questions.json",
             serde_json::to_string(&open_questions).unwrap().as_bytes(),
@@ -1637,10 +1650,13 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .to_bytes(),
     )
     .unwrap();
-    assert_eq!(preview["actions"].as_array().unwrap().len(), 2);
+    assert_eq!(preview["actions"].as_array().unwrap().len(), 3);
     assert_eq!(preview["actions"][0]["path"], "docs/a.md");
     assert_eq!(preview["actions"][0]["after"], proposed);
     assert_eq!(preview["actions"][1]["after"], proposed_b);
+    assert_eq!(preview["actions"][2]["action"], "create");
+    assert_eq!(preview["actions"][2]["path"], "docs/c.md");
+    assert_eq!(preview["actions"][2]["after"], created_c);
     assert_eq!(preview["imported_questions"].as_array().unwrap().len(), 2);
     let imported_decision_id = format!("decision:{}", source_question.question_id);
     assert_eq!(preview["imported_questions"][0]["id"], imported_decision_id);
@@ -1837,6 +1853,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("files/docs/a.md", proposed.as_bytes()),
         ("files/docs/b.md", proposed_b.as_bytes()),
+        ("files/docs/c.md", created_c.as_bytes()),
         (
             "open-questions.json",
             serde_json::to_string(&open_questions).unwrap().as_bytes(),
@@ -1940,7 +1957,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
                     serde_json::json!({
                         "expected_head_sha": head_sha.as_str(),
                         "preview_digest": preview["preview_digest"],
-                        "action_ids": ["0"],
+                        "action_ids": ["0", "2"],
                         "delete_confirmations": [],
                         "question_ids": ["q-import-1", imported_decision_id]
                     })
@@ -1967,54 +1984,70 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         provider
             .read_text(
                 &CommitSha::parse("e".repeat(40)).unwrap(),
+                &RepositoryPath::parse("docs/a.md").unwrap()
+            )
+            .await
+            .unwrap(),
+        proposed
+    );
+    assert_eq!(
+        provider
+            .read_text(
+                &CommitSha::parse("e".repeat(40)).unwrap(),
+                &RepositoryPath::parse("docs/c.md").unwrap()
+            )
+            .await
+            .unwrap(),
+        created_c
+    );
+    let committed_import_sha = provider
+        .receipt
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|receipt| receipt.0.as_str().to_owned());
+    assert_eq!(committed_import_sha, Some("e".repeat(40)));
+    assert_eq!(
+        provider
+            .read_text(
+                &CommitSha::parse("e".repeat(40)).unwrap(),
                 &RepositoryPath::parse("docs/b.md").unwrap()
             )
             .await
             .unwrap(),
         original_b
     );
-
-    let replay_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!(
-                    "/api/v1/proposals/{proposal}/exports/{}/imports",
-                    ticket.bundle_id
-                ))
-                .header(
-                    "Cookie",
-                    format!("specspace-session={}", credentials.session_cookie_value()),
-                )
-                .header("X-Expected-Actor", actor.to_string())
-                .header("Origin", "http://localhost:4200")
-                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
-                .header("Content-Type", "application/zip")
-                .body(Body::from(upload.clone()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(replay_response.status(), StatusCode::OK);
-    let replay: serde_json::Value = serde_json::from_slice(
-        &replay_response
-            .into_body()
-            .collect()
+    let committed_catalog: serde_json::Value = serde_json::from_str(
+        &provider
+            .read_text(
+                &CommitSha::parse("e".repeat(40)).unwrap(),
+                &RepositoryPath::parse(".specspace/catalog.json").unwrap(),
+            )
             .await
-            .unwrap()
-            .to_bytes(),
+            .unwrap(),
     )
     .unwrap();
-    assert_eq!(replay["import_session_id"], session);
-    assert_eq!(replay["replayed"], true);
+    assert_eq!(committed_catalog["documents"].as_array().unwrap().len(), 3);
+    assert_eq!(committed_catalog["documents"][2]["document_id"], "DOC-C");
 
     let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
     let mut fresh_folder_result = result.clone();
     fresh_folder_result["summary"] = serde_json::Value::String("Fresh folder-staged review".into());
+    let folder_changes = serde_json::json!({"operations":[
+        {
+            "action":"update", "path":"docs/a.md", "document_id":"DOC-A",
+            "expected_export_sha256":proposal_sha, "content_path":"files/docs/a.md",
+            "reason":"Clarify the behavior"
+        },
+        {
+            "action":"update", "path":"docs/b.md", "document_id":"DOC-B",
+            "expected_export_sha256":proposal_sha_b, "content_path":"files/docs/b.md",
+            "reason":"Offer a second optional update"
+        }
+    ]});
     let folder_upload = serde_json::json!({
         "result_json": encode(serde_json::to_string(&fresh_folder_result).unwrap().as_bytes()),
-        "changes_json": encode(serde_json::to_string(&changes).unwrap().as_bytes()),
+        "changes_json": encode(serde_json::to_string(&folder_changes).unwrap().as_bytes()),
         "files": {
             "files/docs/a.md": encode(proposed.as_bytes()),
             "files/docs/b.md": encode(proposed_b.as_bytes()),

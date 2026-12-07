@@ -138,15 +138,16 @@ real data is connected (DEC-01–15); this does not block local implementation.
   staging; missing authentication and invalid CSRF are also rejected. These are
   route-level negative cases. Disabling external export policy also blocks replay
   of the previously applied bundle. The remaining AC-17 validation matrix is open.
-- [ ] Result preview, partial selections, product decisions and atomic apply (AC-08).
-  One-document staging, preview and provider-backed apply are verified end to end:
-  the expected-head commit is receipt/tree checked, the proposal advances, audit and
-  outbox records finalize, and main remains unchanged. A selected external question
-  and a selected `decisions.md` suggestion are persisted with import-session
-  provenance in the same finalize transaction; the source product question remains
-  unchanged and the imported decision stays pending. The route fixture offers two
-  document updates and proves both selection modes: selecting one leaves the other
-  unchanged, while selecting both applies them in one additional commit.
+- [x] Result preview, partial selections, product decisions and atomic apply (AC-08).
+  The authenticated PostgreSQL route test now stages and previews a result with two
+  document updates and a new chapter. It applies the first update and the create
+  action while leaving the second update unselected, then verifies the new chapter
+  and catalog entry are committed, the unselected document is unchanged, and main
+  remains unchanged. The provider receipt/tree is checked and the proposal, audit,
+  and outbox records finalize. A selected external question and a `decisions.md`
+  suggestion are persisted with import-session provenance in the same finalize
+  transaction; the source product question remains unchanged and the imported
+  decision stays pending. Focused PostgreSQL AI-import route test passes.
 - [x] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
   The import planner now has a plan-level test proving a stale AI edit to one line
   preserves an independent live edit to another; overlapping same-line edits still

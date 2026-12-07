@@ -129,7 +129,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   The authenticated folder endpoint accepts the same valid result as ZIP and returns
   the existing applied session on replay. A distinct folder result now creates a
   fresh READY session and returns its two-action preview; repair report, expiry/
-  revocation and download authorization lifecycle cases remain open.
+  revocation and download authorization lifecycle cases remain open. An expired
+  staged session is now hidden from preview immediately, even before private-object
+  cleanup runs.
 
 ## Stage 4 — hardening and pilot
 

@@ -1486,6 +1486,42 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(folder_preview["state"], "READY");
     assert_eq!(folder_preview["actions"].as_array().unwrap().len(), 2);
 
+    let mut expiry_tx = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE ai_import_sessions DISABLE TRIGGER ai_import_session_update")
+        .execute(&mut *expiry_tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE ai_import_sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+    )
+    .bind(Uuid::parse_str(folder_session).unwrap())
+    .execute(&mut *expiry_tx)
+    .await
+    .unwrap();
+    sqlx::query("ALTER TABLE ai_import_sessions ENABLE TRIGGER ai_import_session_update")
+        .execute(&mut *expiry_tx)
+        .await
+        .unwrap();
+    expiry_tx.commit().await.unwrap();
+    let expired_preview_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{folder_session}"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(expired_preview_response.status(), StatusCode::NOT_FOUND);
+
     sqlx::query("UPDATE organizations SET external_ai_export_enabled=false WHERE id=$1")
         .bind(organization)
         .execute(&pool)

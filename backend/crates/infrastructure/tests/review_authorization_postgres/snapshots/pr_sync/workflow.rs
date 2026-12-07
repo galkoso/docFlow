@@ -407,7 +407,7 @@ async fn uncertain_restoration_commit_recovery_requeues_and_replays_same_journal
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn repository_lock_rejects_duplicate_acquisition_without_losing_first_merge(pool: PgPool) {
+async fn repository_lock_rejects_distinct_merge_admission_before_provider_reads(pool: PgPool) {
     let (f, lifecycle, _, observer) = setup_observer(&pool, true).await;
     lifecycle.mode.store(13, Ordering::SeqCst);
     sqlx::query("UPDATE memberships SET role='MAINTAINER' WHERE organization_id=$1 AND user_id=$2")

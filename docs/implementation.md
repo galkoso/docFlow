@@ -134,7 +134,11 @@ real data is connected (DEC-01–15); this does not block local implementation.
   removes its private object and marks the session EXPIRED while retaining its
   durable record. The export download route rejects an unassigned same-organization
   Reader and a revoked policy before storage signing; authorized signed-link
-  delivery and provider expiry remain unverified in the API fixture.
+  delivery now passes an opt-in integration path against local Garage: the API
+  returns a 900-second SigV4 URL and fetching it returns the exact private archive
+  bytes. The ordinary test run continues to use in-memory storage; configure
+  `SPECSPACE_TEST_LIVE_OBJECT_STORAGE=1` plus the local S3 environment to exercise
+  Garage. Provider expiry behavior remains unverified.
 
 ## Stage 4 — hardening and pilot
 

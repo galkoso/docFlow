@@ -724,7 +724,15 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         .unwrap();
     export_zip.write_all(proposal_text_b.as_bytes()).unwrap();
     let export_bytes = export_zip.finish().unwrap().into_inner();
-    let objects = Arc::new(MemoryBundleObjects(Mutex::new(HashMap::new())));
+    let live_storage = (std::env::var("SPECSPACE_TEST_LIVE_OBJECT_STORAGE").as_deref() == Ok("1"))
+        .then(|| {
+            specspace_infrastructure::bundle_storage::BundleStorage::from_environment()
+                .expect("live object-storage test requires configured S3-compatible credentials")
+        });
+    let objects: Arc<dyn BundleObjectStore> = live_storage
+        .as_ref()
+        .map(|storage| Arc::new(storage.clone()) as Arc<dyn BundleObjectStore>)
+        .unwrap_or_else(|| Arc::new(MemoryBundleObjects(Mutex::new(HashMap::new()))));
     let journal = PgAiBundles::new(pool.clone());
     let ticket = journal
         .reserve(
@@ -745,7 +753,10 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         "specspace/exports/{}/{}.zip",
         organization, ticket.bundle_id
     );
-    objects.put(&export_key, export_bytes).await.unwrap();
+    objects
+        .put(&export_key, export_bytes.clone())
+        .await
+        .unwrap();
     let manifest = BundleManifest {
         bundle_id: ticket.bundle_id,
         ..manifest
@@ -800,7 +811,11 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     let mut state = AppState::new(pool.clone());
     state.cookies = CookiePolicy::new("http://localhost:4200", true).unwrap();
     state.configure_book_source(Arc::new(SnapshotSource(provider.clone())));
-    state.configure_bundle_objects_for_tests(objects.clone());
+    if let Some(storage) = live_storage.as_ref() {
+        state.configure_bundle_storage(storage.clone());
+    } else {
+        state.configure_bundle_objects_for_tests(objects.clone());
+    }
     let credentials = SessionStore::new(pool.clone())
         .mint(actor, 3600)
         .await
@@ -848,6 +863,46 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         .await
         .unwrap();
     assert_eq!(reader_download.status(), StatusCode::NOT_FOUND);
+    if live_storage.is_some() {
+        let authorized_download = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!(
+                        "/api/v1/proposals/{proposal}/exports/{}/download",
+                        ticket.bundle_id
+                    ))
+                    .header(
+                        "Cookie",
+                        format!("specspace-session={}", credentials.session_cookie_value()),
+                    )
+                    .header("X-Expected-Actor", actor.to_string())
+                    .header("Origin", "http://localhost:4200")
+                    .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(authorized_download.status(), StatusCode::OK);
+        let signed: serde_json::Value = serde_json::from_slice(
+            &authorized_download
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(signed["expires_in_seconds"], 900);
+        let signed_url = signed["url"].as_str().unwrap();
+        assert!(signed_url.contains("X-Amz-Signature="));
+        assert!(signed_url.contains("X-Amz-Expires=900"));
+        let downloaded = reqwest::get(signed_url).await.unwrap();
+        assert_eq!(downloaded.status(), reqwest::StatusCode::OK);
+        assert_eq!(downloaded.bytes().await.unwrap().as_ref(), export_bytes);
+    }
 
     let result = serde_json::json!({
         "schema_version":"1.0", "bundle_id":ticket.bundle_id,

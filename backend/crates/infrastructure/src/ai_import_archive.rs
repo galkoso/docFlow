@@ -144,7 +144,12 @@ mod tests {
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         for (name, content) in entries {
             writer
-                .start_file(*name, SimpleFileOptions::default())
+                .start_file(
+                    *name,
+                    SimpleFileOptions::default()
+                        .compression_method(zip::CompressionMethod::Deflated)
+                        .compression_level(Some(6)),
+                )
                 .unwrap();
             writer.write_all(content).unwrap();
         }
@@ -221,6 +226,63 @@ mod tests {
             decode(&writer.finish().unwrap().into_inner()).unwrap_err(),
             ArchiveError::UnsupportedEntry
         );
+    }
+
+    #[test]
+    fn enforces_declared_import_archive_limits_and_path_bounds() {
+        let path_at_depth_limit = format!("files/docs/{}.md", "a/".repeat(7) + "b");
+        assert!(safe_name(&path_at_depth_limit));
+        let path_over_depth_limit = format!("files/docs/{}.md", "a/".repeat(8) + "b");
+        assert!(!safe_name(&path_over_depth_limit));
+        assert!(safe_name(&format!("files/docs/{}.md", "a".repeat(226))));
+        assert!(!safe_name(&format!("files/docs/{}.md", "a".repeat(227))));
+
+        let content = vec![b'x'; 2 * 1024 * 1024];
+        let mut oversized_entry = zip_stored(&[
+            ("result.json", b"{}"),
+            ("changes.json", b"{}"),
+            ("files/docs/large.md", &content),
+        ]);
+        assert!(oversized_entry.len() <= MAX_COMPRESSED);
+        let local = oversized_entry
+            .windows(4)
+            .position(|window| window == b"PK\x03\x04")
+            .unwrap();
+        let central = oversized_entry
+            .windows(4)
+            .position(|window| window == b"PK\x01\x02")
+            .unwrap();
+        oversized_entry[local + 22..local + 26]
+            .copy_from_slice(&((MAX_UNCOMPRESSED + 1) as u32).to_le_bytes());
+        oversized_entry[local + 18..local + 22]
+            .copy_from_slice(&((MAX_UNCOMPRESSED / 2) as u32).to_le_bytes());
+        oversized_entry[central + 20..central + 24]
+            .copy_from_slice(&((MAX_UNCOMPRESSED / 2) as u32).to_le_bytes());
+        oversized_entry[central + 24..central + 28]
+            .copy_from_slice(&((MAX_UNCOMPRESSED + 1) as u32).to_le_bytes());
+        assert_eq!(
+            decode(&oversized_entry).unwrap_err(),
+            ArchiveError::TooLarge
+        );
+
+        assert_eq!(
+            decode(&vec![0; MAX_COMPRESSED + 1]).unwrap_err(),
+            ArchiveError::TooLarge
+        );
+    }
+
+    fn zip_stored(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in entries {
+            writer
+                .start_file(
+                    *name,
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+                )
+                .unwrap();
+            writer.write_all(content).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
     }
 
     #[test]

@@ -278,6 +278,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
   three AI import cases) and all 8 infrastructure AI-bundle tests pass against the
   local Compose database, including staging/preview, invalid archives, policy
   revocation and replay.
+- [x] AI result archive decoder boundary checks: all 6 decoder tests pass,
+  including maximum and over-limit path depth/length, forged declared expanded
+  entry size, compressed input above 50 MiB, excessive entries, high expansion
+  ratio, symlink, duplicate names and non-NFC paths.
 - [x] The app shell shows an offline/local-view notice and explicitly says saves
   are not considered complete without network connectivity (E-S16).
 - [ ] Complete section 23 technical tests and section 22 edge-case coverage.

@@ -41,8 +41,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] End-to-end serialized competing-merge acceptance (AC-05).
 - PostgreSQL lock coverage now verifies a duplicate repository-lock acquisition is
   rejected while the first unresolved merge retains its lock and journal. This
-  exercises the database collision guard only; competing proposals through the
-  full admission/provider workflow remain unverified.
+  also calls merge admission with a live repository lock and proves it returns
+  `Busy` before provider reads or a second reservation; the original UNKNOWN intent,
+  MERGING proposal and lock remain intact. Competing distinct proposals through
+  the full admission/provider workflow remain unverified.
 - [x] AC-12 provider-timeout recovery: retry reconciles the existing merge commit,
   completes the merge journal, and schedules indexing without a second Merge.
 - [x] Close/reopen with durable actor/reason history, branch retention, exact-head

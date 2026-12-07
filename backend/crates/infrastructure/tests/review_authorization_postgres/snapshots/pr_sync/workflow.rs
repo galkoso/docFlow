@@ -1,14 +1,15 @@
 use super::*;
 use async_trait::async_trait;
 use specspace_application::{
-    comparison_reader::RepositoryBinding,
+    comparison_reader::{BoundProviderFactory, ComparisonReadError, RepositoryBinding},
     native_enforcement::{EnforcementProviderError, EnforcementProviderFactory},
     pr_sync::{PrMergeProviderFactory, PrProviderError, PrProviderFactory},
     review_check_publication::{CheckProviderError, RequiredCheckProviderFactory},
 };
 use specspace_git_adapter::pull_requests::PullRequestMergeProvider;
 use specspace_infrastructure::merges::{
-    MergeStoreError, MergeWork, MergeWorker, MergeWorkerProviders, PgMerges,
+    MergeAdmissionProviders, MergeStoreError, MergeTarget, MergeWork, MergeWorker,
+    MergeWorkerProviders, PgMerges,
 };
 use specspace_infrastructure::pr_lifecycle::{ProviderWorkflowDispatcher, ProviderWorkflowWork};
 use specspace_infrastructure::restorations::PgRestorations;
@@ -58,6 +59,17 @@ impl RequiredCheckProviderFactory for UnusedAdmissionProviders {
     ) -> Result<Arc<dyn specspace_git_adapter::checks::RequiredCheckProvider>, CheckProviderError>
     {
         panic!("reconciliation must not repeat admission")
+    }
+}
+
+struct UnusedGitProvider;
+#[async_trait]
+impl BoundProviderFactory for UnusedGitProvider {
+    async fn provider_bound(
+        &self,
+        _: &RepositoryBinding,
+    ) -> Result<Arc<dyn specspace_git_adapter::GitProvider>, ComparisonReadError> {
+        panic!("an active repository merge lock must reject admission before provider reads")
     }
 }
 
@@ -427,7 +439,39 @@ async fn repository_lock_rejects_duplicate_acquisition_without_losing_first_merg
         .unwrap();
     due(&pool, f.proposal).await;
     observer.run_once().await.unwrap();
-    let (operation, _, _) = seed_uncertain_merge(&pool, &f).await;
+    let (operation, _, snapshot) = seed_uncertain_merge(&pool, &f).await;
+    let competing = PgMerges::new(pool.clone())
+        .reserve(
+            MergeTarget {
+                actor: f.owner,
+                proposal: f.proposal,
+                snapshot,
+            },
+            specspace_application::merge_admission::MergeRequest {
+                request_id: Uuid::new_v4(),
+                expected_fingerprint: "a".repeat(64),
+            },
+            MergeAdmissionProviders {
+                refs: Arc::new(UnusedGitProvider),
+                prs: Arc::new(UnusedAdmissionProviders),
+                enforcement: Arc::new(UnusedAdmissionProviders),
+                checks: Arc::new(UnusedAdmissionProviders),
+            },
+        )
+        .await;
+    assert!(matches!(competing, Err(MergeStoreError::Busy)));
+    let admitted_merges: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM git_operations WHERE proposal_id=$1 AND kind='MERGE'), \
+         (SELECT count(*) FROM jobs j JOIN git_operations o ON o.id=j.operation_id WHERE o.proposal_id=$1 AND j.kind='MERGE_PROPOSAL'), \
+         (SELECT count(*) FROM merge_intents WHERE repository_id=$2)",
+    )
+    .bind(f.proposal)
+    .bind(f.repository)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(admitted_merges, (1, 1, 1));
+
     let mut tx = pool.begin().await.unwrap();
     let conflict = sqlx::query("INSERT INTO merge_repository_locks(repository_id,organization_id,operation_id) VALUES($1,$2,$3)")
         .bind(f.repository)

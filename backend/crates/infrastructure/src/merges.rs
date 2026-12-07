@@ -775,6 +775,17 @@ impl PgMerges {
         }
         // Authorization precedes even read-only provider calls.
         let current_role = self.current_role(actor, proposal).await?;
+        let repository_busy: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM proposals p JOIN merge_repository_locks l \
+             ON l.repository_id=p.repository_id AND l.organization_id=p.organization_id \
+             WHERE p.id=$1 AND p.organization_id=l.organization_id)",
+        )
+        .bind(proposal)
+        .fetch_one(&self.pool)
+        .await?;
+        if repository_busy {
+            return Err(MergeStoreError::Busy);
+        }
 
         let initial = self
             .readiness

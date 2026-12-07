@@ -130,8 +130,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   the existing applied session on replay. A distinct folder result now creates a
   fresh READY session and returns its two-action preview; repair report, expiry/
   revocation and download authorization lifecycle cases remain open. An expired
-  staged session is now hidden from preview immediately, even before private-object
-  cleanup runs.
+  staged session is hidden from preview before cleanup; the cleanup journal then
+  removes its private object and marks the session EXPIRED while retaining its
+  durable record.
 
 ## Stage 4 — hardening and pilot
 

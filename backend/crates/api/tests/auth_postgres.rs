@@ -1521,6 +1521,27 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         .await
         .unwrap();
     assert_eq!(expired_preview_response.status(), StatusCode::NOT_FOUND);
+    let import_journal = specspace_infrastructure::ai_bundles::PgAiBundles::new(pool.clone());
+    let expired_objects = import_journal.expired_import_objects(100).await.unwrap();
+    let (expired_id, expired_key) = expired_objects
+        .into_iter()
+        .find(|(id, _)| *id == Uuid::parse_str(folder_session).unwrap())
+        .expect("expired import should be selected for private-object cleanup");
+    objects.delete(&expired_key).await.unwrap();
+    import_journal
+        .expire_import(expired_id, &expired_key)
+        .await
+        .unwrap();
+    assert!(objects.get(&expired_key, 1024).await.is_err());
+    let (expired_state, retained_record): (String, i64) = sqlx::query_as(
+        "SELECT state,(SELECT count(*) FROM ai_import_sessions WHERE id=$1) FROM ai_import_sessions WHERE id=$1",
+    )
+    .bind(expired_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(expired_state, "EXPIRED");
+    assert_eq!(retained_record, 1);
 
     sqlx::query("UPDATE organizations SET external_ai_export_enabled=false WHERE id=$1")
         .bind(organization)

@@ -16,7 +16,7 @@
     @if (!editable()) {<p class="notice" role="status">העריכה מושהית או מוצגת לקריאה בלבד. הטקסט המקומי נשמר להשוואה ולהתאוששות.</p>}
   }
   @if (exitChoiceOpen()) {
-    <section class="exit-choice" role="dialog" aria-modal="true" aria-labelledby="editor-exit-title">
+    <section #exitDialog class="exit-choice" role="dialog" aria-modal="true" aria-labelledby="editor-exit-title" tabindex="-1">
       <h2 id="editor-exit-title">יש שינויים שטרם נשמרו ב־Git</h2>
       <p>בחרו שמירה ב־Git, שמירת עותק התאוששות מאושר, או ביטול המעבר. המעבר יתבצע רק לאחר אישור השמירה.</p>
       @if (exitChoiceError()) {<p role="alert">{{ exitChoiceError() }}</p>}

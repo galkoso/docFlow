@@ -216,7 +216,13 @@ describe('Proposal editor page', () => {
     expect(same).toBe(page); expect(page.recovery.content()).toBe('private unsaved route buffer');
     const navigation = harness.navigateByUrl(`/changes/${proposal}/edit/DOC-OTHER?commit=${sha}`);
     await new Promise(resolve => setTimeout(resolve, 0)); harness.detectChanges(); expect(page.exitChoiceOpen()).toBe(true);
-    page.chooseExit('cancel'); await navigation; expect(page.recovery.content()).toBe('private unsaved route buffer');
+    const dialog = harness.routeNativeElement!.querySelector<HTMLElement>('[role="dialog"]')!;
+    const buttons = [...dialog.querySelectorAll('button')];
+    expect(document.activeElement).toBe(buttons[0]);
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    dialog.dispatchEvent(tab); expect(tab.defaultPrevented).toBe(true); expect(document.activeElement).toBe(buttons.at(-1));
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await navigation; expect(page.exitChoiceOpen()).toBe(false); expect(page.recovery.content()).toBe('private unsaved route buffer');
     const baseChange = harness.navigateByUrl(`/changes/${proposal}/edit/${doc}?commit=${'b'.repeat(40)}`);
     await new Promise(resolve => setTimeout(resolve, 0)); harness.detectChanges(); expect(page.exitChoiceOpen()).toBe(true);
     page.chooseExit('cancel'); await baseChange; expect(page.recovery.content()).toBe('private unsaved route buffer');

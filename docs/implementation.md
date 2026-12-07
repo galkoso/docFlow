@@ -1154,7 +1154,9 @@ Checkboxes represent verified work only.
   LF/NFC serialization after verification. Recovery keeps older frozen writes
   and CAS evidence across that base change. The actual router updates the commit
   URL without dropping local edits; other document/base transitions remain
-  guarded. Eleven added page/router scenarios and three recovery scenarios pass
+  guarded behind an explicit Git-save, acknowledged recovery, local-download or
+  cancel choice. The exit dialog receives keyboard focus, traps Tab and maps
+  Escape to cancel. Eleven added page/router scenarios and three recovery scenarios pass
   (113 frontend tests); Angular production build passes. Dirty route exits now
   await an explicit Git save, acknowledged server-recovery copy, local recovery
   download, or cancel. Save failures retain the editor and keep navigation blocked;

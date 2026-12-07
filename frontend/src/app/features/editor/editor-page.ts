@@ -1,5 +1,5 @@
 import {
-  afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect, HostListener, inject, OnDestroy, signal, untracked, viewChild,
+  afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect, ElementRef, HostListener, inject, OnDestroy, signal, untracked, viewChild,
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -28,6 +28,7 @@ export class EditorPage implements OnDestroy {
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   private readonly query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
   private readonly widget = viewChild(RichEditor);
+  private readonly exitDialog = viewChild<ElementRef<HTMLElement>>('exitDialog');
   private scope: RecoveryScope | null = null;
   private key = '';
   private active = false;
@@ -139,6 +140,12 @@ export class EditorPage implements OnDestroy {
       const rich = this.rich();
       if (widget && section && rich && this.focused !== `${this.key}/${section}`) {
         this.focused = `${this.key}/${section}`; untracked(() => widget.focusSection(section));
+      }
+    });
+    afterRenderEffect(() => {
+      const open = this.exitChoiceOpen(), dialog = this.exitDialog()?.nativeElement;
+      if (open && dialog && !dialog.contains(document.activeElement)) {
+        untracked(() => dialog.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus());
       }
     });
   }
@@ -401,6 +408,21 @@ export class EditorPage implements OnDestroy {
     }
   }
   downloadExitCopy(): void { this.download(); this.finishExitChoice(true); }
+  @HostListener('keydown', ['$event'])
+  exitDialogKeydown(event: KeyboardEvent): void {
+    if (!this.exitChoiceOpen()) return;
+    if (event.key === 'Escape') { event.preventDefault(); this.chooseExit('cancel'); return; }
+    if (event.key !== 'Tab') return;
+    const dialog = this.exitDialog()?.nativeElement;
+    const buttons = dialog ? [...dialog.querySelectorAll<HTMLButtonElement>('button:not([disabled])')] : [];
+    if (!buttons.length) return;
+    const first = buttons[0], last = buttons.at(-1)!;
+    if (event.shiftKey && (document.activeElement === first || !dialog!.contains(document.activeElement))) {
+      event.preventDefault(); last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !dialog!.contains(document.activeElement))) {
+      event.preventDefault(); first.focus();
+    }
+  }
   private finishExitChoice(allow: boolean): void {
     this.exitChoice = null; this.exitChoiceOpen.set(false); this.exitChoiceError.set('');
     const resolve = this.exitResolver; this.exitResolver = null; resolve?.(allow);

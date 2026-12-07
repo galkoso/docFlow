@@ -779,7 +779,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             },
             FileEntry {
                 path: RepositoryPath::parse("docs/a.md").unwrap(),
-                blob_sha: CommitSha::parse(doc_sha).unwrap(),
+                blob_sha: CommitSha::parse(doc_sha.clone()).unwrap(),
                 size: original.len() as u64,
                 mode: FileMode::Regular,
             },
@@ -984,6 +984,113 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     let imported_decision_id = format!("decision:{}", source_question.question_id);
     assert_eq!(preview["imported_questions"][0]["id"], imported_decision_id);
     assert_eq!(preview["imported_questions"][1]["id"], "q-import-1");
+
+    // A concurrent edit to the same exported paragraph must return a three-sided
+    // conflict preview, preserving the export baseline, live branch, and AI text.
+    let conflict_proposed = proposal_text.replace("Original text.", "AI proposed text.");
+    let conflict_changes = serde_json::json!({"operations":[{
+        "action":"update", "path":"docs/a.md", "document_id":"DOC-A",
+        "expected_export_sha256":proposal_sha, "content_path":"files/docs/a.md",
+        "reason":"Change the same paragraph"
+    }]});
+    let conflict_result = serde_json::json!({
+        "schema_version":"1.0", "bundle_id":ticket.bundle_id,
+        "export_head_sha":head, "summary":"Update one conflicting document",
+        "reviewed_document_ids":["DOC-A", "DOC-B"], "unreviewed_document_ids":[],
+        "open_questions_file":null
+    });
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let conflict_upload = serde_json::json!({
+        "result_json": encode(serde_json::to_string(&conflict_result).unwrap().as_bytes()),
+        "changes_json": encode(serde_json::to_string(&conflict_changes).unwrap().as_bytes()),
+        "files": {"files/docs/a.md": encode(conflict_proposed.as_bytes())}
+    });
+    let conflict_staged_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports/files",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/json")
+                .body(Body::from(conflict_upload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict_staged_response.status(), StatusCode::ACCEPTED);
+    let conflict_staged: serde_json::Value = serde_json::from_slice(
+        &conflict_staged_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let conflict_session = conflict_staged["import_session_id"].as_str().unwrap();
+    let concurrent = proposal_text.replace("Original text.", "Concurrent branch edit.");
+    *provider.text.lock().unwrap().get_mut("docs/a.md").unwrap() = concurrent.clone();
+    for entry in provider.files.lock().unwrap().iter_mut() {
+        if entry.path.as_str() == "docs/a.md" {
+            entry.blob_sha = CommitSha::parse(git_blob_sha(concurrent.as_bytes())).unwrap();
+            entry.size = concurrent.len() as u64;
+        }
+    }
+    let conflict_preview_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{conflict_session}"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict_preview_response.status(), StatusCode::OK);
+    let conflict_preview: serde_json::Value = serde_json::from_slice(
+        &conflict_preview_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(conflict_preview["state"], "CONFLICT");
+    assert_eq!(conflict_preview["conflicts"][0]["path"], "docs/a.md");
+    assert_eq!(conflict_preview["conflicts"][0]["base"], proposal_text);
+    assert_eq!(
+        conflict_preview["conflicts"][0]["current"],
+        proposal_text.replace("Original text.", "Concurrent branch edit.")
+    );
+    assert_eq!(
+        conflict_preview["conflicts"][0]["proposed"],
+        conflict_proposed
+    );
+    *provider.text.lock().unwrap().get_mut("docs/a.md").unwrap() = original.into();
+    for entry in provider.files.lock().unwrap().iter_mut() {
+        if entry.path.as_str() == "docs/a.md" {
+            entry.blob_sha = CommitSha::parse(doc_sha.clone()).unwrap();
+            entry.size = proposal_text.len() as u64;
+        }
+    }
 
     *provider.head.lock().unwrap() = CommitSha::parse("e".repeat(40)).unwrap();
     let stale_response = app

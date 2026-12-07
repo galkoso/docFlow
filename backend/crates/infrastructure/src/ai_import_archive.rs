@@ -124,6 +124,7 @@ fn safe_name(name: &str) -> bool {
         || path.contains('\\')
         || path.chars().any(char::is_control)
         || path.split('/').count() > 10
+        || specspace_domain::RepositoryPath::parse(path.to_owned()).is_err()
     {
         return false;
     }
@@ -182,6 +183,19 @@ mod tests {
             decode(&duplicate).unwrap_err(),
             ArchiveError::DuplicateEntry
         );
+    }
+
+    #[test]
+    fn rejects_non_nfc_unicode_paths_before_import_planning() {
+        let decomposed = "files/docs/cafe\u{301}.md";
+        let archive = zip(&[
+            ("result.json", b"{}"),
+            ("changes.json", b"{}"),
+            (decomposed, b"content"),
+        ]);
+        assert_eq!(decode(&archive).unwrap_err(), ArchiveError::UnsafeEntry);
+        assert!(!safe_name(decomposed));
+        assert!(safe_name("files/docs/café.md"));
     }
 
     #[test]

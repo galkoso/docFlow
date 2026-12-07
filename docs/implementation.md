@@ -93,8 +93,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   completion (SEC-06/AC-17 partial; internal hosting and production policy choice remain).
 - [x] Component coverage for bounded ZIP decoding and result planning: traversal,
   symlink, duplicate/case-colliding and unsupported entries, high compression ratio,
-  entry-count limit, unlisted files, complete catalog reorder and overlapping edits
-  are rejected or surfaced (AC-17 partial; end-to-end acceptance remains open).
+  entry-count limit, unlisted files and decomposed Unicode paths outside NFC are
+  rejected; complete catalog reorder and overlapping edits are rejected or surfaced
+  (AC-17/E-S15 partial; end-to-end acceptance remains open).
 - [x] PostgreSQL coverage confirms disabled policy blocks preview/reservation and fences
   already-running export workers before authorization or bundle publication.
 - [ ] Private staging, ZIP/schema/path/hash/ID/catalog/link validation (AC-17).

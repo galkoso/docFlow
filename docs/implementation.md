@@ -304,7 +304,12 @@ real data is connected (DEC-01–15); this does not block local implementation.
   tests exercise UNKNOWN after `COMMIT_STARTED`, audited admin recovery, and
   observation-only retry. Full live-provider race/timeout drills and broader
   worker/outbox crash-boundary acceptance remain open.
-- [ ] Backup/restore exercise, retention, telemetry, resource quotas and deployment docs.
+- [ ] Production backup/restore, retention, telemetry, resource quotas and deployment
+  docs. A local Compose drill now verifies SHA-256 manifests, a PostgreSQL custom
+  dump and a quiesced Garage volume archive, then restores both into isolated
+  containers/volumes and reads synthetic sentinels back. This demonstrates the
+  development backup path only; production storage, encryption, retention, RPO/RTO
+  and operational runbooks remain open.
 - [ ] Security review: XSS, CSRF, resource access, archives, secrets and provider privileges.
 - [ ] Human pilot with product, development and design reviewers.
 
@@ -317,6 +322,14 @@ Checkboxes represent verified work only.
   credentials. The Garage health check passes; `BundleStorage` using the configured
   endpoint and secret references completed S3 PUT/GET/DELETE against it. This is a
   single-node development store, not production redundancy or backup evidence.
+- Local backup/restore drill: `scripts/backup-restore-drill.sh` passed against the
+  development Compose services. It created a custom-format PostgreSQL dump and
+  consistent Garage volume archive, validated both hashes from the manifest,
+  restored into a fresh PostgreSQL container and Garage volume, and compared
+  synthetic database and S3 object sentinels byte-for-byte. Source sentinels and
+  temporary restore resources were removed; the backup artifact was retained under
+  `/tmp/specspace-backup-restore-drill-8` for this run. Production backup design,
+  retention and recovery objectives remain unverified.
 - Process roles: an isolated migrated database smoke run confirmed `api` serves
   liveness with zero workers, `worker` starts all 17 workers without an HTTP
   listener, and the default `all` role serves liveness while starting those workers.

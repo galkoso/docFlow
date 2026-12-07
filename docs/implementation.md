@@ -110,7 +110,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   recorded. Unsupported schema and an undeclared document return
   `UNSUPPORTED_RESULT_SCHEMA` and `IMPORT_FILE_EXTRA`; a structurally valid result
   with a bad source SHA returns `IMPORT_HASH_MISMATCH`. All three are rejected
-  before creating an import session. A missing declared file is staged with a
+  before creating an import session. Unit coverage also confirms unknown fields in
+  `result.json` and change operations are rejected rather than silently ignored.
+  A missing declared file is staged with a
   durable `IMPORT_FILE_MISSING` finding and its path. A Markdown document whose
   embedded ID differs from its declared action returns `INVALID_IMPORT_DOCUMENT`
   before staging. An existing document ID paired with a path outside its exported

@@ -882,6 +882,13 @@ mod tests {
         changes: serde_json::Value,
         files: HashMap<String, Vec<u8>>,
     ) -> Result<ImportPlan, ImportError> {
+        run_with_result(result(), changes, files)
+    }
+    fn run_with_result(
+        result_bytes: &[u8],
+        changes: serde_json::Value,
+        files: HashMap<String, Vec<u8>>,
+    ) -> Result<ImportPlan, ImportError> {
         let current = vec![CurrentDocument {
             document_id: "DOC-A".into(),
             path: "docs/a.md".into(),
@@ -897,7 +904,7 @@ mod tests {
         let exported_catalog = HashMap::from([("DOC-A".into(), "docs/a.md".into())]);
         plan(
             &bundle(),
-            result(),
+            result_bytes,
             &serde_json::to_vec(&changes).unwrap(),
             &files,
             &current,
@@ -927,6 +934,32 @@ mod tests {
             run(changes("docs/a.md"), files),
             Err(ImportError::ExtraFile(_))
         ));
+    }
+
+    #[test]
+    fn rejects_unknown_result_and_operation_schema_fields() {
+        let mut result_with_extra = serde_json::json!(
+            {"schema_version":"1.0","bundle_id":"00000000-0000-0000-0000-000000000001","export_head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","summary":"Update A","reviewed_document_ids":["DOC-A"],"unreviewed_document_ids":[],"open_questions_file":null,"ignored":true}
+        );
+        let result_bytes = serde_json::to_vec(&result_with_extra).unwrap();
+        assert_eq!(
+            run_with_result(
+                &result_bytes,
+                serde_json::json!({"operations":[]}),
+                HashMap::new()
+            )
+            .unwrap_err(),
+            ImportError::InvalidChanges
+        );
+
+        result_with_extra.as_object_mut().unwrap().remove("ignored");
+        let result_bytes = serde_json::to_vec(&result_with_extra).unwrap();
+        let mut update_with_extra = changes("docs/a.md");
+        update_with_extra["operations"][0]["document_id_typo"] = serde_json::json!("DOC-A");
+        assert_eq!(
+            run_with_result(&result_bytes, update_with_extra, HashMap::new()).unwrap_err(),
+            ImportError::InvalidChanges
+        );
     }
 
     #[test]

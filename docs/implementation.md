@@ -1155,7 +1155,11 @@ Checkboxes represent verified work only.
   and CAS evidence across that base change. The actual router updates the commit
   URL without dropping local edits; other document/base transitions remain
   guarded. Eleven added page/router scenarios and three recovery scenarios pass
-  (113 frontend tests); Angular production build passes. Browser connection is
+  (113 frontend tests); Angular production build passes. Dirty route exits now
+  await an explicit Git save, acknowledged server-recovery copy, local recovery
+  download, or cancel. Save failures retain the editor and keep navigation blocked;
+  route tests cover cancellation and acknowledged recovery. The complete frontend
+  suite passes 850 tests and the production build succeeds. Browser connection is
   unavailable, so visual/RTL/IME/accessibility and real-provider acceptance remain
   open. Multi-document dirty-buffer coordination, new-document/import workflows,
   diff, review, merge and operational reconciliation are still required.

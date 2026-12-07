@@ -212,13 +212,14 @@ describe('Proposal editor page', () => {
     http.expectOne(request => request.url.endsWith('/draft')).flush({ context, buffers: [] });
     harness.detectChanges(); await harness.fixture.whenStable();
     page.sourceChanged('private unsaved route buffer');
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const same = await harness.navigateByUrl(`${path}&section=SEC-EXAMPLE`, EditorPage);
-    expect(same).toBe(page); expect(confirm).not.toHaveBeenCalled(); expect(page.recovery.content()).toBe('private unsaved route buffer');
-    await harness.navigateByUrl(`/changes/${proposal}/edit/DOC-OTHER?commit=${sha}`);
-    expect(confirm).toHaveBeenCalled(); expect(page.recovery.content()).toBe('private unsaved route buffer');
-    await harness.navigateByUrl(`/changes/${proposal}/edit/${doc}?commit=${'b'.repeat(40)}`);
-    expect(page.recovery.content()).toBe('private unsaved route buffer');
+    expect(same).toBe(page); expect(page.recovery.content()).toBe('private unsaved route buffer');
+    const navigation = harness.navigateByUrl(`/changes/${proposal}/edit/DOC-OTHER?commit=${sha}`);
+    await new Promise(resolve => setTimeout(resolve, 0)); harness.detectChanges(); expect(page.exitChoiceOpen()).toBe(true);
+    page.chooseExit('cancel'); await navigation; expect(page.recovery.content()).toBe('private unsaved route buffer');
+    const baseChange = harness.navigateByUrl(`/changes/${proposal}/edit/${doc}?commit=${'b'.repeat(40)}`);
+    await new Promise(resolve => setTimeout(resolve, 0)); harness.detectChanges(); expect(page.exitChoiceOpen()).toBe(true);
+    page.chooseExit('cancel'); await baseChange; expect(page.recovery.content()).toBe('private unsaved route buffer');
     http.expectNone(request => request.url.includes('DOC-OTHER')); http.verify(); harness.fixture.destroy();
   });
   it('saves exact active source, preserves later typing, advances URL/base and submits subsequent work against the verified version', async () => {
@@ -367,16 +368,43 @@ describe('Proposal editor page', () => {
     page.sourceMode(); const first = markdown + '\nfirst'; page.sourceChanged(first); page.saveGit();
     const request = http.expectOne(req => req.url.endsWith('/commits')); page.sourceChanged(first + '\nlater');
     request.flush(saveTicket); http.expectOne(`/api/v1/jobs/${saveTicket.job_id}`).flush(savedJob()); harness.detectChanges();
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     http.expectOne(req => req.url.endsWith('/editor/source')).flush(savedSource(first));
     http.expectOne(req => req.url.endsWith('/draft')).flush({ context: { ...context, current_head_sha: savedHead, proposal_version: 2 }, buffers: [] });
     harness.detectChanges(); await harness.fixture.whenStable();
-    expect(router.url).toContain(`commit=${savedHead}`); expect(confirm).not.toHaveBeenCalled();
+    expect(router.url).toContain(`commit=${savedHead}`);
     expect(page.recovery.content()).toBe(first + '\nlater'); expect(page.source()?.snapshot_sha).toBe(savedHead);
     const same = await harness.navigateByUrl(`/changes/${proposal}/edit/${doc}?commit=${savedHead}&section=SEC-NEXT`, EditorPage);
-    expect(same).toBe(page); expect(confirm).not.toHaveBeenCalled(); expect(page.recovery.content()).toContain('later');
-    await harness.navigateByUrl(`/changes/${proposal}/edit/DOC-OTHER?commit=${savedHead}`);
-    expect(confirm).toHaveBeenCalled(); expect(router.url).not.toContain('DOC-OTHER');
+    expect(same).toBe(page); expect(page.recovery.content()).toContain('later');
+    const navigation = harness.navigateByUrl(`/changes/${proposal}/edit/DOC-OTHER?commit=${savedHead}`);
+    await new Promise(resolve => setTimeout(resolve, 0)); harness.detectChanges(); expect(page.exitChoiceOpen()).toBe(true);
+    page.chooseExit('cancel'); await navigation;
+    expect(router.url).not.toContain('DOC-OTHER');
+    harness.fixture.destroy(); http.verify();
+  });
+
+  it('allows document navigation only after the selected recovery copy is acknowledged', async () => {
+    const profile = signal<{ user_id: string } | null>(null);
+    await TestBed.configureTestingModule({ imports: [EditorPage], providers: [provideHttpClient(), provideHttpClientTesting(),
+      provideRouter([{ path: 'changes/:id/edit/:document', component: EditorPage, canDeactivate: [editorExit], runGuardsAndResolvers: 'paramsOrQueryParamsChange' }]),
+      { provide: SessionState, useValue: { profile, logoutEpoch: signal(0), status: () => 'authenticated', refresh: vi.fn(), guardLogout: () => () => {} } }],
+    }).compileComponents();
+    const harness = await RouterTestingHarness.create();
+    const page = await harness.navigateByUrl(`/changes/${proposal}/edit/${doc}?commit=${sha}`, EditorPage);
+    const http = TestBed.inject(HttpTestingController);
+    profile.set({ user_id: 'actor-a' }); harness.detectChanges();
+    http.expectOne(req => req.url.endsWith('/editor/source')).flush(source);
+    http.expectOne(req => req.url.endsWith('/draft')).flush({ context, buffers: [] }); harness.detectChanges(); await harness.fixture.whenStable();
+    page.sourceMode(); page.sourceChanged(markdown + '\nrecovery copy');
+    const navigation = harness.navigateByUrl(`/changes/${proposal}/edit/DOC-OTHER?commit=${sha}`);
+    await new Promise(resolve => setTimeout(resolve, 0)); harness.detectChanges(); expect(page.exitChoiceOpen()).toBe(true);
+    page.chooseExit('recovery');
+    const save = http.expectOne(req => req.method === 'PUT' && req.url.endsWith('/draft'));
+    save.flush({ context, buffer: { ...buffer, version: 8, content_utf8: null }, replayed: false });
+    harness.detectChanges(); await harness.fixture.whenStable(); await navigation;
+    http.expectOne(req => req.url.includes('/documents/DOC-OTHER/editor/source')).flush({ ...source, document_id: 'DOC-OTHER', model: null, markdown: '', sha256: 'd'.repeat(64) });
+    http.expectOne(req => req.url.endsWith('/draft')).flush({ context, buffers: [] }); harness.detectChanges();
+    expect(harness.routeNativeElement?.textContent).not.toContain('יש שינויים שטרם נשמרו');
+    expect(TestBed.inject(Router).url).toContain('DOC-OTHER');
     harness.fixture.destroy(); http.verify();
   });
 

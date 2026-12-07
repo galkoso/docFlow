@@ -15,6 +15,20 @@
     <p class="notice">שמירה בענף Git נעשית בכפתור ״שמירת טיוטה ב־Git״. עותק התאוששות בשרת נשמר בנפרד ואינו ניתן לאישור.</p>
     @if (!editable()) {<p class="notice" role="status">העריכה מושהית או מוצגת לקריאה בלבד. הטקסט המקומי נשמר להשוואה ולהתאוששות.</p>}
   }
+  @if (exitChoiceOpen()) {
+    <section class="exit-choice" role="dialog" aria-modal="true" aria-labelledby="editor-exit-title">
+      <h2 id="editor-exit-title">יש שינויים שטרם נשמרו ב־Git</h2>
+      <p>בחרו שמירה ב־Git, שמירת עותק התאוששות מאושר, או ביטול המעבר. המעבר יתבצע רק לאחר אישור השמירה.</p>
+      @if (exitChoiceError()) {<p role="alert">{{ exitChoiceError() }}</p>}
+      <div class="actions">
+        <button (click)="chooseExit('git')" [disabled]="git.pending() || recovery.pending() || recovery.choiceRequired() || !editable() || brokenRich()">שמירה ב־Git ואז מעבר</button>
+        <button (click)="chooseExit('recovery')" [disabled]="recovery.pending() || git.pending() || recovery.choiceRequired()">שמירת עותק התאוששות ואז מעבר</button>
+        <button (click)="downloadExitCopy()">הורדת עותק מקומי ואז מעבר</button>
+        <button (click)="chooseExit('cancel')">ביטול מעבר</button>
+      </div>
+      @if (git.pending() || recovery.pending()) {<p role="status">ממתינים לאישור שמירה…</p>}
+    </section>
+  }
   @if (loading()) {<p role="status">טוענים מקור ובודקים את הגרסה וההרשאות…</p>}
   @if (error()) {<p class="notice" role="alert">{{ error() }} <button (click)="refresh()">בדיקה מחדש</button></p>}
   @if (source()) {

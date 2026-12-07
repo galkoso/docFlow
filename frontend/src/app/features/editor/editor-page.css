@@ -23,3 +23,5 @@ textarea { box-sizing: border-box; width: 100%; min-height: 32rem; padding: 1rem
 .git-save { border: 1px solid #6c94a7; border-radius: .4rem; padding: 1rem; background: #f2f7fa; overflow-wrap: anywhere; }
 .git-save label { display: block; margin-block-end: .4rem; }
 .git-save input { box-sizing: border-box; width: 100%; min-height: 2.5rem; padding: .5rem; font: inherit; }
+.exit-choice { position: fixed; z-index: 1000; inset: 10% max(1rem, calc((100vw - 48rem) / 2)) auto; padding: 1.25rem; border: 2px solid #27665d; border-radius: .6rem; background: #fff; box-shadow: 0 1rem 3rem #14243255; }
+.exit-choice:focus { outline: 3px solid #147d94; }

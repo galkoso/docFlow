@@ -8,5 +8,5 @@ export const editorExit: CanDeactivateFn<EditorPage> = (component, current, _sta
   // or base change runs the loss guard, except the page's own verified save
   // promotion, which retains this exact document and its later local edits.
   return url.pathname === path && (url.searchParams.get('commit') === current.queryParamMap.get('commit')
-    || component.canFollowSavedBase(current.params['id'], current.params['document'], url.searchParams.get('commit'))) || component.canLeave();
+    || component.canFollowSavedBase(current.params['id'], current.params['document'], url.searchParams.get('commit'))) || component.canLeaveRoute();
 };

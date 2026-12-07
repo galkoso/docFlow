@@ -46,6 +46,10 @@ export class EditorPage implements OnDestroy {
   private baseTransition: { from: string; to: string } | null = null;
   readonly commitMessage = signal('עדכון מסמך האפיון');
   readonly applyingSave = signal(false);
+  readonly exitChoiceOpen = signal(false);
+  readonly exitChoiceError = signal('');
+  private exitChoice: 'git' | 'recovery' | null = null;
+  private exitResolver: ((allow: boolean) => void) | null = null;
   readonly saveApplyError = signal('');
   readonly owner = signal<string | null>(null);
   readonly source = signal<EditorSource | null>(null);
@@ -105,6 +109,30 @@ export class EditorPage implements OnDestroy {
     effect(() => {
       const result = this.git.result(), pending = this.git.pending(), status = this.git.status(), visible = this.visible();
       if (result && pending && status === 'completed' && visible) untracked(() => this.installSaved());
+    });
+    effect(() => {
+      const choice = this.exitChoice, gitStatus = this.git.status(), gitPending = this.git.pending();
+      const dirty = this.recovery.dirty(), recoveryStatus = this.recovery.status();
+      const recoveryPending = this.recovery.pending(), content = this.recovery.content();
+      const remote = this.recovery.remote();
+      if (!choice) return;
+      untracked(() => {
+        if (choice === 'git') {
+          if (gitStatus === 'completed' && !gitPending && !dirty && !recoveryPending && !this.brokenRich() && !this.hasPendingFields()) {
+            this.finishExitChoice(true);
+          } else if (['failed', 'error', 'uncertain'].includes(gitStatus) && !gitPending) {
+            this.exitChoiceError.set('שמירת Git לא אושרה. העריכה נשמרה במסך; אפשר לבחור עותק התאוששות או לבטל.');
+            this.exitChoice = null;
+          }
+        } else if (choice === 'recovery') {
+          if (recoveryStatus === 'saved' && !recoveryPending && remote?.content_utf8 === content) {
+            this.finishExitChoice(true);
+          } else if (['error', 'conflict', 'disabled'].includes(recoveryStatus) && !recoveryPending) {
+            this.exitChoiceError.set('עותק התאוששות לא אושר. אפשר להוריד עותק מקומי, לנסות שמירת Git או לבטל.');
+            this.exitChoice = null;
+          }
+        }
+      });
     });
     afterRenderEffect(() => {
       const widget = this.widget(), section = this.query().get('section');
@@ -349,6 +377,33 @@ export class EditorPage implements OnDestroy {
     if (!this.recovery.dirty() && !this.recovery.pending() && !this.git.pending() && !this.recovery.choiceRequired()) return true;
     return window.confirm(logout ? 'השינויים טרם נשמרו ב־Git. להתנתק ולמחוק את העותק המקומי?'
       : 'השינויים טרם נשמרו ב־Git. לעזוב את העורך? רק עותק התאוששות שאושר בשרת יהיה זמין בהמשך.');
+  }
+  canLeaveRoute(): boolean | Promise<boolean> {
+    if (!this.owner() || !this.visible()) return this.canLeave();
+    if (!this.recovery.dirty() && !this.recovery.pending() && !this.git.pending() && !this.recovery.choiceRequired()
+      && !this.brokenRich() && !this.hasPendingFields()) return true;
+    if (!this.flushFields()) {
+      this.exitChoiceError.set('השדה הפעיל אינו ניתן לשמירה. יש לתקן אותו או לבטל את היציאה.');
+    } else this.exitChoiceError.set('');
+    this.exitChoiceOpen.set(true);
+    return new Promise(resolve => { this.exitResolver = resolve; });
+  }
+  chooseExit(choice: 'git' | 'recovery' | 'cancel'): void {
+    if (choice === 'cancel') { this.finishExitChoice(false); return; }
+    if (!this.flushFields()) {
+      this.exitChoiceError.set('השדה הפעיל אינו ניתן לשמירה. יש לתקן אותו או לבטל את היציאה.'); return;
+    }
+    this.exitChoiceError.set(''); this.exitChoice = choice;
+    if (choice === 'git') this.saveGit(); else this.backup();
+    if (choice === 'git' && !this.git.pending() && this.git.status() === 'error') this.exitChoice = null;
+    if (choice === 'recovery' && !this.recovery.pending() && ['error', 'disabled', 'conflict'].includes(this.recovery.status())) {
+      this.exitChoice = null;
+    }
+  }
+  downloadExitCopy(): void { this.download(); this.finishExitChoice(true); }
+  private finishExitChoice(allow: boolean): void {
+    this.exitChoice = null; this.exitChoiceOpen.set(false); this.exitChoiceError.set('');
+    const resolve = this.exitResolver; this.exitResolver = null; resolve?.(allow);
   }
   @HostListener('window:beforeunload', ['$event'])
   beforeUnload(event: BeforeUnloadEvent): void {

@@ -103,12 +103,20 @@ impl GitProvider for SnapshotProvider {
             }
         }
         *head = next.clone();
+        let receipt_message = if request.message == "Manually refine imported chapter" {
+            format!(
+                "{}\n\nSpecSpace-Operation: {}\nSpecSpace-Actor: {}",
+                request.message, request.operation_id, request.actor_id
+            )
+        } else {
+            request.message.to_owned()
+        };
         *self.receipt.lock().unwrap() = Some((
             next.clone(),
             parent,
             request.operation_id,
             request.actor_id,
-            request.message.to_owned(),
+            receipt_message,
         ));
         Ok(next)
     }
@@ -821,6 +829,9 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     } else {
         state.configure_bundle_objects_for_tests(objects.clone());
     }
+    let save_worker = state
+        .save_worker(std::time::Duration::from_secs(30))
+        .unwrap();
     let credentials = SessionStore::new(pool.clone())
         .mint(actor, 3600)
         .await
@@ -2121,6 +2132,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         .unwrap();
     assert_eq!(revoked_download.status(), StatusCode::NOT_FOUND);
     let revoked_replay = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -2219,6 +2231,84 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .await
     .unwrap();
     assert_eq!(source_state, "PROPOSED");
+
+    // The same proposal remains editable through the manual save path after
+    // external-model imports have advanced its branch twice.
+    let manual_markdown = proposed.replace("Updated text.", "Manually refined text.");
+    let manual_body = serde_json::json!({
+        "expected_head_sha": "e".repeat(40),
+        "expected_proposal_version": 3,
+        "message": "Manually refine imported chapter",
+        "documents": [{
+            "document_id": "DOC-A",
+            "expected_document_sha256": sha256(proposed.as_bytes()),
+            "markdown": manual_markdown,
+        }]
+    });
+    let manual_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/proposals/{proposal}/commits"))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Idempotency-Key", Uuid::new_v4().to_string())
+                .header("Content-Type", "application/json")
+                .body(Body::from(manual_body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(manual_response.status(), StatusCode::ACCEPTED);
+    let manual_job: serde_json::Value = serde_json::from_slice(
+        &manual_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let manual_job_id = Uuid::parse_str(manual_job["job_id"].as_str().unwrap()).unwrap();
+    let manual_work = save_worker.run_once().await.unwrap();
+    let worker_state: (String, Option<String>, String) = sqlx::query_as(
+        "SELECT j.state,o.error_code,o.state FROM jobs j JOIN git_operations o ON o.id=j.operation_id WHERE j.id=$1",
+    )
+    .bind(manual_job_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        matches!(
+            manual_work,
+            specspace_infrastructure::save_worker::SaveWork::Completed(id) if id == manual_job_id
+        ),
+        "save worker outcome {worker_state:?}"
+    );
+    let manual_final: (String, i64, String) =
+        sqlx::query_as("SELECT p.head_sha,p.version,p.branch FROM proposals p WHERE p.id=$1")
+            .bind(proposal)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(manual_final, ("d".repeat(40), 4, branch.into()));
+    let manually_saved = provider
+        .read_text(
+            &CommitSha::parse("d".repeat(40)).unwrap(),
+            &RepositoryPath::parse("docs/a.md").unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        manually_saved,
+        proposed.replace("Updated text.", "Manually refined text.")
+    );
 }
 
 fn git_blob_sha(bytes: &[u8]) -> String {

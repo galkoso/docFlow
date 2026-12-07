@@ -1590,6 +1590,77 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
             .unwrap();
     assert_eq!(staged_repair_sessions, 2);
 
+    let mut forbidden_path_changes = changes.clone();
+    forbidden_path_changes["operations"][0]["path"] =
+        serde_json::Value::String(".github/workflows/pipeline.yml".into());
+    let forbidden_path_upload = zip_entries(&[
+        (
+            "result.json",
+            serde_json::to_string(&result).unwrap().as_bytes(),
+        ),
+        (
+            "changes.json",
+            serde_json::to_string(&forbidden_path_changes)
+                .unwrap()
+                .as_bytes(),
+        ),
+        ("files/docs/a.md", proposed.as_bytes()),
+        ("files/docs/b.md", proposed_b.as_bytes()),
+        ("files/docs/c.md", created_c.as_bytes()),
+        (
+            "open-questions.json",
+            serde_json::to_string(&open_questions).unwrap().as_bytes(),
+        ),
+        ("decisions.md", decisions.as_bytes()),
+    ]);
+    let forbidden_path_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(forbidden_path_upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        forbidden_path_response.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let forbidden_path_body: serde_json::Value = serde_json::from_slice(
+        &forbidden_path_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(forbidden_path_body["error"]["code"], "PATH_FORBIDDEN");
+    let (sessions_after_forbidden_path, operations_after_forbidden_path): (i64, i64) =
+        sqlx::query_as("SELECT (SELECT count(*) FROM ai_import_sessions WHERE proposal_id=$1),(SELECT count(*) FROM git_operations WHERE proposal_id=$1 AND kind='IMPORT_APPLY')")
+            .bind(proposal)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(sessions_after_forbidden_path, staged_repair_sessions);
+    assert_eq!(
+        operations_after_forbidden_path,
+        import_operations_before_bad_path
+    );
+
     let staged_response = app
         .clone()
         .oneshot(

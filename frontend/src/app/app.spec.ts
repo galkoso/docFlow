@@ -13,6 +13,8 @@ describe('Workspace navigation', () => {
     const element = fixture.nativeElement as HTMLElement;
     const destinations = [...element.querySelectorAll('nav a')].map(link => link.getAttribute('href'));
     expect(destinations).toEqual(['/specification', '/changes', '/history', '/settings']);
+    expect(element.querySelector('nav')?.getAttribute('aria-label')).toBe('ניווט ראשי');
+    expect([...element.querySelectorAll('nav a')].every(link => (link as HTMLAnchorElement).tabIndex >= 0)).toBe(true);
     expect(element.querySelector('.skip-link')?.getAttribute('href')).toBe('#main-content');
     expect(element.querySelector('#main-content')?.getAttribute('tabindex')).toBe('-1');
     expect(element.textContent).toContain('נדרשת הגדרת התחברות');

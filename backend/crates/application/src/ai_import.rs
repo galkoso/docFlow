@@ -937,6 +937,26 @@ mod tests {
     }
 
     #[test]
+    fn rejects_import_result_file_and_byte_quota_overruns() {
+        let oversized = HashMap::from([(
+            "files/docs/large.md".into(),
+            vec![b'x'; MAX_RESULT_BYTES + 1],
+        )]);
+        assert_eq!(
+            run(serde_json::json!({"operations": []}), oversized).unwrap_err(),
+            ImportError::TooLarge
+        );
+
+        let too_many_files = (0..=MAX_RESULT_FILES)
+            .map(|index| (format!("files/docs/{index}.md"), Vec::new()))
+            .collect();
+        assert_eq!(
+            run(serde_json::json!({"operations": []}), too_many_files).unwrap_err(),
+            ImportError::TooLarge
+        );
+    }
+
+    #[test]
     fn rejects_unknown_result_and_operation_schema_fields() {
         let mut result_with_extra = serde_json::json!(
             {"schema_version":"1.0","bundle_id":"00000000-0000-0000-0000-000000000001","export_head_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","summary":"Update A","reviewed_document_ids":["DOC-A"],"unreviewed_document_ids":[],"open_questions_file":null,"ignored":true}

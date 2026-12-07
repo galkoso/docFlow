@@ -15,6 +15,7 @@ nav a.active { color: #254bc3; background: #edf2ff; font-weight: 700; }
 .session-controls button, .session-controls a { border: 1px solid #d9e0ee; border-radius: 6px; background: #fff; padding: 5px 10px; color: #3159d8; text-decoration: none; cursor: pointer; }
 .session-controls button:disabled { opacity: .6; cursor: wait; }
 .session-error { color: #a82d38; }
+.offline-status { margin: 0; padding: 12px 40px; border-block-end: 1px solid #e8c568; background: #fff5d9; color: #563d00; font-size: 14px; }
 main { max-width: 1250px; margin: auto; padding: 45px 48px; }
 .skip-link { position: fixed; top: -80px; z-index: 10; padding: 12px; background: #fff; }
 .skip-link:focus { top: 8px; }
@@ -25,5 +26,6 @@ main { max-width: 1250px; margin: auto; padding: 45px 48px; }
  nav a { padding: 8px; font-size: 13px; }
  .workspace { margin-inline-start: 0; }
  .topbar { padding: 12px 20px; height: auto; min-height: 55px; flex-wrap: wrap; gap: 12px; }
+ .offline-status { padding-inline: 20px; }
  main { padding: 28px 20px; }
 }

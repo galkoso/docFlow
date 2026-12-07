@@ -184,6 +184,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
 
 ## Stage 4 — hardening and pilot
 
+- [x] The app shell shows an offline/local-view notice and explicitly says saves
+  are not considered complete without network connectivity (E-S16).
 - [ ] Complete section 23 technical tests and section 22 edge-case coverage.
 - [ ] Load measurements: 20MiB, 1,000 documents, six concurrent editors.
 - [ ] Failure drills: provider races/timeouts, crash recovery, outbox and webhook replay.

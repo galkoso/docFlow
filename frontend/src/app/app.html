@@ -32,5 +32,10 @@
       @if (session.logoutError()) { <span class="session-error" role="alert">{{ session.logoutError() }}</span> }
     </div>
   </header>
+  @if (!online()) {
+    <p class="offline-status" role="status" aria-live="polite">
+      אין חיבור לשרת. תוכן שכבר נטען זמין לצפייה מקומית בלבד; פעולות שמירה לא ייחשבו כשמורות.
+    </p>
+  }
   <main id="main-content" tabindex="-1"><router-outlet /></main>
 </div>

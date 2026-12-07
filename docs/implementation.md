@@ -340,8 +340,9 @@ Checkboxes represent verified work only.
   This closes the result-to-unloaded-chapter behavior gap; a browser-run 20MiB
   end-to-end measurement and six-editor load gate remain open. Reader controls
   now have visible keyboard focus and 44px minimum targets, and the existing
-  component test covers Ctrl+F, Escape and focus restoration. Browser keyboard
-  traversal and 320px rendering remain unverified.
+  component tests cover Ctrl+F, Enter-based navigation across initially unloaded
+  chapters, Escape and focus restoration. Browser keyboard traversal and 320px
+  rendering remain unverified.
 - Reader render contract: three additional document-engine tests prove canonical
   visible-text/UTF-16 parity across formatting, tables, code and nested lists;
   raw HTML becomes located placeholders and unsafe link/image destinations are

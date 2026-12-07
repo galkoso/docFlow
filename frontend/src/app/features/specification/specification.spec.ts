@@ -134,7 +134,8 @@ describe('Authorized reader page', () => {
     http.expectOne(`/api/v1/proposals/${id}/specification?commit=${sha}`).flush({ repository_id: 'repo', branch: 'change/25-search',
       snapshot_sha: sha, version_selected: true, updated_at: '2026-11-14T00:00:00Z', findings: [],
       documents: [{ document_id: 'D1', title: 'פרק ראשון', path: 'docs/one.md', sections: [] },
-        { document_id: 'D2', title: 'פרק שני', path: 'docs/two.md', sections: [] }] });
+        { document_id: 'D2', title: 'פרק שני', path: 'docs/two.md', sections: [] },
+        { document_id: 'D3', title: 'פרק שלישי', path: 'docs/three.md', sections: [] }] });
     http.expectOne(`/api/v1/proposals/${id}/documents/D1?commit=${sha}`).flush({ document_id: 'D1', snapshot_sha: sha,
       title: 'פרק ראשון', blocks: [], render_events: [] });
     fixture.detectChanges();
@@ -142,10 +143,12 @@ describe('Authorized reader page', () => {
     const search = http.expectOne(request => request.url === `/api/v1/proposals/${id}/find`
       && request.params.get('q') === 'needle' && request.params.get('commit') === sha
       && request.params.get('start_at') === '0');
-    search.flush({ query: 'needle', snapshot_sha: sha, start_at: 0, total_matches: 1, matches: [{
-      match_id: 'match-d2', document_id: 'D2', section_id: 'SEC-2', block_id: 'block-2',
-      start_utf16: 0, end_utf16: 6, book_order: 1, excerpt: 'needle in unloaded chapter',
-    }] });
+    search.flush({ query: 'needle', snapshot_sha: sha, start_at: 0, total_matches: 2, matches: [
+      { match_id: 'match-d2', document_id: 'D2', section_id: 'SEC-2', block_id: 'block-2',
+        start_utf16: 0, end_utf16: 6, book_order: 1, excerpt: 'needle in unloaded chapter' },
+      { match_id: 'match-d3', document_id: 'D3', section_id: 'SEC-3', block_id: 'block-3',
+        start_utf16: 0, end_utf16: 6, book_order: 2, excerpt: 'needle in next chapter' },
+    ] });
     fixture.detectChanges();
     http.expectOne(`/api/v1/proposals/${id}/documents/D2?commit=${sha}`).flush({ document_id: 'D2', snapshot_sha: sha,
       title: 'פרק שני', blocks: [], render_events: [{ kind: 'text', text: 'needle in unloaded chapter', block_id: 'block-2',
@@ -155,7 +158,17 @@ describe('Authorized reader page', () => {
     expect(element.textContent).toContain('needle in unloaded chapter');
     expect(element.querySelector('mark[data-match-id="match-d2"]')?.textContent).toBe('needle');
     expect(element.querySelector('mark.active[data-match-id="match-d2"]')).not.toBeNull();
-    expect(element.querySelector('#find-count')?.textContent).toContain('1 מתוך 1');
+    expect(element.querySelector('#find-count')?.textContent).toContain('1 מתוך 2');
+    const findInput = element.querySelector('#book-find') as HTMLInputElement;
+    findInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+    http.expectOne(`/api/v1/proposals/${id}/documents/D3?commit=${sha}`).flush({ document_id: 'D3', snapshot_sha: sha,
+      title: 'פרק שלישי', blocks: [], render_events: [{ kind: 'text', text: 'needle in next chapter', block_id: 'block-3',
+        offset_utf16: 0, source_start_byte: 0, source_end_byte: 22 }] });
+    fixture.detectChanges();
+    expect(element.textContent).toContain('needle in next chapter');
+    expect(element.querySelector('mark.active[data-match-id="match-d3"]')?.textContent).toBe('needle');
+    expect(element.querySelector('#find-count')?.textContent).toContain('2 מתוך 2');
     fixture.destroy();
     http.verify();
     vi.useRealTimers();

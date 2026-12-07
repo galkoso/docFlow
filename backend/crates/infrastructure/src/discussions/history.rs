@@ -1,6 +1,7 @@
 use super::*;
 use specspace_application::discussion::read::*;
 type Timestamp = sqlx::types::chrono::DateTime<sqlx::types::chrono::Utc>;
+type ProviderCommentRecord = (i64, String, String, String, Timestamp, Timestamp);
 
 #[derive(FromRow)]
 struct ReadScope {
@@ -202,6 +203,48 @@ impl Comment {
 }
 
 impl PgDiscussions {
+    pub async fn provider_conversation_comments(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+    ) -> Result<
+        Vec<specspace_application::discussion::read::ProviderConversationComment>,
+        DiscussionStoreError,
+    > {
+        if actor.is_nil() || proposal.is_nil() {
+            return Err(DiscussionStoreError::Invalid);
+        }
+        let mut tx = self.transaction().await?;
+        let access = read_scope(&mut tx, actor, proposal).await?;
+        let rows: Vec<ProviderCommentRecord> = sqlx::query_as("SELECT c.provider_comment_id,c.provider_comment_node_id,c.author,c.body,c.created_at,c.provider_updated_at FROM provider_conversation_comments c JOIN proposal_pull_requests b USING(proposal_id) WHERE c.proposal_id=$1 ORDER BY c.created_at,c.provider_comment_id LIMIT 1000")
+            .bind(proposal).fetch_all(&mut *tx).await?;
+        let _ = access;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(
+                    provider_comment_id,
+                    provider_comment_node_id,
+                    author,
+                    body,
+                    created_at,
+                    updated_at,
+                )| {
+                    specspace_application::discussion::read::ProviderConversationComment {
+                        provider_comment_id,
+                        provider_comment_node_id,
+                        author,
+                        body,
+                        created_at: created_at.to_rfc3339(),
+                        updated_at: updated_at.to_rfc3339(),
+                        source: "github",
+                    }
+                },
+            )
+            .collect())
+    }
+
     pub async fn threads(
         &self,
         actor: Uuid,

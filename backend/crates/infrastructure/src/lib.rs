@@ -33,6 +33,7 @@ pub mod proposal_lifecycle;
 pub mod proposal_worker;
 pub mod proposals;
 mod provider_backoff;
+pub mod provider_conversation_sync;
 pub mod provisioning;
 pub mod ref_refresh;
 pub mod ref_sync;

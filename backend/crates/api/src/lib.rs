@@ -459,6 +459,14 @@ impl AppState {
             self.pr_conversation_source.clone(),
         )
     }
+    pub fn provider_conversation_sync(
+        &self,
+    ) -> specspace_infrastructure::provider_conversation_sync::ProviderConversationSync {
+        specspace_infrastructure::provider_conversation_sync::ProviderConversationSync::new(
+            self.database.clone(),
+            self.pr_conversation_source.clone(),
+        )
+    }
     pub fn configure_development_repository_resolver(
         &mut self,
         source: Arc<dyn specspace_application::delivery::DevelopmentRepositoryResolver>,

@@ -14,6 +14,7 @@ use specspace_infrastructure::{
     discussions::PgDiscussions,
     pr_sync::PrSyncResolution,
     pr_sync_worker::{PrSyncWork, PrSyncWorker},
+    provider_conversation_sync::{ProviderConversationSync, ProviderConversationSyncWork},
 };
 
 fn copy(pr: &PullRequest) -> PullRequest {
@@ -258,6 +259,100 @@ async fn discussion_provider_dispatch_delivers_once_and_audits_the_exact_comment
             .await
             .unwrap();
     assert_eq!(reviews, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn provider_conversation_import_is_deduplicated_and_excludes_site_outbox_echoes(
+    pool: PgPool,
+) {
+    let (f, source, _, _) = publication(&pool).await;
+    let journal = Arc::new(PgPrSync::new(pool.clone()));
+    let dispatcher =
+        specspace_infrastructure::pr_sync::PrSyncDispatcher::new(journal.clone(), site());
+    let specspace_infrastructure::pr_sync::PrDispatchWork::Enqueued(_, job) =
+        dispatcher.run_once().await.unwrap()
+    else {
+        panic!("expected publication dispatch");
+    };
+    let prs = Arc::new(Provider::new(pool.clone()));
+    let factory = Arc::new(WorkerFactory {
+        source,
+        prs: prs.clone(),
+        repository: f.repository,
+    });
+    let worker =
+        PrSyncWorker::new(journal, factory.clone(), factory, Duration::from_secs(30)).unwrap();
+    assert_eq!(
+        worker.run_once().await.unwrap(),
+        PrSyncWork::Completed(job, PrSyncResolution::Synced)
+    );
+
+    let now = chrono::Utc::now();
+    let provider = Arc::new(ConversationProvider {
+        comments: Mutex::new(vec![
+            PullRequestComment {
+                id: 601,
+                node_id: "ISSUE_COMMENT_601".into(),
+                author: "reviewer-example".into(),
+                body: "Provider reply, informational only".into(),
+                created_at: now,
+                updated_at: now,
+            },
+            PullRequestComment {
+                id: 602,
+                node_id: "ISSUE_COMMENT_602".into(),
+                author: "specspace[bot]".into(),
+                body: "Site authored reply\n\n<!-- specspace-outbox:00000000-0000-0000-0000-000000000001 -->".into(),
+                created_at: now,
+                updated_at: now,
+            },
+        ]),
+    });
+    let conversation_factory = Arc::new(ConversationFactory {
+        repository: f.repository,
+        provider,
+    });
+    let importer = ProviderConversationSync::new(pool.clone(), conversation_factory);
+    assert_eq!(
+        importer.run_once().await.unwrap(),
+        ProviderConversationSyncWork::Synced(f.proposal, 1)
+    );
+    let visible = PgDiscussions::new(pool.clone())
+        .provider_conversation_comments(f.owner, f.proposal)
+        .await
+        .unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].provider_comment_id, 601);
+    assert_eq!(visible[0].author, "reviewer-example");
+    assert_eq!(visible[0].source, "github");
+    let internal_revisions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM discussion_revisions WHERE proposal_id=$1")
+            .bind(f.proposal)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let official_reviews: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM official_reviews WHERE proposal_id=$1")
+            .bind(f.proposal)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((internal_revisions, official_reviews), (0, 0));
+
+    sqlx::query("UPDATE provider_conversation_sync SET next_at=clock_timestamp()-interval '1 second' WHERE proposal_id=$1")
+        .bind(f.proposal).execute(&pool).await.unwrap();
+    assert_eq!(
+        importer.run_once().await.unwrap(),
+        ProviderConversationSyncWork::Synced(f.proposal, 1)
+    );
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM provider_conversation_comments WHERE proposal_id=$1",
+    )
+    .bind(f.proposal)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
 }
 struct Provider {
     pool: PgPool,

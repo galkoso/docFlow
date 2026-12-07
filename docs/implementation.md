@@ -3889,3 +3889,15 @@ Checkboxes represent verified work only.
   the workspace check passes, and strict Clippy passes for application,
   infrastructure and API crates. Provider reply ingestion, delivery status/retry
   UI, edit synchronization and end-to-end worker acceptance remain open.
+
+- Provider conversation ingestion (GIT-07; partial): migration 070 adds a
+  separately leased poll schedule and provider-comment inbox keyed by provider
+  identity. The worker pages linked PR comments with a fixed page bound,
+  excludes comments carrying the site outbox marker, persists edits by provider
+  update time, and retries failed reads with bounded backoff. A proposal-scoped
+  read endpoint applies existing discussion authorization and labels records as
+  GitHub-originated. The migration-backed test verifies duplicate polling,
+  marker filtering, and that provider replies create neither internal discussion
+  revisions nor official reviews. The workspace check passes. Displaying these
+  records in the Angular discussion view, surfacing importer health/retry status,
+  and broader worker failure/lease tests remain open.

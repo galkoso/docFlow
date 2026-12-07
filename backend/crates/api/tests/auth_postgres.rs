@@ -74,7 +74,12 @@ impl GitProvider for SnapshotProvider {
             return Err(GitError::HeadMismatch);
         }
         let parent = head.clone();
-        let next = CommitSha::parse("d".repeat(40))?;
+        let next_sha = if parent.as_str() == "d".repeat(40) {
+            "e".repeat(40)
+        } else {
+            "d".repeat(40)
+        };
+        let next = CommitSha::parse(next_sha)?;
         let mut files = self.files.lock().unwrap();
         let mut text = self.text.lock().unwrap();
         for change in request.changes {
@@ -1635,6 +1640,57 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     assert_eq!(folder_preview["state"], "READY");
     assert_eq!(folder_preview["actions"].as_array().unwrap().len(), 2);
 
+    let folder_apply_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/imports/{folder_session}/apply"
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "expected_head_sha": folder_preview["expected_head_sha"],
+                        "preview_digest": folder_preview["preview_digest"],
+                        "action_ids": ["0", "1"],
+                        "delete_confirmations": [],
+                        "question_ids": []
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(folder_apply_response.status(), StatusCode::OK);
+    let folder_applied: serde_json::Value = serde_json::from_slice(
+        &folder_apply_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(folder_applied["state"], "APPLIED");
+    assert_eq!(folder_applied["head_sha"], "e".repeat(40));
+    let applied_b = provider
+        .read_text(
+            &CommitSha::parse("e".repeat(40)).unwrap(),
+            &RepositoryPath::parse("docs/b.md").unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(applied_b, proposed_b);
+
     let mut expiry_tx = pool.begin().await.unwrap();
     sqlx::query("ALTER TABLE ai_import_sessions DISABLE TRIGGER ai_import_session_update")
         .execute(&mut *expiry_tx)
@@ -1643,7 +1699,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     sqlx::query(
         "UPDATE ai_import_sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
     )
-    .bind(Uuid::parse_str(folder_session).unwrap())
+    .bind(Uuid::parse_str(missing_file_session).unwrap())
     .execute(&mut *expiry_tx)
     .await
     .unwrap();
@@ -1657,7 +1713,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         .oneshot(
             Request::builder()
                 .uri(format!(
-                    "/api/v1/proposals/{proposal}/imports/{folder_session}"
+                    "/api/v1/proposals/{proposal}/imports/{missing_file_session}"
                 ))
                 .header(
                     "Cookie",
@@ -1674,7 +1730,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     let expired_objects = import_journal.expired_import_objects(100).await.unwrap();
     let (expired_id, expired_key) = expired_objects
         .into_iter()
-        .find(|(id, _)| *id == Uuid::parse_str(folder_session).unwrap())
+        .find(|(id, _)| *id == Uuid::parse_str(missing_file_session).unwrap())
         .expect("expired import should be selected for private-object cleanup");
     objects.delete(&expired_key).await.unwrap();
     import_journal
@@ -1763,7 +1819,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .unwrap();
     assert_eq!(
         finalized,
-        ("APPLIED".into(), "d".repeat(40), "SUCCEEDED".into(), 2)
+        ("APPLIED".into(), "e".repeat(40), "SUCCEEDED".into(), 3)
     );
     let main_head: String =
         sqlx::query_scalar("SELECT current_main_sha FROM repositories WHERE id=$1")
@@ -1779,7 +1835,7 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(audit_and_change_events, (1, 1));
+    assert_eq!(audit_and_change_events, (2, 2));
     let imported_question: (String, String, Option<String>) = sqlx::query_as(
         "SELECT q.source,q.source_item_id,r.question_text FROM product_questions q JOIN product_question_revisions r ON r.id=q.opening_revision WHERE q.source_reference=$1 AND q.source_item_id='q-import-1'",
     )

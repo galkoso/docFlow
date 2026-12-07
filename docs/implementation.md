@@ -113,10 +113,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   outbox records finalize, and main remains unchanged. A selected external question
   and a selected `decisions.md` suggestion are persisted with import-session
   provenance in the same finalize transaction; the source product question remains
-  unchanged and the imported decision stays pending. Applying multiple selected
-  document actions remains open. The route
-  fixture now offers two document updates, selects one, and verifies the other stays
-  unchanged while the selected document and catalog land in the same commit.
+  unchanged and the imported decision stays pending. The route fixture offers two
+  document updates and proves both selection modes: selecting one leaves the other
+  unchanged, while selecting both applies them in one additional commit.
 - [ ] Export-snapshot three-way merge, stale preview protection and dedupe (AC-09).
   The import planner now has a plan-level test proving a stale AI edit to one line
   preserves an independent live edit to another; overlapping same-line edits still
@@ -130,7 +129,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [ ] Folder upload alternative, repair report, expiry/revocation and download authorization.
   The authenticated folder endpoint accepts the same valid result as ZIP and returns
   the existing applied session on replay. A distinct folder result now creates a
-  fresh READY session and returns its two-action preview; repair report and
+  fresh READY session, returns its two-action preview, and applies both selected
+  actions in one expected-head commit; repair report and
   authorized signed-link delivery remain open. An expired
   staged session is hidden from preview before cleanup; the cleanup journal then
   removes its private object and marks the session EXPIRED while retaining its

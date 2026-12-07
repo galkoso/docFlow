@@ -971,6 +971,64 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     .unwrap();
     assert_eq!(extra_file_body["error"]["code"], "IMPORT_FILE_EXTRA");
 
+    let missing_file_upload = zip_entries(&[
+        (
+            "result.json",
+            serde_json::to_string(&result).unwrap().as_bytes(),
+        ),
+        (
+            "changes.json",
+            serde_json::to_string(&changes).unwrap().as_bytes(),
+        ),
+        ("files/docs/b.md", proposed_b.as_bytes()),
+        (
+            "open-questions.json",
+            serde_json::to_string(&open_questions).unwrap().as_bytes(),
+        ),
+        ("decisions.md", decisions.as_bytes()),
+    ]);
+    let missing_file_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(missing_file_upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_file_response.status(), StatusCode::ACCEPTED);
+    let missing_file_staged: serde_json::Value = serde_json::from_slice(
+        &missing_file_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let missing_file_session = missing_file_staged["import_session_id"].as_str().unwrap();
+    let findings: serde_json::Value =
+        sqlx::query_scalar("SELECT findings FROM ai_import_sessions WHERE id=$1")
+            .bind(Uuid::parse_str(missing_file_session).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(findings[0]["code"], "IMPORT_FILE_MISSING");
+    assert_eq!(findings[0]["path"], "files/docs/a.md");
+
     let mut bad_hash_changes = changes.clone();
     bad_hash_changes["operations"][0]["expected_export_sha256"] =
         serde_json::Value::String("f".repeat(64));
@@ -1024,13 +1082,13 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
     )
     .unwrap();
     assert_eq!(bad_hash_body["error"]["code"], "IMPORT_HASH_MISMATCH");
-    let rejected_sessions: i64 =
+    let staged_repair_sessions: i64 =
         sqlx::query_scalar("SELECT count(*) FROM ai_import_sessions WHERE proposal_id=$1")
             .bind(proposal)
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(rejected_sessions, 0);
+    assert_eq!(staged_repair_sessions, 1);
 
     let staged_response = app
         .clone()

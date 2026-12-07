@@ -94,7 +94,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   recorded. Unsupported schema and an undeclared document return
   `UNSUPPORTED_RESULT_SCHEMA` and `IMPORT_FILE_EXTRA`; a structurally valid result
   with a bad source SHA returns `IMPORT_HASH_MISMATCH`. All three are rejected
-  before creating an import session. The rest of the full
+  before creating an import session. A missing declared file is staged with a
+  durable `IMPORT_FILE_MISSING` finding and its path. The rest of the full
   schema/path/ID/catalog/link validation matrix remains open.
 - API staging-route coverage verifies malformed/truncated ZIP, ZIP-slip,
   case-insensitive duplicate names, policy-file entries, symlink entries and high

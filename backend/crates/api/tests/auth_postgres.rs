@@ -421,6 +421,11 @@ async fn malformed_ai_import_archive_is_rejected_before_creating_import_state(po
         ]),
         zip_entries(&[
             ("result.json", b"{}"),
+            ("changes.json", b"{}"),
+            ("files/docs/cafe\u{301}.md", b"non-canonical Unicode path"),
+        ]),
+        zip_entries(&[
+            ("result.json", b"{}"),
             ("RESULT.JSON", b"{}"),
             ("changes.json", b"{}"),
         ]),

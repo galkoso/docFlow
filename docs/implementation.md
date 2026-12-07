@@ -126,7 +126,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   mismatched exported source hash are rejected before Git apply operations. The
   authenticated route matrix also rejects decomposed Unicode paths, and asserts
   malformed archives create no import sessions, apply jobs or import outbox events.
-- [ ] Complete remaining private staging and schema/path/hash/ID/catalog/link validation (section 13).
+- [ ] Complete the remaining private staging and schema/path/hash/ID/catalog/link
+  matrix for section 13. The authenticated API tests cover these existing cases:
   A valid READY export bundle now traverses the authenticated upload and preview
   routes using an in-memory private object store and a pinned Git snapshot; the
   preview returns the expected document update and durable staging evidence is
@@ -157,7 +158,6 @@ real data is connected (DEC-01–15); this does not block local implementation.
   catalog binding returns `INVALID_IMPORT_PATH` before staging or creating a Git
   operation. A `.github/workflows` import target returns `PATH_FORBIDDEN`; route
   assertions confirm it creates neither an import session nor a Git apply operation.
-  The rest of the full schema/path/ID/catalog/link validation matrix remains open.
   An otherwise valid
   staged update with a missing cross-document target remains selectable in the
   preview; apply revalidates the selected final tree and returns
@@ -171,6 +171,14 @@ real data is connected (DEC-01–15); this does not block local implementation.
   bundle creates a new import session linked to the repairable session; its findings
   are empty and its preview is READY with the expected actions. The focused
   PostgreSQL AI import route suite passes (3 tests).
+  Session reads and apply admission also require the source bundle to remain READY
+  and unexpired and the organization export policy/version to remain current; a
+  revoked bundle or disabled policy therefore cannot reuse an old staged session.
+  Apply rechecks the current branch head, complete selected catalog and internal
+  document/section references before creating the Git operation. PostgreSQL coverage
+  verifies a selected action with a broken cross-document link returns the blocking
+  finding without an operation or branch movement. The residual work is a complete
+  matrix for rarer catalog/identity/link combinations and full browser flow review.
 - API staging-route coverage verifies malformed/truncated ZIP, ZIP-slip,
   case-insensitive duplicate names, decomposed Unicode paths, policy-file entries,
   nested ZIP payloads, encrypted entries, symlink entries and high compression

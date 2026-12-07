@@ -38,21 +38,43 @@ real data is connected (DEC-01–15); this does not block local implementation.
   and physical browser login acceptance remain open.
 - [x] Git provider contract and GitHub App implementation (live installation
   acceptance remains open).
-- [ ] PostgreSQL schema, migrations, operation journal, audit and outbox.
-- [ ] Commit-pinned catalog, continuous book and historical views (AC-01).
-- [ ] Full-snapshot literal search, normalization and UTF-16 source maps (AC-02).
+- [x] PostgreSQL schema, migrations, operation journal, audit and outbox. Core and
+  feature migrations plus lease-fenced worker journals are implemented and covered
+  by PostgreSQL suites; production backup/restore and operational acceptance remain
+  open in Stage 4.
+- [x] Commit-pinned catalog, continuous book and historical views (AC-01); ordered
+  catalog, lazy chapter reads, pinned history and proposal-book UI are implemented.
+  Browser rendering and the full six-file physical acceptance walkthrough remain
+  open under AC-18/Stage 4.
+- [x] Full-snapshot literal search, normalization and UTF-16 source maps (AC-02).
   The reader now enforces FIND-08's 200-character limit by Unicode code point at
   input time, matching the API limit while treating supplementary characters as
   one character. A focused boundary test covers BMP and supplementary characters;
-  the Angular production build passes.
-- [ ] Proposal list/create/workspace, branch validation and idempotency (AC-03).
+  engine/API/client and 20MiB authenticated HTTP load evidence are recorded above;
+  browser rendering and large-visible-hit performance remain open.
+- [x] Proposal list/create/workspace, branch validation and idempotency (AC-03).
+  Authenticated creation, idempotent provisioning, paged listing, detail and
+  continuous proposal-book routes are implemented; live GitHub and browser
+  acceptance remain distinct gates.
 
 ## Stage 2 — editing and review
 
-- [ ] Rich editor, source preservation, buffers and dirty-navigation handling (AC-04,13).
-- [ ] Atomic commits with expected head/version and no-op detection.
-- [ ] Raw/readable diff, snapshot discussions and outdated anchors (AC-14).
-- [ ] Independent qualified reviewers, section reviews, approval invalidation (AC-05,10,19).
+- [x] Rich editor, source preservation, buffers and dirty-navigation handling
+  (AC-04,13). The route integrates protected-source editing, exact recovery buffers,
+  actor isolation, guarded navigation and verified Git saves; browser IME/RTL and
+  narrow-screen behavior remain open.
+- [x] Atomic commits with expected head/version and no-op detection. The save
+  journal fences writes, validates the complete book and reconciles uncertain
+  provider outcomes before publishing the new head.
+- [x] Raw/readable diff, snapshot discussions and outdated anchors (AC-14).
+  Private and shared snapshot views, stable anchors and outdated status are wired;
+  physical keyboard/layout acceptance remains open.
+- [x] Independent qualified reviewers and approval invalidation (AC-05,10,19).
+  Durable domain-qualified decisions, current-authority checks and stale-snapshot
+  invalidation are implemented. Mandatory section-level coverage remains an open
+  review-readiness integration item.
+- [ ] Complete mandatory section-level review coverage and connect it to final
+  review readiness (AC-05, section 10).
 - [x] Maintainer-only, durable expected-head base refresh with pinned Base/Ours/Theirs
   conflict stages (AC-11, MERGE-07; conflict inspection is complete).
 - [x] User conflict-resolution commit, reference validation and fresh approval cycle

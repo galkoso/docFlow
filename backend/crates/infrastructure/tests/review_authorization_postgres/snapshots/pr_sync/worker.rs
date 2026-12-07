@@ -98,6 +98,7 @@ async fn saved_review_publication_dispatches_and_synchronizes_a_draft_without_ma
 
 struct ConversationProvider {
     comments: Mutex<Vec<PullRequestComment>>,
+    fail_writes: AtomicUsize,
 }
 #[async_trait]
 impl PullRequestConversationProvider for ConversationProvider {
@@ -124,6 +125,19 @@ impl PullRequestConversationProvider for ConversationProvider {
         number: PullRequestNumber,
         content: &PullRequestCommentContent,
     ) -> Result<PullRequestComment, PullRequestError> {
+        if self
+            .fail_writes
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+                if remaining > 0 {
+                    Some(remaining - 1)
+                } else {
+                    None
+                }
+            })
+            .is_ok()
+        {
+            return Err(PullRequestError::Provider(GitError::ProviderUnavailable));
+        }
         assert_eq!(scope.repository_id(), 42);
         assert_eq!(scope.branch().as_str(), "change/review-scope");
         assert_eq!(number.get(), 9);
@@ -220,6 +234,7 @@ async fn discussion_provider_dispatch_delivers_once_and_audits_the_exact_comment
 
     let provider = Arc::new(ConversationProvider {
         comments: Mutex::new(vec![]),
+        fail_writes: AtomicUsize::new(0),
     });
     let conversation_factory = Arc::new(ConversationFactory {
         repository: f.repository,
@@ -259,6 +274,113 @@ async fn discussion_provider_dispatch_delivers_once_and_audits_the_exact_comment
             .await
             .unwrap();
     assert_eq!(reviews, 0);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn failed_site_comment_delivery_is_visible_and_author_can_request_audited_retry(
+    pool: PgPool,
+) {
+    let (f, source, _, _) = publication(&pool).await;
+    let journal = Arc::new(PgPrSync::new(pool.clone()));
+    let dispatcher =
+        specspace_infrastructure::pr_sync::PrSyncDispatcher::new(journal.clone(), site());
+    let specspace_infrastructure::pr_sync::PrDispatchWork::Enqueued(_, job) =
+        dispatcher.run_once().await.unwrap()
+    else {
+        panic!("expected publication dispatch");
+    };
+    let prs = Arc::new(Provider::new(pool.clone()));
+    let factory = Arc::new(WorkerFactory {
+        source,
+        prs: prs.clone(),
+        repository: f.repository,
+    });
+    let worker =
+        PrSyncWorker::new(journal, factory.clone(), factory, Duration::from_secs(30)).unwrap();
+    assert_eq!(
+        worker.run_once().await.unwrap(),
+        PrSyncWork::Completed(job, PrSyncResolution::Synced)
+    );
+
+    let version: i64 = sqlx::query_scalar("SELECT version FROM proposals WHERE id=$1")
+        .bind(f.proposal)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let store = PgDiscussions::new(pool.clone());
+    let admitted = store
+        .admit_open(
+            f.owner,
+            f.proposal,
+            OpenThreadRequest {
+                request_id: Uuid::new_v4(),
+                origin: ThreadOrigin::Proposal {
+                    expected_proposal_version: version,
+                },
+                blocking: false,
+                body: "Retryable site comment".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let specspace_infrastructure::discussions::OpenAdmissionResult::Ready(admission) = admitted
+    else {
+        panic!("expected admission");
+    };
+    let thread = store.complete_open(&admission, None).await.unwrap();
+    let comment_id = thread.comment_id.unwrap();
+    let provider = Arc::new(ConversationProvider {
+        comments: Mutex::new(vec![]),
+        fail_writes: AtomicUsize::new(1),
+    });
+    let conversation_factory = Arc::new(ConversationFactory {
+        repository: f.repository,
+        provider: provider.clone(),
+    });
+    let sync = DiscussionProviderSync::new(pool.clone(), conversation_factory);
+    let event: Uuid = sqlx::query_scalar("SELECT event_id FROM discussion_revisions WHERE id=$1")
+        .bind(thread.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        sync.run_once().await.unwrap(),
+        DiscussionProviderSyncWork::Deferred(event)
+    );
+    let page = store
+        .comments(f.owner, f.proposal, thread.thread_id, None, None)
+        .await
+        .unwrap();
+    let delivery = page
+        .comments
+        .iter()
+        .find(|comment| comment.id == comment_id)
+        .unwrap()
+        .provider_delivery
+        .as_ref()
+        .unwrap();
+    assert_eq!(delivery.state, "WAITING");
+    assert_eq!(delivery.attempts, 1);
+    assert!(delivery.can_retry);
+
+    store
+        .retry_provider_delivery(f.owner, f.proposal, comment_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        sync.run_once().await.unwrap(),
+        DiscussionProviderSyncWork::Delivered(event)
+    );
+    assert_eq!(provider.comments.lock().unwrap().len(), 1);
+    assert_eq!(
+        store
+            .retry_provider_delivery(f.owner, f.proposal, comment_id)
+            .await,
+        Err(specspace_infrastructure::discussions::DiscussionStoreError::NotReady)
+    );
+    let retry_audits: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE action='DISCUSSION_PROVIDER_RETRY_REQUESTED' AND entity_id=$1").bind(thread.thread_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(retry_audits, 1);
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -307,6 +429,7 @@ async fn provider_conversation_import_is_deduplicated_and_excludes_site_outbox_e
                 updated_at: now,
             },
         ]),
+        fail_writes: AtomicUsize::new(0),
     });
     let conversation_factory = Arc::new(ConversationFactory {
         repository: f.repository,

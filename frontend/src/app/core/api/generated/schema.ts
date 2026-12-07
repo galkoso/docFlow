@@ -792,6 +792,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/proposals/{proposal}/provider-comments/{comment}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["retryProviderCommentDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/proposals/{proposal}/questions": {
         parameters: {
             query?: never;
@@ -1784,6 +1800,7 @@ export interface components {
             edited_at?: string | null;
             /** Format: uuid */
             id: string;
+            provider_delivery?: components["schemas"]["DiscussionProviderDelivery"] | null;
             /** Format: uuid */
             reply_to_id?: string | null;
             tombstoned_at?: string | null;
@@ -1820,6 +1837,16 @@ export interface components {
             can_reopen: boolean;
             can_resolve: boolean;
             can_toggle_blocking: boolean;
+        };
+        DiscussionProviderDelivery: {
+            /** Format: int32 */
+            attempts: number;
+            can_retry: boolean;
+            last_error?: string | null;
+            next_at?: string | null;
+            /** Format: int64 */
+            provider_comment_id?: number | null;
+            state: string;
         };
         DiscussionRecorded: {
             /** Format: uuid */
@@ -7791,6 +7818,79 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    retryProviderCommentDelivery: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Expected-Actor": string;
+                Origin: string;
+                "X-XSRF-TOKEN": string;
+            };
+            path: {
+                proposal: string;
+                comment: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retry queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -174,6 +174,11 @@ struct Comment {
     kind: String,
     body: Option<String>,
     reply_to_id: Option<Uuid>,
+    delivery_state: Option<String>,
+    delivery_attempts: Option<i32>,
+    delivery_next_at: Option<Timestamp>,
+    delivery_provider_comment_id: Option<i64>,
+    delivery_last_error: Option<String>,
 }
 impl Comment {
     fn dto(
@@ -193,6 +198,12 @@ impl Comment {
                     c.authorize_comment_change(self.comment_author_id)
                 })
                 .is_ok();
+        let can_retry_delivery = access
+            .scope
+            .policy(actor, |c| {
+                c.authorize_comment_change(self.comment_author_id)
+            })
+            .is_ok();
         Ok(DiscussionComment {
             id: self.comment_id,
             author: DiscussionActor {
@@ -207,11 +218,66 @@ impl Comment {
             body: self.body,
             can_edit: can_change,
             can_tombstone: can_change,
+            provider_delivery: self.delivery_state.map(|state| {
+                specspace_application::discussion::read::DiscussionProviderDelivery {
+                    can_retry: state == "WAITING"
+                        && self.delivery_last_error.is_some()
+                        && can_retry_delivery,
+                    state,
+                    attempts: self.delivery_attempts.unwrap_or_default(),
+                    next_at: self.delivery_next_at.map(|value| value.to_rfc3339()),
+                    provider_comment_id: self.delivery_provider_comment_id,
+                    last_error: self.delivery_last_error,
+                }
+            }),
         })
     }
 }
 
 impl PgDiscussions {
+    pub async fn retry_provider_delivery(
+        &self,
+        actor: Uuid,
+        proposal: Uuid,
+        comment: Uuid,
+    ) -> Result<(), DiscussionStoreError> {
+        if actor.is_nil() || proposal.is_nil() || comment.is_nil() {
+            return Err(DiscussionStoreError::Invalid);
+        }
+        let mut tx = self.transaction().await?;
+        let access = read_scope(&mut tx, actor, proposal).await?;
+        let row: Option<(Uuid, Uuid, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT d.comment_author_id,d.thread_id,x.state,x.last_error FROM discussion_revisions d LEFT JOIN discussion_provider_dispatch x ON x.event_id=d.event_id WHERE d.proposal_id=$1 AND d.comment_id=$2 AND d.kind IN ('OPEN','REPLY')",
+        )
+        .bind(proposal)
+        .bind(comment)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (author, thread, state, last_error) = row.ok_or(DiscussionStoreError::NotFound)?;
+        access
+            .scope
+            .policy(actor, |context| context.authorize_comment_change(author))?;
+        if state.as_deref() != Some("WAITING") || last_error.is_none() {
+            return Err(DiscussionStoreError::NotReady);
+        }
+        let event: Uuid = sqlx::query_scalar(
+            "SELECT event_id FROM discussion_revisions WHERE proposal_id=$1 AND comment_id=$2 AND kind IN ('OPEN','REPLY')",
+        )
+        .bind(proposal)
+        .bind(comment)
+        .fetch_one(&mut *tx)
+        .await?;
+        let changed = sqlx::query("UPDATE discussion_provider_dispatch SET next_at=clock_timestamp(),updated_at=clock_timestamp() WHERE event_id=$1 AND state='WAITING' AND reason='RETRY' AND last_error IS NOT NULL")
+            .bind(event).execute(&mut *tx).await?.rows_affected();
+        if changed != 1 {
+            return Err(DiscussionStoreError::NotReady);
+        }
+        sqlx::query("INSERT INTO audit_events(id,organization_id,actor_id,action,entity_id,after_ref,result) SELECT $1,organization_id,$2,'DISCUSSION_PROVIDER_RETRY_REQUESTED',$3,$4,'REQUESTED' FROM discussion_threads WHERE id=$3")
+            .bind(Uuid::new_v4()).bind(actor).bind(thread).bind(comment.to_string()).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn provider_conversation_sync_status(
         &self,
         actor: Uuid,
@@ -389,7 +455,7 @@ impl PgDiscussions {
         } else {
             0
         };
-        let mut rows=sqlx::query_as::<_,Comment>("SELECT i.comment_id,i.comment_author_id,left(u.display_name,200) AS author_name,r.comment_version,i.created_at,r.created_at AS changed_at,r.kind,r.body,r.reply_to_id FROM (SELECT comment_id,comment_author_id,created_at,version FROM discussion_revisions WHERE organization_id=$1 AND proposal_id=$2 AND thread_id=$3 AND kind IN ('OPEN','REPLY') AND version>$4 ORDER BY version LIMIT 21) i JOIN LATERAL (SELECT comment_version,created_at,kind,body,reply_to_id FROM discussion_revisions WHERE organization_id=$1 AND proposal_id=$2 AND thread_id=$3 AND comment_id=i.comment_id ORDER BY comment_version DESC LIMIT 1) r ON true JOIN users u ON u.id=i.comment_author_id ORDER BY i.version")
+        let mut rows=sqlx::query_as::<_,Comment>("SELECT i.comment_id,i.comment_author_id,left(u.display_name,200) AS author_name,r.comment_version,i.created_at,r.created_at AS changed_at,r.kind,r.body,r.reply_to_id,x.state AS delivery_state,x.attempts AS delivery_attempts,x.next_at AS delivery_next_at,x.provider_comment_id AS delivery_provider_comment_id,x.last_error AS delivery_last_error FROM (SELECT comment_id,comment_author_id,created_at,version,event_id FROM discussion_revisions WHERE organization_id=$1 AND proposal_id=$2 AND thread_id=$3 AND kind IN ('OPEN','REPLY') AND version>$4 ORDER BY version LIMIT 21) i JOIN LATERAL (SELECT comment_version,created_at,kind,body,reply_to_id FROM discussion_revisions WHERE organization_id=$1 AND proposal_id=$2 AND thread_id=$3 AND comment_id=i.comment_id ORDER BY comment_version DESC LIMIT 1) r ON true JOIN users u ON u.id=i.comment_author_id LEFT JOIN discussion_provider_dispatch x ON x.event_id=i.event_id ORDER BY i.version")
             .bind(org).bind(proposal).bind(thread).bind(after_version).fetch_all(&mut *tx).await?;
         let more = rows.len() > 20;
         rows.truncate(20);

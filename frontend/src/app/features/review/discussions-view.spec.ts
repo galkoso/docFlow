@@ -91,6 +91,26 @@ describe('Discussion UI', () => {
     expect(view.providerSyncStatus()?.attempts).toBe(1);
     expect(http.match(r => r.method === 'POST')).toHaveLength(0);
   });
+  it('queues an explicit retry only for an eligible failed provider delivery', async () => {
+    const { fixture, view, http } = await create();
+    view.select(view.view()!.threads[0]);
+    const page = { ...discussionComments(product), comments: [{ ...discussionComments(product).comments[0], provider_delivery: {
+      state: 'WAITING' as const, attempts: 1, next_at: '2026-11-20T12:30:00Z', provider_comment_id: null,
+      last_error: 'PROVIDER_UNAVAILABLE' as const, can_retry: true,
+    } }] };
+    http.expectOne(req => req.url === `${root}/${thread}` && req.params.get('expected_thread_version') === '1').flush(page); fixture.detectChanges();
+    const comment = view.comments()!.comments[0];
+    view.retryDelivery(comment);
+    const retry = http.expectOne(`/api/v1/proposals/${proposal}/provider-comments/${comment.id}/retry`);
+    expect(retry.request.method).toBe('POST');
+    expect(retry.request.headers.get('X-Expected-Actor')).toBe(product);
+    retry.flush(null, { status: 202, statusText: 'Accepted' });
+    http.expectOne(`${root}/${thread}`).flush({ ...discussionComments(product), comments: [{ ...discussionComments(product).comments[0], provider_delivery: {
+      state: 'WAITING', attempts: 1, next_at: '2026-11-20T12:30:00Z', provider_comment_id: null, last_error: 'PROVIDER_UNAVAILABLE', can_retry: false,
+    } }] });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('הניסיון החוזר נשלח לתור');
+  });
   it('rejects foreign book metadata, cancels old pages and purges book drafts on scoped denial', async () => {
     const { view, http } = await create(); view.loadBook(20); const old = http.expectOne(r => r.url === documents);
     view.loadBook(); expect(old.cancelled).toBe(true); http.expectOne(r => r.url === documents).flush(reviewDocuments(actor));

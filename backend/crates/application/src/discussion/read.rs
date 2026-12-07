@@ -161,6 +161,19 @@ pub struct DiscussionComment {
     pub body: Option<String>,
     pub can_edit: bool,
     pub can_tombstone: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_delivery: Option<DiscussionProviderDelivery>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DiscussionProviderDelivery {
+    pub state: String,
+    pub attempts: i32,
+    pub next_at: Option<String>,
+    pub provider_comment_id: Option<i64>,
+    pub last_error: Option<String>,
+    pub can_retry: bool,
 }
 
 #[derive(Debug, Serialize)]

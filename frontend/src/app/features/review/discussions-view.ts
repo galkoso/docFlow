@@ -46,6 +46,7 @@ export class DiscussionsView implements OnDestroy {
   private bookRead?: Subscription;
   private providerRead?: Subscription;
   private providerStatusRead?: Subscription;
+  private deliveryRetry?: Subscription;
   private readonly bookData = signal<ReviewDocuments | null>(null);
   readonly bookLoading = signal(false);
   readonly bookError = signal('');
@@ -53,6 +54,7 @@ export class DiscussionsView implements OnDestroy {
   readonly providerCommentsLoading = signal(false);
   readonly providerCommentsError = signal('');
   readonly providerSyncStatus = signal<ProviderConversationSyncStatus | null>(null);
+  readonly retryingDelivery = signal<string | null>(null);
   readonly book = computed(() => this.owns(this.owner, this.epoch) ? this.bookData() : null);
   private timer?: ReturnType<typeof setInterval>;
   private readonly now = signal(Date.now());
@@ -149,6 +151,24 @@ export class DiscussionsView implements OnDestroy {
         this.providerSyncStatus.set(status);
       },
       error: e => { if (this.owns(scope, epoch) && this.denied(e)) this.rejectAccess(); },
+    });
+  }
+  retryDelivery(comment: DiscussionComment): void {
+    const scope = this.owner, epoch = this.epoch, delivery = comment.provider_delivery;
+    if (!scope || !this.owns(scope, epoch) || !delivery?.can_retry || this.sending() || this.pending() || this.retryingDelivery()) return;
+    this.deliveryRetry?.unsubscribe(); this.retryingDelivery.set(comment.id); this.error.set(''); this.message.set('');
+    this.deliveryRetry = this.api.retryProviderDelivery(scope.actor, scope.proposal, comment.id).pipe(timeout(20000)).subscribe({
+      next: () => {
+        if (!this.owns(scope, epoch)) return;
+        this.retryingDelivery.set(null); this.message.set('הניסיון החוזר נשלח לתור.');
+        if (this.selected()) this.loadComments(this.selected()!);
+      },
+      error: e => {
+        if (!this.owns(scope, epoch)) return;
+        this.retryingDelivery.set(null); if (this.denied(e)) { this.rejectAccess(); return; }
+        if (e?.status === 409) { this.error.set('המסירה השתנתה או כבר הצליחה. טוענים את המצב העדכני.'); if (this.selected()) this.loadComments(this.selected()!); return; }
+        this.error.set('לא ניתן לתזמן ניסיון חוזר כרגע. אפשר לרענן את מצב המסירה ולנסות שוב.');
+      },
     });
   }
   bookHref(entry: ReviewBookDocument): string | null {
@@ -323,10 +343,10 @@ export class DiscussionsView implements OnDestroy {
   }
   private clear(): void {
     ++this.listGeneration; ++this.detailGeneration; ++this.writeGeneration;
-    this.listRead?.unsubscribe(); this.detailRead?.unsubscribe(); this.write?.unsubscribe(); this.providerRead?.unsubscribe(); this.providerStatusRead?.unsubscribe(); clearInterval(this.timer);
+    this.listRead?.unsubscribe(); this.detailRead?.unsubscribe(); this.write?.unsubscribe(); this.providerRead?.unsubscribe(); this.providerStatusRead?.unsubscribe(); this.deliveryRetry?.unsubscribe(); clearInterval(this.timer);
     ++this.bookGeneration; this.bookRead?.unsubscribe(); this.bookData.set(null); this.bookLoading.set(false); this.bookError.set('');
     this.list.set(null); this.detail.set(null); this.selected.set(null); this.draft.set(null); this.pending.set(null); this.body.set('');
-    this.providerComments.set(null); this.providerCommentsLoading.set(false); this.providerCommentsError.set(''); this.providerSyncStatus.set(null);
+    this.providerComments.set(null); this.providerCommentsLoading.set(false); this.providerCommentsError.set(''); this.providerSyncStatus.set(null); this.retryingDelivery.set(null);
     this.loading.set(false); this.reading.set(false); this.sending.set(false); this.retryUntil.set(0); this.error.set(''); this.message.set('');
   }
   ngOnDestroy(): void { this.clear(); }

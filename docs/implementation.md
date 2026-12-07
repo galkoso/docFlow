@@ -3886,8 +3886,14 @@ Checkboxes represent verified work only.
   because the provider adapter reconciles the outbox marker. Lifecycle/review
   state is untouched. The migration-backed discussion integration case passes,
   the workspace check passes, and strict Clippy passes for application,
-  infrastructure and API crates. Outbound delivery status/retry UI, edit
-  synchronization and end-to-end worker acceptance remain open.
+  infrastructure and API crates. Migration 071 records a sanitized delivery
+  error code. Internal comment history now includes dispatch state and attempt
+  count; only the author or a maintainer can request an audited retry for a
+  failed delivery. The explicit retry keeps the original outbox marker, so
+  uncertain provider writes remain idempotent. A PostgreSQL test exercises
+  failure, visible retry permission, audited requeue and one provider comment;
+  the Angular discussion tests and production build pass. Edit synchronization
+  and broader worker lease/recovery acceptance remain open.
 
 - Provider conversation ingestion (GIT-07; partial): migration 070 adds a
   separately leased poll schedule and provider-comment inbox keyed by provider

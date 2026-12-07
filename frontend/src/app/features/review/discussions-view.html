@@ -95,10 +95,17 @@
           @if (comment.tombstoned_at) {<p>תוכן ההודעה נמחק · {{ comment.tombstoned_at | date:'dd/MM/yyyy HH:mm:ss' }}</p>}
           @else {<p class="message" dir="auto">{{ comment.body }}</p>}
           @if (comment.edited_at) {<p>נערכה · {{ comment.edited_at | date:'dd/MM/yyyy HH:mm:ss' }}</p>}
+          @if (comment.provider_delivery; as delivery) {
+            <p>מסירת תגובת האתר ל־GitHub: {{ delivery.state === 'DELIVERED' ? 'נמסרה' : delivery.last_error ? 'נכשלה; ניסיון חוזר מתוזמן' : 'ממתינה' }} · ניסיונות: {{ delivery.attempts }}
+              @if (delivery.provider_comment_id) {<span> · מזהה ספק <bdi>{{ delivery.provider_comment_id }}</bdi></span>}
+            </p>
+            @if (delivery.last_error) {<p role="alert">התגובה נשמרת באתר. כשל המסירה לספק אינו משנה את הדיון הפנימי.</p>}
+          }
           <div class="actions">
             @if (page.thread.permissions.can_comment) {<button (click)="reply(comment)" [disabled]="hasDraft()">תשובה להודעה</button>}
             @if (comment.can_edit) {<button (click)="edit(comment)" [disabled]="hasDraft()">עריכת ההודעה שלי</button>}
             @if (comment.can_tombstone) {<button (click)="act('tombstone', comment)" [disabled]="hasDraft()">מחיקת תוכן ההודעה שלי</button>}
+            @if (comment.provider_delivery?.can_retry) {<button (click)="retryDelivery(comment)" [disabled]="hasDraft() || !!retryingDelivery()">{{ retryingDelivery() === comment.id ? 'מתזמנים ניסיון חוזר…' : 'ניסיון חוזר למסירה ל־GitHub' }}</button>}
           </div>
         </li>
       }</ol>

@@ -210,7 +210,7 @@ impl DiscussionProviderSync {
         node_id: &str,
     ) -> Result<bool, DiscussionProviderSyncError> {
         let mut tx = self.pool.begin().await?;
-        let changed = sqlx::query("UPDATE discussion_provider_dispatch SET state='DELIVERED',reason='DELIVERED',lease_owner=NULL,leased_until=NULL,provider_comment_id=$3,provider_comment_node_id=$4,updated_at=clock_timestamp() WHERE event_id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$5 AND leased_until>clock_timestamp()")
+        let changed = sqlx::query("UPDATE discussion_provider_dispatch SET state='DELIVERED',reason='DELIVERED',lease_owner=NULL,leased_until=NULL,provider_comment_id=$3,provider_comment_node_id=$4,last_error=NULL,updated_at=clock_timestamp() WHERE event_id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$5 AND leased_until>clock_timestamp()")
             .bind(lease.event_id).bind(lease.worker).bind(i64::try_from(comment_id).map_err(|_| DiscussionProviderSyncError::Unavailable)?).bind(node_id).bind(lease.attempt)
             .execute(&mut *tx).await?.rows_affected();
         if changed == 1 {
@@ -223,7 +223,7 @@ impl DiscussionProviderSync {
     }
 
     async fn defer(&self, lease: &Lease, delay: u32) -> Result<(), DiscussionProviderSyncError> {
-        sqlx::query("UPDATE discussion_provider_dispatch SET state='WAITING',reason='RETRY',lease_owner=NULL,leased_until=NULL,next_at=clock_timestamp()+make_interval(secs=>$4),updated_at=clock_timestamp() WHERE event_id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$3 AND leased_until>clock_timestamp()")
+        sqlx::query("UPDATE discussion_provider_dispatch SET state='WAITING',reason='RETRY',lease_owner=NULL,leased_until=NULL,next_at=clock_timestamp()+make_interval(secs=>$4),last_error='PROVIDER_UNAVAILABLE',updated_at=clock_timestamp() WHERE event_id=$1 AND state='RUNNING' AND lease_owner=$2 AND attempts=$3 AND leased_until>clock_timestamp()")
             .bind(lease.event_id).bind(lease.worker).bind(lease.attempt).bind(i32::try_from(delay).unwrap_or(i32::MAX))
             .execute(&self.pool).await?;
         Ok(())

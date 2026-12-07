@@ -26,6 +26,9 @@ export class DiscussionApi {
   providerCommentsStatus(actor: string, proposal: string) {
     return this.http.get<ProviderConversationSyncStatus>(`/api/v1/proposals/${encodeURIComponent(proposal)}/provider-comments/status`, { headers: this.actor(actor) });
   }
+  retryProviderDelivery(actor: string, proposal: string, comment: string) {
+    return this.http.post<void>(`/api/v1/proposals/${encodeURIComponent(proposal)}/provider-comments/${encodeURIComponent(comment)}/retry`, {}, { headers: this.actor(actor) });
+  }
   comments(actor: string, proposal: string, thread: string, version?: number, after?: string) {
     return this.http.get<DiscussionComments>(`${this.root(proposal)}/${encodeURIComponent(thread)}`, {
       headers: this.actor(actor), params: { ...(version != null ? { expected_thread_version: version } : {}), ...(after ? { after } : {}) },

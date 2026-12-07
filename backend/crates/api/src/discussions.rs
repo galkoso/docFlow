@@ -31,6 +31,10 @@ pub fn routes() -> Router<AppState> {
             get(provider_comments_status),
         )
         .route(
+            "/api/v1/proposals/{proposal}/provider-comments/{comment}/retry",
+            post(retry_provider_comment),
+        )
+        .route(
             "/api/v1/proposals/{proposal}/threads/{thread}",
             get(comments),
         )
@@ -86,6 +90,32 @@ pub(crate) async fn provider_comments_status(
         .await
     {
         Ok(status) => Json(status).into_response(),
+        Err(error) => failure(error),
+    }
+}
+
+#[utoipa::path(post,path="/api/v1/proposals/{proposal}/provider-comments/{comment}/retry",operation_id="retryProviderCommentDelivery",security(("sessionCookie"=[])),
+    params(("proposal"=Uuid,Path),("comment"=Uuid,Path),("X-Expected-Actor"=Uuid,Header),("Origin"=String,Header),("X-XSRF-TOKEN"=String,Header)),
+    responses((status=202,description="Retry queued"),(status=400,body=ErrorBody),(status=401,body=ErrorBody),(status=403,body=ErrorBody),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=503,body=ErrorBody)))]
+pub(crate) async fn retry_provider_comment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    path: Result<Path<(Uuid, Uuid)>, axum::extract::rejection::PathRejection>,
+    query: Result<Query<NoQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let actor = match identity(&state, &headers, true).await {
+        Ok(value) => value,
+        Err(error) => return error.into_response(),
+    };
+    let (Ok(Path((proposal, comment))), Ok(_)) = (path, query) else {
+        return proposals::invalid_query();
+    };
+    match state
+        .discussions
+        .retry_provider_delivery(actor, proposal, comment)
+        .await
+    {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(error) => failure(error),
     }
 }

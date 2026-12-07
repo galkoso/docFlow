@@ -103,14 +103,15 @@ impl GitProvider for SnapshotProvider {
             }
         }
         *head = next.clone();
-        let receipt_message = if request.message == "Manually refine imported chapter" {
-            format!(
-                "{}\n\nSpecSpace-Operation: {}\nSpecSpace-Actor: {}",
-                request.message, request.operation_id, request.actor_id
-            )
-        } else {
-            request.message.to_owned()
-        };
+        let receipt_message =
+            if specspace_git_adapter::receipt::has_reserved_trailer(request.message) {
+                request.message.to_owned()
+            } else {
+                format!(
+                    "{}\n\nSpecSpace-Operation: {}\nSpecSpace-Actor: {}",
+                    request.message, request.operation_id, request.actor_id
+                )
+            };
         *self.receipt.lock().unwrap() = Some((
             next.clone(),
             parent,

@@ -236,6 +236,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         handles.push(tokio::spawn(async move {
             provider_workflow.run(workflow_stopped).await
         }));
+        let discussion_provider_sync = state.discussion_provider_sync();
+        let discussion_sync_stopped = stopped.clone();
+        handles.push(tokio::spawn(async move {
+            discussion_provider_sync.run(discussion_sync_stopped).await
+        }));
         let revocations = ReviewCheckRevocationDispatcher::new(state.review_checks.clone());
         let revocation_stopped = stopped.clone();
         handles.push(tokio::spawn(async move {

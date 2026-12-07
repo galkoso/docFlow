@@ -13,6 +13,7 @@ pub mod comparison_worker;
 pub mod comparisons;
 pub mod creation_context;
 pub mod delivery;
+pub mod discussion_provider_sync;
 pub mod discussions;
 pub mod drafts;
 pub mod github_source;

@@ -7,6 +7,7 @@ use specspace_application::{
         RegisteredDevelopmentRepository,
     },
     native_enforcement::{EnforcementProviderError, EnforcementProviderFactory},
+    pr_conversations::PrConversationProviderFactory,
     pr_lifecycle::PrLifecycleProviderFactory,
     pr_sync::{PrMergeProviderFactory, PrProviderError, PrProviderFactory},
     reader::BookProviderFactory,
@@ -20,6 +21,7 @@ use specspace_git_adapter::{
     checks::{RequiredCheckProvider, ReviewCheckProvider},
     enforcement::NativeEnforcementProvider,
     github::GitHub,
+    pull_requests::PullRequestConversationProvider,
     pull_requests::{PullRequestLifecycleProvider, PullRequestMergeProvider, PullRequestProvider},
 };
 use sqlx::{FromRow, PgPool};
@@ -415,6 +417,16 @@ impl PrLifecycleProviderFactory for PgGitHubSource {
         &self,
         binding: &RepositoryBinding,
     ) -> Result<Arc<dyn PullRequestLifecycleProvider>, PrProviderError> {
+        Ok(self.connect_bound(binding).await?)
+    }
+}
+
+#[async_trait]
+impl PrConversationProviderFactory for PgGitHubSource {
+    async fn pr_conversation_provider_bound(
+        &self,
+        binding: &RepositoryBinding,
+    ) -> Result<Arc<dyn PullRequestConversationProvider>, PrProviderError> {
         Ok(self.connect_bound(binding).await?)
     }
 }

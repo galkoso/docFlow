@@ -44,6 +44,7 @@ use axum::{
 use serde::Serialize;
 use specspace_application::draft::DraftRetention;
 use specspace_application::native_enforcement::EnforcementProviderFactory;
+use specspace_application::pr_conversations::PrConversationProviderFactory;
 use specspace_application::pr_lifecycle::PrLifecycleProviderFactory;
 use specspace_application::pr_sync::{PrMergeProviderFactory, PrProviderFactory};
 use specspace_application::proposal_reader::ProposalReader;
@@ -118,6 +119,7 @@ pub struct AppState {
     pr_source: Arc<dyn PrProviderFactory>,
     pr_merge_source: Arc<dyn PrMergeProviderFactory>,
     pr_lifecycle_source: Arc<dyn PrLifecycleProviderFactory>,
+    pr_conversation_source: Arc<dyn PrConversationProviderFactory>,
     development_repository_resolver:
         Arc<dyn specspace_application::delivery::DevelopmentRepositoryResolver>,
     development_repository_registrar:
@@ -223,6 +225,7 @@ impl AppState {
             pr_source: source.clone(),
             pr_merge_source: source.clone(),
             pr_lifecycle_source: source.clone(),
+            pr_conversation_source: source.clone(),
             development_repository_resolver: source.clone(),
             development_repository_registrar: source.clone(),
             bound_source: source.clone(),
@@ -254,6 +257,7 @@ impl AppState {
         self.configure_pr_source(source.clone());
         self.configure_pr_merge_source(source.clone());
         self.configure_pr_lifecycle_source(source.clone());
+        self.configure_pr_conversation_source(source.clone());
         self.configure_development_repository_resolver(source.clone());
         self.configure_development_repository_registrar(source.clone());
         self.configure_check_source(source.clone());
@@ -440,6 +444,20 @@ impl AppState {
     }
     pub fn pr_lifecycle_provider_factory(&self) -> Arc<dyn PrLifecycleProviderFactory> {
         self.pr_lifecycle_source.clone()
+    }
+    pub fn configure_pr_conversation_source(
+        &mut self,
+        source: Arc<dyn PrConversationProviderFactory>,
+    ) {
+        self.pr_conversation_source = source;
+    }
+    pub fn discussion_provider_sync(
+        &self,
+    ) -> specspace_infrastructure::discussion_provider_sync::DiscussionProviderSync {
+        specspace_infrastructure::discussion_provider_sync::DiscussionProviderSync::new(
+            self.database.clone(),
+            self.pr_conversation_source.clone(),
+        )
     }
     pub fn configure_development_repository_resolver(
         &mut self,

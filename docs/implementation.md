@@ -3877,3 +3877,15 @@ Checkboxes represent verified work only.
   Clippy pass. Durable synchronization with site discussion revisions/outbox,
   provider reply ingestion, retry UI, and ensuring provider replies never affect
   reviewer authority remain open.
+
+- Durable outbound discussion delivery (AC-14, GIT-07; partial): migration 069
+  adds a separate lease-fenced dispatch journal for site-authored OPEN/REPLY
+  revisions. The worker resolves the exact repository, installation, branch and
+  linked PR from server records, writes through the dedicated conversation
+  capability, and records the provider comment identity plus a delivery audit.
+  Provider calls happen outside transactions; a lost response is safe to retry
+  because the provider adapter reconciles the outbox marker. Lifecycle/review
+  state is untouched. The migration-backed discussion integration case passes,
+  the workspace check passes, and strict Clippy passes for application,
+  infrastructure and API crates. Provider reply ingestion, delivery status/retry
+  UI, edit synchronization and end-to-end worker acceptance remain open.

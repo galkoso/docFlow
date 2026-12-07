@@ -31,6 +31,7 @@ pub mod review_snapshot;
 pub mod review_submission;
 pub mod review_units;
 
+pub mod pr_conversations;
 pub mod pr_lifecycle;
 pub mod pr_recovery;
 pub mod pr_sync;

@@ -17,4 +17,23 @@ describe('Workspace navigation', () => {
     expect(element.querySelector('#main-content')?.getAttribute('tabindex')).toBe('-1');
     expect(element.textContent).toContain('נדרשת הגדרת התחברות');
   });
+
+  it('marks loaded content as local and unsaved while offline', async () => {
+    const session = { status: signal('unconfigured'), profile: signal(null), logoutStatus: signal('idle'), logoutError: signal(null), refresh: vi.fn() };
+    await TestBed.configureTestingModule({ imports: [App], providers: [provideRouter([]), { provide: SessionState, useValue: session }] }).compileComponents();
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+
+    window.dispatchEvent(new Event('offline'));
+    fixture.detectChanges();
+    const status = element.querySelector('[role="status"]');
+    expect(status?.textContent).toContain('זמין לצפייה מקומית בלבד');
+    expect(status?.textContent).toContain('לא ייחשבו כשמורות');
+    expect(status?.getAttribute('aria-live')).toBe('polite');
+
+    window.dispatchEvent(new Event('online'));
+    fixture.detectChanges();
+    expect(element.querySelector('.offline-status')).toBeNull();
+  });
 });

@@ -947,6 +947,13 @@ mod tests {
             ImportError::TooLarge
         );
 
+        let oversized_document =
+            HashMap::from([("files/docs/a.md".into(), vec![b'x'; MAX_MARKDOWN_BYTES + 1])]);
+        assert_eq!(
+            run(changes("docs/a.md"), oversized_document).unwrap_err(),
+            ImportError::TooLarge
+        );
+
         let too_many_files = (0..=MAX_RESULT_FILES)
             .map(|index| (format!("files/docs/{index}.md"), Vec::new()))
             .collect();

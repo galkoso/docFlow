@@ -126,7 +126,8 @@ real data is connected (DEC-01–15); this does not block local implementation.
   `INVALID_IMPORT_IDENTITY` before session creation.
   Planner regression tests reject duplicate document actions and case-insensitive
   destination-path collisions before a plan can be staged; the planner also rejects
-  aggregate payloads above 10 MiB and more than 50 result files.
+  aggregate payloads above 10 MiB, individual Markdown files above 2 MiB and more
+  than 50 result files.
   A missing declared file is staged with a
   durable `IMPORT_FILE_MISSING` finding and its path. A Markdown document whose
   embedded ID differs from its declared action returns `INVALID_IMPORT_DOCUMENT`

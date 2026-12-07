@@ -212,6 +212,26 @@ fn zip_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
+fn mark_zip_encrypted(mut bytes: Vec<u8>) -> Vec<u8> {
+    let local_headers: Vec<_> = bytes
+        .windows(4)
+        .enumerate()
+        .filter_map(|(index, signature)| (signature == b"PK\x03\x04").then_some(index))
+        .collect();
+    for index in local_headers {
+        bytes[index + 6] |= 1;
+    }
+    let directory_headers: Vec<_> = bytes
+        .windows(4)
+        .enumerate()
+        .filter_map(|(index, signature)| (signature == b"PK\x01\x02").then_some(index))
+        .collect();
+    for index in directory_headers {
+        bytes[index + 8] |= 1;
+    }
+    bytes
+}
+
 async fn user(pool: &PgPool) -> Uuid {
     let user = Uuid::new_v4();
     let org = Uuid::new_v4();
@@ -413,6 +433,10 @@ async fn malformed_ai_import_archive_is_rejected_before_creating_import_state(po
             ("changes.json", b"{}"),
             ("files/docs/nested.zip", b"PK\x03\x04nested archive payload"),
         ]),
+        mark_zip_encrypted(zip_entries(&[
+            ("result.json", b"{}"),
+            ("changes.json", b"{}"),
+        ])),
         symlink.finish().unwrap().into_inner(),
         bomb,
     ] {

@@ -112,9 +112,10 @@ real data is connected (DEC-01–15); this does not block local implementation.
   are empty and its preview is READY with the expected actions. The focused
   PostgreSQL AI import route suite passes (3 tests).
 - API staging-route coverage verifies malformed/truncated ZIP, ZIP-slip,
-  case-insensitive duplicate names, policy-file entries, symlink entries and high
-  compression ratio payloads return `INVALID_IMPORT_ARCHIVE` without creating
-  import sessions, apply jobs or import outbox events. A valid result archive for a
+  case-insensitive duplicate names, policy-file entries, nested ZIP payloads,
+  encrypted entries, symlink entries and high compression ratio payloads return
+  `INVALID_IMPORT_ARCHIVE` without creating import sessions, apply jobs or import
+  outbox events. A valid result archive for a
   READY bundle belonging to another organization returns `NOT_FOUND` without
   staging; missing authentication and invalid CSRF are also rejected. These are
   route-level negative cases. Disabling external export policy also blocks replay

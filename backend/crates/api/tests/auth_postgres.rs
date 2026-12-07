@@ -855,6 +855,67 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         ),
         ("decisions.md", decisions.as_bytes()),
     ]);
+    let mut unsupported_result = result.clone();
+    unsupported_result["schema_version"] = serde_json::Value::String("9.9".into());
+    let unsupported_upload = zip_entries(&[
+        (
+            "result.json",
+            serde_json::to_string(&unsupported_result)
+                .unwrap()
+                .as_bytes(),
+        ),
+        (
+            "changes.json",
+            serde_json::to_string(&changes).unwrap().as_bytes(),
+        ),
+        ("files/docs/a.md", proposed.as_bytes()),
+        ("files/docs/b.md", proposed_b.as_bytes()),
+        (
+            "open-questions.json",
+            serde_json::to_string(&open_questions).unwrap().as_bytes(),
+        ),
+        ("decisions.md", decisions.as_bytes()),
+    ]);
+    let unsupported_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(unsupported_upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        unsupported_response.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let unsupported_body: serde_json::Value = serde_json::from_slice(
+        &unsupported_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        unsupported_body["error"]["code"],
+        "UNSUPPORTED_RESULT_SCHEMA"
+    );
+
     let mut bad_hash_changes = changes.clone();
     bad_hash_changes["operations"][0]["expected_export_sha256"] =
         serde_json::Value::String("f".repeat(64));

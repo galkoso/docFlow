@@ -91,8 +91,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   A valid READY export bundle now traverses the authenticated upload and preview
   routes using an in-memory private object store and a pinned Git snapshot; the
   preview returns the expected document update and durable staging evidence is
-  recorded. A structurally valid result with a bad source SHA returns
-  `IMPORT_HASH_MISMATCH` before creating an import session. The rest of the full
+  recorded. An unsupported result schema returns `UNSUPPORTED_RESULT_SCHEMA`, and
+  a structurally valid result with a bad source SHA returns `IMPORT_HASH_MISMATCH`,
+  both before creating an import session. The rest of the full
   schema/path/ID/catalog/link validation matrix remains open.
 - API staging-route coverage verifies malformed/truncated ZIP, ZIP-slip,
   case-insensitive duplicate names, policy-file entries, symlink entries and high

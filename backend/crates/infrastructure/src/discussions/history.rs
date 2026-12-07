@@ -267,7 +267,7 @@ impl PgDiscussions {
         .bind(comment)
         .fetch_one(&mut *tx)
         .await?;
-        let changed = sqlx::query("UPDATE discussion_provider_dispatch SET next_at=clock_timestamp(),updated_at=clock_timestamp() WHERE event_id=$1 AND state='WAITING' AND reason='RETRY' AND last_error IS NOT NULL")
+        let changed = sqlx::query("UPDATE discussion_provider_dispatch SET next_at=clock_timestamp(),last_error=NULL,updated_at=clock_timestamp() WHERE event_id=$1 AND state='WAITING' AND reason='RETRY' AND last_error IS NOT NULL")
             .bind(event).execute(&mut *tx).await?.rows_affected();
         if changed != 1 {
             return Err(DiscussionStoreError::NotReady);

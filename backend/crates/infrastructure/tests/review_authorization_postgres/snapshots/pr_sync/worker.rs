@@ -368,6 +368,19 @@ async fn failed_site_comment_delivery_is_visible_and_author_can_request_audited_
         .retry_provider_delivery(f.owner, f.proposal, comment_id)
         .await
         .unwrap();
+    let queued = store
+        .comments(f.owner, f.proposal, thread.thread_id, None, None)
+        .await
+        .unwrap();
+    let queued_delivery = queued.comments[0].provider_delivery.as_ref().unwrap();
+    assert!(queued_delivery.last_error.is_none());
+    assert!(!queued_delivery.can_retry);
+    assert_eq!(
+        store
+            .retry_provider_delivery(f.owner, f.proposal, comment_id)
+            .await,
+        Err(specspace_infrastructure::discussions::DiscussionStoreError::NotReady)
+    );
     assert_eq!(
         sync.run_once().await.unwrap(),
         DiscussionProviderSyncWork::Delivered(event)

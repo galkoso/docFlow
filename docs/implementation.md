@@ -113,7 +113,9 @@ real data is connected (DEC-01–15); this does not block local implementation.
   before creating an import session. A missing declared file is staged with a
   durable `IMPORT_FILE_MISSING` finding and its path. A Markdown document whose
   embedded ID differs from its declared action returns `INVALID_IMPORT_DOCUMENT`
-  before staging. The rest of the full
+  before staging. An existing document ID paired with a path outside its exported
+  catalog binding returns `INVALID_IMPORT_PATH` before staging or creating a Git
+  operation. The rest of the full
   schema/path/ID/catalog/link validation matrix remains open. An otherwise valid
   staged update with a missing cross-document target remains selectable in the
   preview; apply revalidates the selected final tree and returns

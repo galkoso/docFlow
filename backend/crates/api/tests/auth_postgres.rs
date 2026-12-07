@@ -1497,6 +1497,78 @@ async fn valid_ai_import_is_staged_and_previewed_against_pinned_snapshots(pool: 
         import_operations_after_bad_hash, import_operations_before_bad_hash,
         "a mismatched exported source hash must be rejected before any Git write operation"
     );
+
+    let mut bad_path_changes = changes.clone();
+    bad_path_changes["operations"][0]["path"] =
+        serde_json::Value::String("docs/renamed-without-rename.md".into());
+    let bad_path_upload = zip_entries(&[
+        (
+            "result.json",
+            serde_json::to_string(&result).unwrap().as_bytes(),
+        ),
+        (
+            "changes.json",
+            serde_json::to_string(&bad_path_changes).unwrap().as_bytes(),
+        ),
+        ("files/docs/a.md", proposed.as_bytes()),
+        ("files/docs/b.md", proposed_b.as_bytes()),
+        (
+            "open-questions.json",
+            serde_json::to_string(&open_questions).unwrap().as_bytes(),
+        ),
+        ("decisions.md", decisions.as_bytes()),
+    ]);
+    let import_operations_before_bad_path: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM git_operations WHERE proposal_id=$1 AND kind='IMPORT_APPLY'",
+    )
+    .bind(proposal)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let bad_path_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/proposals/{proposal}/exports/{}/imports",
+                    ticket.bundle_id
+                ))
+                .header(
+                    "Cookie",
+                    format!("specspace-session={}", credentials.session_cookie_value()),
+                )
+                .header("X-Expected-Actor", actor.to_string())
+                .header("Origin", "http://localhost:4200")
+                .header("X-XSRF-TOKEN", credentials.csrf_cookie_value())
+                .header("Content-Type", "application/zip")
+                .body(Body::from(bad_path_upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_path_response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bad_path_body: serde_json::Value = serde_json::from_slice(
+        &bad_path_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(bad_path_body["error"]["code"], "INVALID_IMPORT_PATH");
+    let import_operations_after_bad_path: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM git_operations WHERE proposal_id=$1 AND kind='IMPORT_APPLY'",
+    )
+    .bind(proposal)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        import_operations_after_bad_path,
+        import_operations_before_bad_path
+    );
     let staged_repair_sessions: i64 =
         sqlx::query_scalar("SELECT count(*) FROM ai_import_sessions WHERE proposal_id=$1")
             .bind(proposal)

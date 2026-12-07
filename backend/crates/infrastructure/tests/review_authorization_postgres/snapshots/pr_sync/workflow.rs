@@ -439,13 +439,20 @@ async fn repository_lock_rejects_duplicate_acquisition_without_losing_first_merg
         .unwrap();
     due(&pool, f.proposal).await;
     observer.run_once().await.unwrap();
-    let (operation, _, snapshot) = seed_uncertain_merge(&pool, &f).await;
+    let (operation, _, _) = seed_uncertain_merge(&pool, &f).await;
+    let competing_proposal = Uuid::new_v4();
+    sqlx::query("INSERT INTO proposals(id,organization_id,repository_id,title,branch,owner_id,author_id,team_id,state,description,ui_impact,base_sha,head_sha,target_sha) SELECT $2,organization_id,repository_id,'Competing merge','change/competing-merge',owner_id,author_id,team_id,'DRAFT','A second proposal in the same repository','UNDECIDED',base_sha,head_sha,target_sha FROM proposals WHERE id=$1")
+        .bind(f.proposal)
+        .bind(competing_proposal)
+        .execute(&pool)
+        .await
+        .unwrap();
     let competing = PgMerges::new(pool.clone())
         .reserve(
             MergeTarget {
                 actor: f.owner,
-                proposal: f.proposal,
-                snapshot,
+                proposal: competing_proposal,
+                snapshot: Uuid::new_v4(),
             },
             specspace_application::merge_admission::MergeRequest {
                 request_id: Uuid::new_v4(),
@@ -460,17 +467,19 @@ async fn repository_lock_rejects_duplicate_acquisition_without_losing_first_merg
         )
         .await;
     assert!(matches!(competing, Err(MergeStoreError::Busy)));
-    let admitted_merges: (i64, i64, i64) = sqlx::query_as(
+    let admitted_merges: (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM git_operations WHERE proposal_id=$1 AND kind='MERGE'), \
          (SELECT count(*) FROM jobs j JOIN git_operations o ON o.id=j.operation_id WHERE o.proposal_id=$1 AND j.kind='MERGE_PROPOSAL'), \
-         (SELECT count(*) FROM merge_intents WHERE repository_id=$2)",
+         (SELECT count(*) FROM merge_intents WHERE repository_id=$2), \
+         (SELECT count(*) FROM git_operations WHERE proposal_id=$3 AND kind='MERGE')",
     )
     .bind(f.proposal)
     .bind(f.repository)
+    .bind(competing_proposal)
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(admitted_merges, (1, 1, 1));
+    assert_eq!(admitted_merges, (1, 1, 1, 0));
 
     let mut tx = pool.begin().await.unwrap();
     let conflict = sqlx::query("INSERT INTO merge_repository_locks(repository_id,organization_id,operation_id) VALUES($1,$2,$3)")

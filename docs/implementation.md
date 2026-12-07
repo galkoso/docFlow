@@ -40,11 +40,11 @@ real data is connected (DEC-01–15); this does not block local implementation.
 - [x] PR/check integration and durable, gated merge worker (AC-05,12).
 - [ ] End-to-end serialized competing-merge acceptance (AC-05).
 - PostgreSQL lock coverage now verifies a duplicate repository-lock acquisition is
-  rejected while the first unresolved merge retains its lock and journal. This
-  also calls merge admission with a live repository lock and proves it returns
-  `Busy` before provider reads or a second reservation; the original UNKNOWN intent,
-  MERGING proposal and lock remain intact. Competing distinct proposals through
-  the full admission/provider workflow remain unverified.
+  rejected while the first unresolved merge retains its lock and journal. A second,
+  distinct proposal in that repository now goes through merge admission and returns
+  `Busy` before provider reads or reservation; no second operation, job or intent is
+  created, and the original UNKNOWN intent, MERGING proposal and lock remain intact.
+  Provider workflow execution for two admitted competing proposals remains unverified.
 - [x] AC-12 provider-timeout recovery: retry reconciles the existing merge commit,
   completes the merge journal, and schedules indexing without a second Merge.
 - [x] Close/reopen with durable actor/reason history, branch retention, exact-head
